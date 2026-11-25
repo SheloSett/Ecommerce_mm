@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { mlApi } from "../../services/api";
 import { matchSource, filterMissing, aiSearchText } from "../../utils/mlTexts";
+import MlPublishModal from "./MlPublishModal";
 
 // Productos → Mercado Libre → "En la página y no en Mercado Libre": los productos de la página que
 // todavía no tienen una publicación vinculada, con las publicaciones que pueden ser el mismo artículo
 // con otro nombre (mismo SKU, título parecido o lo que encontró la IA). "Es esta" vincula (sin activar:
 // el stock se empieza a compartir desde la pestaña Publicaciones). Ver backend/src/services/ml/mlMissing.js.
+// "Publicar en Mercado Libre" abre MlPublishModal.jsx (la publica, la vincula y la activa).
 
 const TONE = {
   ok:  "bg-emerald-100 text-emerald-700",
@@ -69,7 +71,7 @@ function Candidate({ product, c, busy, onLink, onDismiss }) {
   );
 }
 
-function ProductCard({ p, busy, onLink, onDismiss, onSkip }) {
+function ProductCard({ p, busy, canPublish, onLink, onDismiss, onSkip, onPublish }) {
   const pendingVariants = p.variants.filter((v) => !v.linked);
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
@@ -107,10 +109,18 @@ function ProductCard({ p, busy, onLink, onDismiss, onSkip }) {
         </p>
       )}
 
-      <button type="button" disabled={busy} onClick={() => onSkip(p, true)}
-        className="text-xs text-slate-500 hover:text-slate-700 hover:underline disabled:opacity-50">
-        No va en Mercado Libre
-      </button>
+      <div className="flex flex-wrap items-center gap-3">
+        {canPublish && (
+          <button type="button" disabled={busy} onClick={() => onPublish(p)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50 ${p.candidates.length ? "border border-slate-300 text-slate-700 hover:bg-slate-50" : "bg-yellow-400 hover:bg-yellow-500 text-slate-900"}`}>
+            {p.candidates.length ? "No está: publicarlo" : "Publicar en Mercado Libre"}
+          </button>
+        )}
+        <button type="button" disabled={busy} onClick={() => onSkip(p, true)}
+          className="text-xs text-slate-500 hover:text-slate-700 hover:underline disabled:opacity-50">
+          No va en Mercado Libre
+        </button>
+      </div>
     </div>
   );
 }
@@ -123,6 +133,7 @@ export default function MlMissingTab({ connected, listingsAt, onLinked }) {
   const [limit, setLimit] = useState(PAGE);
   const [showSkipped, setShowSkipped] = useState(false);
   const [busyId, setBusyId] = useState(null);
+  const [publishing, setPublishing] = useState(null); // producto con la ventana de publicar abierta
   const wasRunning = useRef(false);
 
   const load = useCallback(async () => {
@@ -254,7 +265,7 @@ export default function MlMissingTab({ connected, listingsAt, onLinked }) {
 
       <div className="space-y-3">
         {shown.slice(0, limit).map((p) => (
-          <ProductCard key={p.productId} p={p} busy={busyId === p.productId} onLink={link} onDismiss={dismiss} onSkip={skip} />
+          <ProductCard key={p.productId} p={p} busy={busyId === p.productId} canPublish={connected} onLink={link} onDismiss={dismiss} onSkip={skip} onPublish={setPublishing} />
         ))}
       </div>
       {shown.length > limit && (
@@ -262,6 +273,10 @@ export default function MlMissingTab({ connected, listingsAt, onLinked }) {
           className="w-full px-4 py-2 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-700 hover:bg-slate-50">
           Ver más ({shown.length - limit})
         </button>
+      )}
+
+      {publishing && (
+        <MlPublishModal product={publishing} onClose={() => { setPublishing(null); load(); }} onDone={() => onLinked?.()} />
       )}
 
       {data.skipped?.length > 0 && (

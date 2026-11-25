@@ -1049,8 +1049,8 @@ model MlCycle {
 
 // Lo que se sabe de un producto de la página que todavía no está vinculado con Mercado Libre (ver
 // services/ml/mlMissing.js): si el dueño dijo que no va en Mercado Libre, qué publicaciones dijo que
-// no son el mismo producto, y lo que encontró la IA al buscar el mismo producto con otro nombre. Sin
-// clave foránea: si el producto se borra, la fila queda suelta y no molesta.
+// no son el mismo producto, lo que encontró la IA al buscar el mismo producto con otro nombre y qué se
+// publicó desde el panel. Sin clave foránea: si el producto se borra, la fila queda suelta y no molesta.
 model MlProductNote {
   productId   Int       @id
   skip        Boolean   @default(false) // "No va en Mercado Libre": no se muestra en la lista
@@ -1058,6 +1058,9 @@ model MlProductNote {
   dismissed   Int[]     // pozos que el dueño dijo que no son este producto
   aiHints     Json?     // [{ poolId, confidence, reason }]
   aiCheckedAt DateTime? // última vez que la IA lo comparó con las publicaciones
+  publishedAt    DateTime? // "Publicar en Mercado Libre" desde el panel (ver services/ml/mlPublish.js)
+  publishedBy    String?
+  publishedItems Json?     // [{ itemId, variantId, value }]
   updatedAt   DateTime  @updatedAt
 
   @@map("ml_product_notes")

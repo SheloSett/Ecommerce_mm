@@ -199,6 +199,15 @@ async function attachItem(itemId, rawCtx = {}) {
   }
 }
 
+// Guarda una publicación ya leída (por ejemplo, recién creada desde el panel) con sus pozos, aunque la
+// cuenta esté en Apagado. Devuelve las filas guardadas, cada una con su poolId.
+async function saveItem(item, rawCtx = {}) {
+  const ctx = makeCtx(rawCtx);
+  const out = [];
+  for (const row of rowsOf(item)) out.push({ ...row, poolId: await saveRow(row, ctx) });
+  return out;
+}
+
 // Una publicación cambió de pozo: si el viejo estaba vinculado, se frena y se avisa.
 async function regrouped(listing, newPool, row, ctx) {
   const old = await prisma.mlPool.findUnique({ where: { id: listing.poolId } });
@@ -274,4 +283,4 @@ function suggestionsFor(listings, units) {
   return scored.sort((a, b) => b.score - a.score).slice(0, 3);
 }
 
-module.exports = { refreshListings, isRefreshing, attachItem, rowsOf, skuOf, linkableUnits, suggestionsFor, wordsOf, similarity, normSku };
+module.exports = { refreshListings, isRefreshing, attachItem, saveItem, rowsOf, skuOf, linkableUnits, suggestionsFor, wordsOf, similarity, normSku };

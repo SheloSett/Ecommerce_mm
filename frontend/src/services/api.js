@@ -148,6 +148,11 @@ export const mlApi = {
   missingAi:    () => api.post("/ml/missing/ai"),
   skipProduct:  (productId, skip) => api.post(`/ml/missing/${productId}/skip`, { skip }),
   dismissMatch: (productId, poolId) => api.post(`/ml/missing/${productId}/dismiss`, { poolId }),
+  // Publicar en Mercado Libre: el borrador lo arma la IA (puede tardar más de un minuto)
+  publishDraft: (productId, category) => api.post(`/ml/publish/${productId}/draft`, category ? { category } : {}, { timeout: 150000 }),
+  publishFees:  (price, category) => api.get("/ml/publish/fees", { params: { price, category } }),
+  publishCategories: (q) => api.get("/ml/publish/categories", { params: { q } }),
+  publish:      (productId, payload) => api.post(`/ml/publish/${productId}`, payload, { timeout: 120000 }),
 };
 
 export const productsApi = {

@@ -135,6 +135,9 @@ class FakeMl {
       return response(200, { results: ids.slice(offset, offset + 100), paging: { total: ids.length, offset, limit: 100 } });
     }
 
+    const pub = this.publishing(method, u, body);
+    if (pub) return pub;
+
     if ((m = u.pathname.match(/^\/items\/(MLA\d+)$/))) {
       const itemId = m[1];
       if (method === "GET") {
@@ -149,6 +152,68 @@ class FakeMl {
       if (method === "PUT") return this.put(itemId, JSON.parse(body));
     }
     return response(404, { message: `ruta simulada desconocida ${method} ${u.pathname}` });
+  }
+
+  // ─── Publicar ─────────────────────────────────────────────────────────────
+  // ml.discovery        lo que responde domain_discovery: [{ category_id, category_name, domain_name }]
+  // ml.categories       id -> { name, path: [nombres], attributes: [...] }
+  // ml.validateAnswers  respuestas de /items/validate en orden ({ status, body }); vacío = 204
+  // ml.createAnswers    respuestas de POST /items en orden ("timeout", { status, body }); vacío = la crea
+  // ml.noUserProduct    las publicaciones creadas no traen user_product_id
+  // ml.created          lo que se creó: { id, body }; ml.descriptions: itemId -> texto
+  setupPublishing() {
+    if (this.created) return this;
+    this.discovery = [];
+    this.categories = new Map();
+    this.validateAnswers = [];
+    this.createAnswers = [];
+    this.created = [];
+    this.descriptions = new Map();
+    this.createdSeq = 0;
+    this.noUserProduct = false;
+    return this;
+  }
+
+  publishing(method, u, body) {
+    this.setupPublishing();
+    let m;
+    if (method === "GET" && u.pathname === "/sites/MLA/domain_discovery/search") return response(200, this.discovery);
+    if (method === "GET" && (m = u.pathname.match(/^\/categories\/(MLA\d+)$/))) {
+      const c = this.categories.get(m[1]);
+      return c ? response(200, { id: m[1], name: c.name, path_from_root: (c.path || []).map((name) => ({ name })) }) : response(404, { message: "category not found" });
+    }
+    if (method === "GET" && (m = u.pathname.match(/^\/categories\/(MLA\d+)\/attributes$/))) {
+      const c = this.categories.get(m[1]);
+      return c ? response(200, c.attributes || []) : response(404, { message: "category not found" });
+    }
+    if (method === "GET" && u.pathname === "/sites/MLA/listing_prices") {
+      const price = Number(u.searchParams.get("price"));
+      return response(200, { listing_type_id: "gold_special", sale_fee_amount: Math.round(price * 0.14 + 1000), sale_fee_details: { percentage_fee: 14, fixed_fee: 1000 } });
+    }
+    if (method === "POST" && u.pathname === "/items/validate") {
+      const a = this.validateAnswers.shift();
+      return a ? response(a.status, a.body) : response(204);
+    }
+    if (method === "POST" && u.pathname === "/items") {
+      const a = this.createAnswers.shift();
+      if (a === "timeout") throw timeoutError();
+      if (a) return response(a.status, a.body);
+      const payload = JSON.parse(body);
+      this.createdSeq++;
+      const id = `MLA9${String(this.createdSeq).padStart(8, "0")}`;
+      const up = this.noUserProduct ? null : `MLAU9${String(this.createdSeq).padStart(6, "0")}`;
+      if (up) this.addUp(up, payload.available_quantity);
+      const sku = (payload.attributes || []).find((x) => x.id === "SELLER_SKU")?.value_name || null;
+      this.addItem(id, { up, title: payload.family_name, sku });
+      this.created.push({ id, body: payload });
+      return response(201, { ...this.itemJson(id), family_name: payload.family_name });
+    }
+    if (method === "POST" && (m = u.pathname.match(/^\/items\/(MLA\d+)\/description$/))) {
+      if (!this.items.has(m[1])) return response(404, { message: "item not found" });
+      this.descriptions.set(m[1], JSON.parse(body).plain_text);
+      return response(201, { text: "", plain_text: JSON.parse(body).plain_text });
+    }
+    return null;
   }
 
   async put(itemId, payload) {

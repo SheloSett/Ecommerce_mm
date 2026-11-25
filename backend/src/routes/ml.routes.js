@@ -33,4 +33,10 @@ router.post("/missing/ai",                   authMiddleware, adminMiddleware, re
 router.post("/missing/:productId/skip",      authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.skipProduct);
 router.post("/missing/:productId/dismiss",   authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.dismissMatch);
 
+// Publicar en Mercado Libre (borrador con IA, comisión según el precio, y publicar)
+router.get("/publish/categories",            authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.publishCats);
+router.get("/publish/fees",                  authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.publishFees);
+router.post("/publish/:productId/draft",     authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.publishDraft);
+router.post("/publish/:productId",           authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.publishItem);
+
 module.exports = router;

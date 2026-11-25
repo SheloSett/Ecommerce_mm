@@ -31,11 +31,11 @@ const TABLES = {
     defaults: () => ({}),
   },
   mlProductNote: {
-    fields: ["productId", "skip", "skipBy", "dismissed", "aiHints", "aiCheckedAt", "updatedAt"],
+    fields: ["productId", "skip", "skipBy", "dismissed", "aiHints", "aiCheckedAt", "publishedAt", "publishedBy", "publishedItems", "updatedAt"],
     defaults: () => ({ skip: false, dismissed: [] }),
   },
   product: {
-    fields: ["id", "name", "sku", "description", "images", "visibility", "stock", "stockUnlimited", "active", "hiddenByAdmin", "updatedAt"],
+    fields: ["id", "name", "sku", "description", "images", "visibility", "price", "currency", "length", "width", "height", "weight", "stock", "stockUnlimited", "active", "hiddenByAdmin", "updatedAt"],
     defaults: () => ({ stock: 0, stockUnlimited: false, active: true, hiddenByAdmin: false, images: [], visibility: "AMBOS" }),
   },
   productVariant: {

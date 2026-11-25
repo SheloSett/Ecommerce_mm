@@ -1,7 +1,7 @@
 // Tests de los textos del panel de Mercado Libre. Correr con: npm test (desde frontend/)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accountStatus, poolStatus, numbersMatch, cycleKind, parseStockNumber, since, matchSource, filterMissing, aiSearchText } from "./mlTexts.js";
+import { accountStatus, poolStatus, numbersMatch, cycleKind, parseStockNumber, since, matchSource, filterMissing, aiSearchText, parsePrice, measureNumber, measureText, publishPayload, feeText } from "./mlTexts.js";
 
 test("estado de la cuenta", () => {
   assert.equal(accountStatus("CONECTADA").tone, "ok");
@@ -76,4 +76,41 @@ test("en la página y no en Mercado Libre: estado de la búsqueda con IA", () =>
   assert.equal(aiSearchText({ available: true, finishedAt: "x", total: 10, found: 1, remaining: 0 }), "La IA revisó 10 productos: 1 con una publicación parecida.");
   assert.match(aiSearchText({ available: true, finishedAt: "x", total: 300, found: 4, remaining: 20 }), /Quedan 20 por revisar/);
   assert.equal(aiSearchText({ available: true, finishedAt: "x", total: 0 }), "No había productos nuevos para revisar.");
+});
+
+test("publicar: precio como lo escribe una persona", () => {
+  assert.equal(parsePrice("32.999,50"), 32999.5);
+  assert.equal(parsePrice("$ 32.999"), 32999);
+  assert.equal(parsePrice("32999.5"), 32999.5);
+  assert.equal(parsePrice("1.234.567"), 1234567);
+  assert.equal(parsePrice("12,345"), null);
+  assert.equal(parsePrice("0"), null);
+  assert.equal(parsePrice("abc"), null);
+  assert.equal(parsePrice(""), null);
+});
+
+test("publicar: medidas del paquete y lo que se manda", () => {
+  assert.equal(measureNumber("12.5 cm"), "12.5");
+  assert.equal(measureText("12,5", "cm"), "12.5 cm");
+  assert.equal(measureText("0", "g"), "");
+  const p = publishPayload({
+    category: "MLA1", title: " Título ", description: "d", price: "1.000", variantAttribute: "COLOR",
+    own: { BRAND: "X", MODEL: " ", SELLER_PACKAGE_LENGTH: "12", SELLER_PACKAGE_WIDTH: "7", SELLER_PACKAGE_HEIGHT: "", SELLER_PACKAGE_WEIGHT: "250" },
+    attributes: [{ id: "LINE", value: "LP" }, { id: "OTRA", value: "" }],
+    units: [{ variantId: 1, include: true }, { variantId: 2, include: false }, { variantId: 3, include: true, unlimited: true, qty: "5" }],
+    photos: [{ url: "a", selected: true }, { url: "b", selected: false }],
+    checks: { facts: true },
+  });
+  assert.deepEqual(p, {
+    category: "MLA1", title: "Título", description: "d", price: 1000, variantAttribute: "COLOR",
+    attributes: { BRAND: "X", SELLER_PACKAGE_LENGTH: "12 cm", SELLER_PACKAGE_WIDTH: "7 cm", SELLER_PACKAGE_WEIGHT: "250 g", LINE: "LP" },
+    units: [{ variantId: 1 }, { variantId: 3, qty: 5 }],
+    photos: ["a"],
+    checks: { facts: true, photos: false, package: false },
+  });
+});
+
+test("publicar: texto de la comisión", () => {
+  assert.equal(feeText(null), null);
+  assert.match(feeText({ fee: 5200, percent: 14, fixed: 1000, net: 24800 }), /se queda con \$5\.200 \(14 % \+ \$1\.000 fijo\): te quedan \$24\.800/);
 });

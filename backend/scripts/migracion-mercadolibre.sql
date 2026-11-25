@@ -130,10 +130,18 @@ CREATE TABLE IF NOT EXISTS "ml_product_notes" (
     "dismissed" INTEGER[],
     "aiHints" JSONB,
     "aiCheckedAt" TIMESTAMP(3),
+    "publishedAt" TIMESTAMP(3),
+    "publishedBy" TEXT,
+    "publishedItems" JSONB,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "ml_product_notes_pkey" PRIMARY KEY ("productId")
 );
+
+-- Por si la tabla se creó con una versión anterior de este script.
+ALTER TABLE "ml_product_notes" ADD COLUMN IF NOT EXISTS "publishedAt" TIMESTAMP(3);
+ALTER TABLE "ml_product_notes" ADD COLUMN IF NOT EXISTS "publishedBy" TEXT;
+ALTER TABLE "ml_product_notes" ADD COLUMN IF NOT EXISTS "publishedItems" JSONB;
 
 CREATE UNIQUE INDEX IF NOT EXISTS "ml_pools_key_key" ON "ml_pools"("key");
 

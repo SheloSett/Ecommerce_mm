@@ -25,6 +25,7 @@ const PATTERNS = {
   variation:   /^\d{1,20}$/,
   user:        /^\d{3,15}$/,
   order:       /^\d{6,20}$/,
+  category:    /^MLA\d{1,12}$/,
 };
 function isId(kind, value) {
   return typeof value === "string" && PATTERNS[kind].test(value);
@@ -184,6 +185,47 @@ async function putItemQuantity(token, itemId, variationId, quantity, opts = {}) 
   return { ...r, stored };
 }
 
+// ─── Publicar (ver mlPublish.js) ────────────────────────────────────────────
+
+// Categorías que Mercado Libre propone para un nombre de producto (hasta 3).
+function domainDiscovery(token, query, opts = {}) {
+  const q = String(query || "").replace(/\s+/g, " ").trim().slice(0, 120);
+  if (!q) return Promise.resolve(bad("Falta el nombre"));
+  return call({ path: `/sites/MLA/domain_discovery/search?${new URLSearchParams({ limit: "3", q })}`, token, ...opts });
+}
+
+function getCategory(token, categoryId, opts = {}) {
+  if (!isId("category", categoryId)) return Promise.resolve(bad("Categoría inválida"));
+  return call({ path: `/categories/${categoryId}`, token, ...opts });
+}
+
+function getCategoryAttributes(token, categoryId, opts = {}) {
+  if (!isId("category", categoryId)) return Promise.resolve(bad("Categoría inválida"));
+  return call({ path: `/categories/${categoryId}/attributes`, token, ...opts });
+}
+
+// Lo que cobra Mercado Libre por vender a ese precio en esa categoría (publicación Clásica).
+function listingPrices(token, price, categoryId, opts = {}) {
+  if (!isId("category", categoryId)) return Promise.resolve(bad("Categoría inválida"));
+  if (!Number.isFinite(price) || price <= 0 || price > 1e8) return Promise.resolve(bad("Precio inválido"));
+  const q = new URLSearchParams({ price: String(price), category_id: categoryId, listing_type_id: "gold_special" });
+  return call({ path: `/sites/MLA/listing_prices?${q}`, token, ...opts });
+}
+
+// Prueba sin crear nada: Mercado Libre dice qué le falta o qué no acepta.
+function validateItem(token, body, opts = {}) {
+  return call({ method: "POST", path: "/items/validate", token, json: body, ...opts });
+}
+
+function createItem(token, body, opts = {}) {
+  return call({ method: "POST", path: "/items", token, json: body, timeoutMs: 30000, ...opts });
+}
+
+function setDescription(token, itemId, text, opts = {}) {
+  if (!isId("item", itemId)) return Promise.resolve(bad("Publicación inválida"));
+  return call({ method: "POST", path: `/items/${itemId}/description`, token, json: { plain_text: String(text) }, ...opts });
+}
+
 // Token: canje del código de autorización o renovación. Formulario, como pide Mercado Libre.
 function oauthToken(form, opts = {}) {
   return call({ method: "POST", path: "/oauth/token", form, ...opts });
@@ -201,4 +243,5 @@ function authorizationUrl({ appId, redirectUri, state, codeChallenge }) {
 module.exports = {
   API_BASE, AUTH_URL, PATTERNS, isId, classify, reasonOf,
   call, getMe, getItem, searchItemIds, putItemQuantity, oauthToken, authorizationUrl,
+  domainDiscovery, getCategory, getCategoryAttributes, listingPrices, validateItem, createItem, setDescription,
 };

@@ -11,11 +11,12 @@ const { refreshListings, isRefreshing, attachItem } = require("../services/ml/ml
 const mlWorker = require("../services/ml/mlWorker");
 const mlMissing = require("../services/ml/mlMissing");
 const mlMatchAi = require("../services/ml/mlMatchAi");
+const mlPublish = require("../services/ml/mlPublish");
 
 const MODES = new Set(["APAGADO", "OBSERVAR", "ACTIVO"]);
 
 function send(res, r) {
-  if (r && r.ok === false) return res.status(r.status || 400).json({ error: r.error });
+  if (r && r.ok === false) return res.status(r.status || 400).json({ error: r.error, ...(Array.isArray(r.problems) ? { problems: r.problems } : {}) });
   return res.json(r);
 }
 
@@ -157,6 +158,13 @@ function startAiSearch(req, res) {
   return res.status(202).json({ ok: true, started: r.started });
 }
 
+// ─── Publicar en Mercado Libre ──────────────────────────────────────────────
+
+const publishDraft  = wrap((req) => mlPublish.draft(req.params.productId, { categoryId: req.body?.category ?? null }));
+const publishFees   = wrap((req) => mlPublish.fees(req.query.price, req.query.category));
+const publishCats   = wrap((req) => mlPublish.categoriesFor(req.query.q));
+const publishItem   = wrap((req) => mlPublish.publish(req.params.productId, req.body || {}, actorOf(req.user)));
+
 // ─── Avisos de Mercado Libre (público) ──────────────────────────────────────
 // Mercado Libre no firma sus avisos: la dirección lleva una clave (ML_WEBHOOK_TOKEN). Sin la clave
 // correcta responde 404 sin tocar la base. Con la clave, responde 200 enseguida (Mercado Libre pide
@@ -226,5 +234,6 @@ module.exports = {
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,
   listMissing, skipProduct, dismissMatch, startAiSearch,
+  publishDraft, publishFees, publishCats, publishItem,
   webhook, webhookGate, handleNotification, tokenMatches,
 };

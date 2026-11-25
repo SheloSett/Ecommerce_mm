@@ -102,3 +102,63 @@ export function aiSearchText(ai) {
   const rest = ai.remaining > 0 ? ` Quedan ${ai.remaining} por revisar: apretá de nuevo.` : "";
   return ai.total ? `La IA revisó ${ai.total} productos: ${found}.${rest}` : "No había productos nuevos para revisar.";
 }
+
+// ─── Publicar en Mercado Libre ──────────────────────────────────────────────
+
+// Precio como lo escribe una persona: "32.999,50", "$ 32.999", "32999.5". Devuelve el número o null.
+export function parsePrice(text) {
+  let s = String(text ?? "").replace(/[$\s]/g, "");
+  if (!s) return null;
+  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+  const n = Number(s);
+  return n >= 1 && n <= 100000000 ? n : null;
+}
+
+// Medidas del paquete: "12 cm" ↔ "12".
+export function measureNumber(text) {
+  const m = String(text || "").match(/^(\d+(?:\.\d+)?)/);
+  return m ? m[1] : "";
+}
+export function measureText(value, unit) {
+  const s = String(value ?? "").trim().replace(",", ".");
+  return /^\d+(\.\d+)?$/.test(s) && Number(s) > 0 ? `${Number(s)} ${unit}` : "";
+}
+
+export const PACKAGE_FIELDS = [
+  { id: "SELLER_PACKAGE_LENGTH", label: "Largo", unit: "cm" },
+  { id: "SELLER_PACKAGE_WIDTH",  label: "Ancho", unit: "cm" },
+  { id: "SELLER_PACKAGE_HEIGHT", label: "Alto",  unit: "cm" },
+  { id: "SELLER_PACKAGE_WEIGHT", label: "Peso",  unit: "g" },
+];
+
+// Lo que se manda al publicar, armado con lo que quedó en la ventana. own trae las características
+// propias (marca, modelo…) y las medidas del paquete como número: SELLER_PACKAGE_LENGTH: "12".
+export function publishPayload({ category, title, description, price, variantAttribute, own, attributes, units, photos, checks }) {
+  const packageIds = new Set(PACKAGE_FIELDS.map((f) => f.id));
+  const attrs = {};
+  for (const [id, value] of Object.entries(own || {})) {
+    if (!packageIds.has(id) && String(value || "").trim()) attrs[id] = String(value).trim();
+  }
+  for (const f of PACKAGE_FIELDS) {
+    const text = measureText(own?.[f.id], f.unit);
+    if (text) attrs[f.id] = text;
+  }
+  for (const a of attributes || []) if (String(a.value || "").trim()) attrs[a.id] = String(a.value).trim();
+  return {
+    category, title: String(title || "").trim(), description, price: parsePrice(price), variantAttribute: variantAttribute || "",
+    attributes: attrs,
+    units: (units || []).filter((u) => u.include).map((u) => (u.unlimited ? { variantId: u.variantId, qty: Number(u.qty) } : { variantId: u.variantId })),
+    photos: (photos || []).filter((p) => p.selected).map((p) => p.url),
+    checks: { facts: !!checks?.facts, photos: !!checks?.photos, package: !!checks?.package },
+  };
+}
+
+// "Mercado Libre se queda con $5.200 (14 % + $1.000 fijo): te quedan $24.800 por venta, antes del envío."
+export function feeText(fees) {
+  if (!fees) return null;
+  const money = (n) => `$${Number(n).toLocaleString("es-AR", { maximumFractionDigits: 2 })}`;
+  const parts = [fees.percent != null ? `${fees.percent} %` : null, fees.fixed ? `${money(fees.fixed)} fijo` : null].filter(Boolean).join(" + ");
+  return `Mercado Libre se queda con ${money(fees.fee)}${parts ? ` (${parts})` : ""}: te quedan ${money(fees.net)} por venta, antes del envío.`;
+}
