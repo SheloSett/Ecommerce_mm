@@ -101,4 +101,7 @@ se pregunta cada vez (suele ser más caro por la comisión: mostrarla); publican
   publicador a copiar: gold_special, retiro en persona sin envío gratis, SELLER_SKU sku-código, sin MAIN_COLOR, sin
   emojis, IVA 21 % e impuesto de importación 0 %, medidas del paquete con +2/+2/+1 cm, hasta 10 fotos, R36s nunca
   menos de $119.990.
-- [ ] Revisión de seguridad y de código de las tres partes antes de mergear.
+- [x] Revisión de seguridad y de errores de las tres partes (25/11): arreglado en 0e5a856 (no publicar dos veces la misma variante, buscar el SKU en Mercado Libre antes, respetar el modo Apagado, R36s por nombre, precio con centavos) y en el publicador 128b27f (bloqueo de /internal/ en su Caddyfile).
+- [ ] Al desplegar el publicador: comprobar desde afuera que `https://<dominio del panel>/internal/ml-token` dé 404.
+- [ ] Para publicar, el modo de Mercado Libre tiene que estar en Observar o Activo (en Apagado no se lee ni se escribe nada). En Observar queda vinculada y activada, pero el stock se empieza a compartir recién en Activo.
+- [ ] Antes de mergear a main: /security-review y /code-review de toda la rama.
