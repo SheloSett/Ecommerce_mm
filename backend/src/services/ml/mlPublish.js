@@ -62,11 +62,13 @@ function comboOf(variant) {
   return Array.isArray(variant?.combination) ? variant.combination.filter((c) => c && c.value) : [];
 }
 
-// Lo que falta publicar: el producto (sin variantes) o sus variantes activas sin vínculo.
-function unitsOf(product, linkedKeys) {
+// Lo que falta publicar: el producto (sin variantes) o sus variantes activas sin vínculo. hasVariants:
+// si el producto tiene variantes, aunque estén todas inactivas (el vínculo pide una variante, así que
+// en ese caso no hay qué publicar).
+function unitsOf(product, linkedKeys, hasVariants = false) {
   const variants = (product.variants || []).filter((v) => v.active !== false);
   if (!variants.length) {
-    if (linkedKeys.has(unitKey(product.id, null))) return [];
+    if (hasVariants || linkedKeys.has(unitKey(product.id, null))) return [];
     return [{ variantId: null, value: "", names: [], sku: product.sku || null, qty: product.stockUnlimited ? null : product.stock, unlimited: !!product.stockUnlimited }];
   }
   return variants
@@ -104,6 +106,8 @@ function categoryAttributes(raw) {
 async function session(ctx) {
   const account = await prisma.mlAccount.findUnique({ where: { id: ACCOUNT_ID } });
   if (!account || account.status !== "CONECTADA") return fail("Mercado Libre no está conectado");
+  // Apagado es el interruptor del dueño: no se lee ni se escribe nada en Mercado Libre.
+  if (account.mode === "APAGADO") return fail("Mercado Libre está en modo Apagado: el dueño lo cambia en Configuración → Mercado Libre");
   if (account.pausedUntil && account.pausedUntil > ctx.now()) return fail("Mercado Libre pidió bajar el ritmo: probá en unos minutos", 429);
   const t = await getAccessToken({ now: ctx.now, cfg: ctx.cfg, fetchImpl: ctx.fetchImpl });
   if (!t.ok) return fail(t.message);
@@ -152,23 +156,65 @@ function variationAttribute(units, attributes) {
 
 // ─── Borrador ───────────────────────────────────────────────────────────────
 
-async function loadProduct(productId) {
+const UNCERTAIN_MS = 30 * 60 * 1000;
+const OPEN_LISTING = new Set(["active", "paused", "under_review"]);
+
+// Lo publicado desde acá que todavía no quedó vinculado: no se vuelve a publicar esa variante (sería
+// una publicación repetida). Una publicación cerrada o que ya no aparece en Mercado Libre no cuenta;
+// un "no se sabe si se creó" frena media hora. Devuelve variantId → { itemId } o { uncertain: true }.
+async function pendingPublished(note, now) {
+  const out = new Map();
+  const entries = Array.isArray(note?.publishedItems) ? note.publishedItems.filter((e) => e && typeof e === "object") : [];
+  const ids = entries.map((e) => e.itemId).filter((id) => api.isId("item", String(id || "")));
+  const rows = ids.length ? await prisma.mlListing.findMany({ where: { itemId: { in: ids } } }) : [];
+  for (const e of entries) {
+    const key = e.variantId ?? null;
+    if (e.itemId) {
+      const mine = rows.filter((r) => r.itemId === e.itemId);
+      if (!mine.length || mine.some((r) => OPEN_LISTING.has(r.status))) out.set(key, { itemId: String(e.itemId) });
+    } else if (e.uncertainAt && now.getTime() - new Date(e.uncertainAt).getTime() < UNCERTAIN_MS) {
+      out.set(key, { uncertain: true, until: new Date(new Date(e.uncertainAt).getTime() + UNCERTAIN_MS) });
+    }
+  }
+  return out;
+}
+
+function pendingText(unit, productName) {
+  const name = unit.value ? `«${unit.value}»` : `«${productName}»`;
+  if (unit.published?.itemId) {
+    return `${name} ya se publicó desde acá (${unit.published.itemId}) y falta vincularla: buscala en esta lista y apretá «Es esta». Si la borraste en Mercado Libre, traé las publicaciones de nuevo.`;
+  }
+  return `Mercado Libre no contestó cuando se publicó ${name} hace un rato: fijate en Mercado Libre si quedó publicada antes de volver a probar (se puede de nuevo en media hora).`;
+}
+
+async function loadProduct(productId, now = new Date()) {
   const product = await prisma.product.findUnique({ where: { id: productId }, include: { variants: true } });
   if (!product) return null;
-  const pools = await prisma.mlPool.findMany({ where: { productId } });
+  const [pools, variantCount, note] = await Promise.all([
+    prisma.mlPool.findMany({ where: { productId } }),
+    prisma.productVariant.count({ where: { productId } }),
+    prisma.mlProductNote.findUnique({ where: { productId } }),
+  ]);
   const linkedKeys = new Set(pools.map((p) => unitKey(p.productId, p.variantId)));
-  return { product, units: unitsOf(product, linkedKeys) };
+  const units = unitsOf(product, linkedKeys, variantCount > 0);
+  const pending = await pendingPublished(note, now);
+  for (const u of units) u.published = pending.get(u.variantId ?? null) || null;
+  return { product, units, noActiveVariants: variantCount > 0 && !(product.variants || []).some((v) => v.active !== false) };
 }
+
+const nothingToPublish = (loaded) => fail(loaded.noActiveVariants
+  ? "El producto tiene variantes, pero ninguna activa: activá las que se venden antes de publicarlo"
+  : "Este producto ya está vinculado con Mercado Libre");
 
 async function draft(productIdRaw, { categoryId = null } = {}, rawCtx = {}) {
   const ctx = makeCtx(rawCtx);
   const productId = toId(productIdRaw);
   if (!productId) return fail("Producto inválido");
   if (categoryId != null && !api.isId("category", String(categoryId))) return fail("Categoría inválida");
-  const loaded = await loadProduct(productId);
+  const loaded = await loadProduct(productId, ctx.now());
   if (!loaded) return fail("No existe ese producto", 404);
   const { product, units } = loaded;
-  if (!units.length) return fail("Este producto ya está vinculado con Mercado Libre");
+  if (!units.length) return nothingToPublish(loaded);
 
   const s = await session(ctx);
   if (!s.ok) return s;
@@ -205,6 +251,7 @@ async function draft(productIdRaw, { categoryId = null } = {}, rawCtx = {}) {
   const variantAttribute = multi ? variationAttribute(units, attributes) : "";
   if (multi && !variantAttribute) doubts.push("Elegí qué característica de Mercado Libre separa las variantes.");
   if (!category) doubts.push("Mercado Libre no propuso una categoría: buscala con otras palabras.");
+  for (const u of units) if (u.published) doubts.unshift(pendingText(u, product.name));
 
   const own = {
     BRAND: "Genérica", MODEL: product.sku || "", ITEM_CONDITION: "Nuevo", VALUE_ADDED_TAX: "21 %", IMPORT_DUTY: "0 %",
@@ -222,7 +269,11 @@ async function draft(productIdRaw, { categoryId = null } = {}, rawCtx = {}) {
       own: Object.fromEntries(["BRAND", "MODEL", "ITEM_CONDITION", "VALUE_ADDED_TAX", "IMPORT_DUTY", "GTIN", ...rules.PACKAGE].map((k) => [k, own[k] || ""])),
       title: drafted?.title || String(product.name || "").slice(0, rules.TITLE_LIMIT).trim(),
       description: rules.descriptionWith(drafted?.body || descriptionText || product.name),
-      units: units.map((u) => ({ variantId: u.variantId, value: u.value, sku: u.sku, qty: u.qty, unlimited: u.unlimited, include: u.unlimited || (u.qty ?? 0) > 0 })),
+      units: units.map((u) => ({
+        variantId: u.variantId, value: u.value, sku: u.sku, qty: u.qty, unlimited: u.unlimited,
+        published: u.published?.itemId || (u.published ? "?" : null),
+        include: !u.published && (u.unlimited || (u.qty ?? 0) > 0),
+      })),
       photos: photos.map((p, i) => {
         const issue = issues.get(i + 1) || null; // la IA numera las que miró, en el mismo orden
         const pick = !issue && selected < rules.LISTING_PHOTOS;
@@ -277,8 +328,10 @@ function parsePayload(raw) {
   const description = str(raw.description, 15000);
   const category = str(raw.category, 20);
   if (title === null || description === null || category === null) return fail("Revisá el título, la descripción y la categoría");
-  const price = typeof raw.price === "number" ? raw.price : Number(String(raw.price ?? "").replace(",", "."));
-  if (!(Number.isFinite(price) && Math.round(price * 100) === price * 100)) return fail("El precio tiene que ser un número con hasta dos decimales");
+  // Como texto: con la cuenta en decimales, 19.99 × 100 no da justo 1999.
+  const priceText = String(raw.price ?? "").trim().replace(",", ".");
+  if (!/^\d{1,9}(\.\d{1,2})?$/.test(priceText)) return fail("El precio tiene que ser un número con hasta dos decimales");
+  const price = Number(priceText);
 
   const attrsIn = raw.attributes && typeof raw.attributes === "object" && !Array.isArray(raw.attributes) ? raw.attributes : null;
   if (!attrsIn || Object.keys(attrsIn).length > 100) return fail("Revisá las características");
@@ -343,10 +396,10 @@ async function publishOne(productId, payload, actor, rawCtx) {
   const ctx = makeCtx(rawCtx);
   const p = parsePayload(payload);
   if (!p.ok) return p;
-  const loaded = await loadProduct(productId);
+  const loaded = await loadProduct(productId, ctx.now());
   if (!loaded) return fail("No existe ese producto", 404);
   const { product, units: open } = loaded;
-  if (!open.length) return fail("Este producto ya está vinculado con Mercado Libre");
+  if (!open.length) return nothingToPublish(loaded);
 
   // Las variantes que se publican: solo las que faltan, con el stock de la página de AHORA (para las de
   // stock ilimitado, el que se escribió).
@@ -354,6 +407,7 @@ async function publishOne(productId, payload, actor, rawCtx) {
   for (const u of p.units) {
     const unit = open.find((x) => x.variantId === u.variantId);
     if (!unit) return fail("Una de las variantes ya no existe o ya está en Mercado Libre: volvé a abrir la ventana", 409);
+    if (unit.published) return fail(pendingText(unit, product.name), 409);
     if (unit.names.length > 1) return fail("Las variantes combinan dos características (por ejemplo color y talle): todavía no se pueden publicar desde acá");
     const qty = unit.unlimited ? u.qty : unit.qty;
     chosen.push({ ...unit, qty });
@@ -369,6 +423,7 @@ async function publishOne(productId, payload, actor, rawCtx) {
   const problems = rules.publishProblems({
     title: p.title, category: p.category, price: p.price, description: p.description, attributes: p.attributes,
     units: chosen.map((u) => ({ value: u.value, qty: u.qty })), photos: pictures, checks: p.checks,
+    productName: product.name, sku: product.sku,
   });
   if (problems.length) return fail(problems[0], 400, { problems });
 
@@ -383,6 +438,28 @@ async function publishOne(productId, payload, actor, rawCtx) {
   const parts = rules.listingParts({ sku: product.sku, attributes: p.attributes, units: chosen, variantAttribute: p.variantAttribute || "COLOR" });
   const bodies = parts.map((part) => rules.itemBody({ title: p.title, category: p.category, price: p.price, qty: part.qty, pictures, attributes: part.attributes }));
   const named = (part) => (part.value ? ` «${part.value}»` : "");
+
+  // ¿Ya hay en la cuenta una publicación con ese SKU que no esté vinculada con otro producto? Entonces
+  // es este mismo producto publicado antes (desde acá, desde el publicador o a mano): se vincula, no se
+  // publica otra.
+  for (const part of parts) {
+    const sku = part.attributes.SELLER_SKU;
+    if (!sku) continue;
+    const r = await api.searchBySku(s.token, String(s.account.mlUserId || ""), sku, { fetchImpl: ctx.fetchImpl });
+    if (!r.ok) {
+      if (r.kind === "rate_limit") await brake(ctx, r.retryAfterMs);
+      return fail("No se pudo comprobar si ya está publicado en Mercado Libre. No se publicó nada: probá de nuevo en un rato.", 503);
+    }
+    const found = (Array.isArray(r.data?.results) ? r.data.results : []).map(String).filter((id) => api.isId("item", id));
+    if (!found.length) continue;
+    const rows = await prisma.mlListing.findMany({ where: { itemId: { in: found } } });
+    const poolIds = [...new Set(rows.map((x) => x.poolId).filter(Boolean))];
+    const linked = new Set(poolIds.length ? (await prisma.mlPool.findMany({ where: { id: { in: poolIds }, productId: { not: null } } })).map((x) => x.id) : []);
+    const free = found.filter((id) => !rows.some((x) => x.itemId === id && linked.has(x.poolId)));
+    if (free.length) {
+      return fail(`Ya hay en Mercado Libre una publicación con el SKU ${sku}${named(part)} (${free.slice(0, 3).join(", ")}): si es este producto, traé las publicaciones y vinculala con «Es esta» en vez de publicar otra.`, 409);
+    }
+  }
 
   // Primero se prueban todas: si Mercado Libre rechaza una, no se crea ninguna. Con solo avisos
   // responde 400 igual; eso no frena.
@@ -399,52 +476,66 @@ async function publishOne(productId, payload, actor, rawCtx) {
   }
 
   const created = [];
+  const items = [];
   const warnings = [];
   let error = null;
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    const r = await api.createItem(s.token, bodies[i], { fetchImpl: ctx.fetchImpl });
-    if (!r.ok || !api.isId("item", String(r.data?.id || ""))) {
-      const rej = r.ok ? null : rules.rejection(r);
-      const done = created.length ? `Quedaron publicadas ${created.length} de ${parts.length}. ` : "No se publicó nada. ";
-      error = rej
-        ? `Mercado Libre rechazó la publicación${named(part)}. ${done}${rej.reasons.join(" | ")}`
-        : `No se sabe si la publicación${named(part)} se creó (Mercado Libre no respondió bien). ${done}Revisá en Mercado Libre antes de volver a publicar.`;
-      if (!r.ok && r.kind === "rate_limit") await brake(ctx, r.retryAfterMs);
-      break;
+  try {
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const r = await api.createItem(s.token, bodies[i], { fetchImpl: ctx.fetchImpl });
+      if (!r.ok || !api.isId("item", String(r.data?.id || ""))) {
+        const rej = r.ok ? null : rules.rejection(r);
+        const done = created.length ? `Quedaron publicadas ${created.length} de ${parts.length}. ` : "No se publicó nada. ";
+        if (rej) {
+          error = `Mercado Libre rechazó la publicación${named(part)}. ${done}${rej.reasons.join(" | ")}`;
+        } else {
+          error = `No se sabe si la publicación${named(part)} se creó (Mercado Libre no respondió bien). ${done}Revisá en Mercado Libre antes de volver a publicar.`;
+          await saveNote(productId, actor, [{ itemId: null, variantId: part.unit.variantId, value: part.value, uncertainAt: ctx.now().toISOString() }], ctx);
+        }
+        if (!r.ok && r.kind === "rate_limit") await brake(ctx, r.retryAfterMs);
+        break;
+      }
+      const item = r.data;
+      created.push({ part, item });
+      // Queda anotado enseguida: si algo se corta después, esta variante no se vuelve a publicar.
+      await saveNote(productId, actor, [{ itemId: item.id, variantId: part.unit.variantId, value: part.value, at: ctx.now().toISOString() }], ctx);
+      const d = await api.setDescription(s.token, item.id, p.description, { fetchImpl: ctx.fetchImpl });
+      if (!d.ok) warnings.push(`No se cargó la descripción de ${item.id}${named(part)}: cargala a mano en Mercado Libre.`);
     }
-    const item = r.data;
-    created.push({ part, item });
-    await saveNote(productId, actor, created, ctx);
-    const d = await api.setDescription(s.token, item.id, p.description, { fetchImpl: ctx.fetchImpl });
-    if (!d.ok) warnings.push(`No se cargó la descripción de ${item.id}${named(part)}: cargala a mano en Mercado Libre.`);
-  }
-  if (!created.length) return fail(error || "No se publicó nada", 502);
+    if (!created.length) return fail(error || "No se publicó nada", 502);
 
-  // Vincular cada publicación con su producto o variante y empezar a compartir el stock.
-  const items = [];
-  for (const { part, item } of created) {
-    const entry = { itemId: item.id, permalink: safePermalink(item.permalink), value: part.value, linked: false, active: false };
-    items.push(entry);
-    const fresh = await api.getItem(s.token, item.id, { fetchImpl: ctx.fetchImpl });
-    const json = fresh.ok && String(fresh.data?.seller_id) === String(s.account.mlUserId) ? fresh.data : { ...item, seller_id: s.account.mlUserId };
-    if (!json.user_product_id) {
-      warnings.push(`${item.id}${named(part)} quedó publicada; Mercado Libre todavía no la agrupó: vinculala desde esta lista en unos minutos.`);
-      continue;
+    // Guardar cada publicación con su pozo, vincularla con su producto o variante y empezar a compartir
+    // el stock.
+    for (const { part, item } of created) {
+      const entry = { itemId: item.id, permalink: safePermalink(item.permalink), value: part.value, linked: false, active: false };
+      items.push(entry);
+      const fresh = await api.getItem(s.token, item.id, { fetchImpl: ctx.fetchImpl });
+      const json = fresh.ok && String(fresh.data?.seller_id) === String(s.account.mlUserId) ? fresh.data : { ...item, seller_id: s.account.mlUserId };
+      const rows = await saveItem(json, ctx);
+      if (!json.user_product_id) {
+        warnings.push(`${item.id}${named(part)} quedó publicada; Mercado Libre todavía no la agrupó: en unos minutos traé las publicaciones y vinculala con «Es esta».`);
+        continue;
+      }
+      const poolId = rows[0]?.poolId;
+      const link = poolId ? await mlPools.linkPool(poolId, { productId, variantId: part.unit.variantId }, actor) : { ok: false, error: "sin pozo" };
+      if (!link.ok) {
+        warnings.push(`${item.id}${named(part)} quedó publicada pero no se pudo vincular (${link.error}): vinculala desde la pestaña Publicaciones.`);
+        continue;
+      }
+      entry.linked = true;
+      const act = await mlPools.activatePool(poolId, { choice: "web" }, actor, rawCtx);
+      if (act.ok) entry.active = true;
+      else warnings.push(`${item.id}${named(part)} quedó vinculada, pero no se pudo activar todavía (${act.error}): activala desde la pestaña Publicaciones.`);
     }
-    const rows = await saveItem(json, ctx);
-    const poolId = rows[0]?.poolId;
-    const link = poolId ? await mlPools.linkPool(poolId, { productId, variantId: part.unit.variantId }, actor) : { ok: false, error: "sin pozo" };
-    if (!link.ok) {
-      warnings.push(`${item.id}${named(part)} quedó publicada pero no se pudo vincular (${link.error}): vinculala desde la pestaña Publicaciones.`);
-      continue;
-    }
-    entry.linked = true;
-    const act = await mlPools.activatePool(poolId, { choice: "web" }, actor, rawCtx);
-    if (act.ok) entry.active = true;
-    else warnings.push(`${item.id}${named(part)} quedó vinculada, pero no se pudo activar todavía (${act.error}): activala desde la pestaña Publicaciones.`);
+  } catch (err) {
+    console.error("[mercadolibre] publicar:", err);
+    if (!created.length) return fail("Error inesperado al publicar: revisá en Mercado Libre antes de volver a probar", 500);
+    error = `Algo falló después de publicar ${created.map((c) => c.item.id).join(", ")}: revisá la lista y la pestaña Publicaciones antes de volver a probar.`;
   }
-  return { ok: true, items, warnings, error };
+  for (const { part, item } of created) {
+    if (!items.some((x) => x.itemId === item.id)) items.push({ itemId: item.id, permalink: safePermalink(item.permalink), value: part.value, linked: false, active: false });
+  }
+  return { ok: true, items, warnings, error, mode: s.account.mode };
 }
 
 function safePermalink(value) {
@@ -456,9 +547,13 @@ function safePermalink(value) {
   }
 }
 
-// Queda anotado qué se publicó y quién, a medida que se crea (si algo se corta, queda el rastro).
-async function saveNote(productId, actor, created, ctx) {
-  const publishedItems = created.map(({ part, item }) => ({ itemId: item.id, variantId: part.unit.variantId, value: part.value }));
+// Queda anotado qué se publicó y quién, a medida que se crea (si algo se corta, queda el rastro y la
+// variante no se vuelve a publicar). Se suma a lo anotado antes: cada variante, su última publicación.
+async function saveNote(productId, actor, entries, ctx) {
+  const note = await prisma.mlProductNote.findUnique({ where: { productId } });
+  const prev = Array.isArray(note?.publishedItems) ? note.publishedItems.filter((e) => e && typeof e === "object") : [];
+  const keys = new Set(entries.map((e) => e.variantId ?? null));
+  const publishedItems = [...prev.filter((e) => !keys.has(e.variantId ?? null)), ...entries].slice(-50);
   const data = { publishedAt: ctx.now(), publishedBy: actor ? String(actor).slice(0, 120) : null, publishedItems };
   await prisma.mlProductNote.upsert({ where: { productId }, update: data, create: { productId, dismissed: [], ...data } });
 }

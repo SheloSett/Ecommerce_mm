@@ -212,6 +212,14 @@ function listingPrices(token, price, categoryId, opts = {}) {
   return call({ path: `/sites/MLA/listing_prices?${q}`, token, ...opts });
 }
 
+// Publicaciones de la cuenta con ese SKU (SELLER_SKU), para no publicar dos veces lo mismo.
+function searchBySku(token, userId, sku, opts = {}) {
+  if (!isId("user", userId)) return Promise.resolve(bad("Usuario inválido"));
+  const s = String(sku || "").trim();
+  if (!s || s.length > 60) return Promise.resolve(bad("SKU inválido"));
+  return call({ path: `/users/${userId}/items/search?${new URLSearchParams({ seller_sku: s })}`, token, ...opts });
+}
+
 // Prueba sin crear nada: Mercado Libre dice qué le falta o qué no acepta.
 function validateItem(token, body, opts = {}) {
   return call({ method: "POST", path: "/items/validate", token, json: body, ...opts });
@@ -243,5 +251,5 @@ function authorizationUrl({ appId, redirectUri, state, codeChallenge }) {
 module.exports = {
   API_BASE, AUTH_URL, PATTERNS, isId, classify, reasonOf,
   call, getMe, getItem, searchItemIds, putItemQuantity, oauthToken, authorizationUrl,
-  domainDiscovery, getCategory, getCategoryAttributes, listingPrices, validateItem, createItem, setDescription,
+  domainDiscovery, getCategory, getCategoryAttributes, listingPrices, searchBySku, validateItem, createItem, setDescription,
 };

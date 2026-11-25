@@ -163,7 +163,10 @@ function publishProblems(data) {
     const n = m ? Number(m[1]) : NaN;
     if (!(n > 0 && n <= 100000)) problems.push(`Completá ${PACKAGE_LABELS[field]} en ${unit}.`);
   }
-  if (/r36/i.test(title) && data.price < R36_MIN_PRICE) problems.push("Las consolas R36s no pueden bajar de $119.990.");
+  // Por el título, el nombre en la página o el SKU: un título cambiado no la saca de la regla.
+  if (/r36/i.test([title, data.productName, data.sku].filter(Boolean).join(" ")) && data.price < R36_MIN_PRICE) {
+    problems.push("Las consolas R36s no pueden bajar de $119.990.");
+  }
   return problems;
 }
 

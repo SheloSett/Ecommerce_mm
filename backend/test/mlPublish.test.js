@@ -311,7 +311,8 @@ describe("publicar", () => {
     assert.equal(db.mlListing.find((l) => l.poolId === pool.id).itemId, item.itemId);
     const note = db.mlProductNote.find((n) => n.productId === 1);
     assert.equal(note.publishedBy, "Ana");
-    assert.deepEqual(note.publishedItems, [{ itemId: item.itemId, variantId: null, value: "" }]);
+    assert.deepEqual(note.publishedItems, [{ itemId: item.itemId, variantId: null, value: "", at: new Date(T0).toISOString() }]);
+    assert.equal(r.mode, "OBSERVAR");
     assert.equal(db.product[0].stock, 7, "el stock de la página no cambia");
   });
 
@@ -420,7 +421,7 @@ describe("publicar", () => {
     assert.match(again.error, /ya está vinculado/);
   });
 
-  test("si Mercado Libre todavía no la agrupó, queda publicada y se avisa que se vincule después", async () => {
+  test("si Mercado Libre todavía no la agrupó, queda guardada sin vincular y no se vuelve a publicar", async () => {
     product();
     const d = await draftOf();
     ml.noUserProduct = true;
@@ -428,7 +429,103 @@ describe("publicar", () => {
     assert.equal(r.ok, true);
     assert.equal(r.items[0].linked, false);
     assert.match(r.warnings[0], /todavía no la agrupó/);
-    assert.equal(db.mlPool.length, 0);
+    assert.equal(db.mlPool.length, 1, "queda en la lista de publicaciones");
+    assert.equal(db.mlPool[0].productId, null);
+
+    const again = await mlPublish.publish(1, payloadFrom(d), "Ana", ctx());
+    assert.equal(again.status, 409);
+    assert.match(again.error, /ya se publicó desde acá \(MLA9\d+\) y falta vincularla/);
+    assert.equal(ml.created.length, 1);
+    const d2 = await draftOf();
+    assert.equal(d2.units[0].include, false, "el borrador la deja sin tildar");
+    assert.match(d2.doubts[0], /ya se publicó desde acá/);
+
+    // Si la borraron en Mercado Libre y se volvieron a traer las publicaciones, se puede publicar de nuevo.
+    ml.items.delete(r.items[0].itemId);
+    db.mlListing[0].status = "sin_ver";
+    const third = await mlPublish.publish(1, payloadFrom(d), "Ana", ctx());
+    assert.equal(third.ok, true, third.error);
+    assert.equal(ml.created.length, 2);
+  });
+
+  test("sin respuesta al crear: esa variante no se vuelve a publicar por media hora", async () => {
+    product({ sku: null });
+    const d = await draftOf();
+    ml.createAnswers = ["timeout"];
+    await mlPublish.publish(1, payloadFrom(d), "Ana", ctx());
+    const again = await mlPublish.publish(1, payloadFrom(d), "Ana", ctx());
+    assert.equal(again.status, 409);
+    assert.match(again.error, /no contestó cuando se publicó/);
+    clock.t += 31 * 60 * 1000;
+    const later = await mlPublish.publish(1, payloadFrom(d), "Ana", ctx());
+    await finish();
+    assert.equal(later.ok, true, later.error);
+  });
+
+  test("si en Mercado Libre ya hay una publicación con ese SKU sin vincular, no publica otra", async () => {
+    product();
+    variants();
+    const d = await draftOf();
+    ml.addUp("MLAU111", 4).addItem("MLA1110001", { up: "MLAU111", sku: "LP40-NEGRO" });
+    const r = await mlPublish.publish(1, payloadFrom(d), "Ana", ctx());
+    assert.equal(r.status, 409);
+    assert.match(r.error, /SKU LP40-NEGRO «Negro» \(MLA1110001\)/);
+    assert.equal(ml.created.length, 0);
+
+    // Si esa publicación ya está vinculada con OTRO producto (el SKU no es único), no frena.
+    db.mlPool.push({ id: 50, key: "UP:MLAU111", productId: 99, variantId: null, active: false, status: "OK" });
+    db.mlListing.push({ id: 50, itemId: "MLA1110001", variationId: "", poolId: 50, title: "Otro", status: "active" });
+    const ok = await mlPublish.publish(1, payloadFrom(d), "Ana", ctx());
+    await finish();
+    assert.equal(ok.ok, true, ok.error);
+
+    reset();
+    product();
+    const d3 = await draftOf();
+    ml.skuSearchFails = true;
+    const down = await mlPublish.publish(1, payloadFrom(d3), "Ana", ctx());
+    assert.equal(down.status, 503);
+    assert.equal(ml.created.length, 0);
+  });
+
+  test("con el modo Apagado no se arma ni se publica nada", async () => {
+    product();
+    const d = await draftOf();
+    db.mlAccount[0].mode = "APAGADO";
+    assert.match((await mlPublish.draft(1, {}, ctx())).error, /modo Apagado/);
+    assert.match((await mlPublish.fees("1000", "MLA1055", ctx())).error, /modo Apagado/);
+    assert.match((await mlPublish.publish(1, payloadFrom(d), "Ana", ctx())).error, /modo Apagado/);
+    assert.equal(ml.created.length, 0);
+  });
+
+  test("R36s por el nombre del producto aunque el título no lo diga; precio con centavos", async () => {
+    product({ name: "Consola R36S Retro", sku: "R36S" });
+    const d = await draftOf();
+    const r = await mlPublish.publish(1, payloadFrom(d, { title: "Consola Retro Portatil", price: 50000 }), "Ana", ctx());
+    assert.ok(r.problems.some((p) => p.includes("119.990")));
+    assert.equal(mlPublish.parsePayload({ ...payloadFrom(d), price: 19.99 }).price, 19.99);
+    assert.equal(mlPublish.parsePayload({ ...payloadFrom(d), price: "19,99" }).price, 19.99);
+  });
+
+  test("variantes todas inactivas: no hay qué publicar (y no se publica el producto suelto)", async () => {
+    product();
+    variants();
+    db.productVariant.forEach((v) => { v.active = false; });
+    assert.match((await mlPublish.draft(1, {}, ctx())).error, /ninguna activa/);
+  });
+
+  test("lo publicado en dos veces queda anotado entero", async () => {
+    product();
+    variants();
+    const d = await draftOf();
+    await mlPublish.publish(1, payloadFrom(d, { units: [{ variantId: 11 }] }), "Ana", ctx());
+    await finish();
+    const d2 = await draftOf();
+    assert.deepEqual(d2.units.map((u) => u.variantId), [12]);
+    await mlPublish.publish(1, payloadFrom(d2), "Beto", ctx());
+    await finish();
+    assert.deepEqual(db.mlProductNote[0].publishedItems.map((e) => e.variantId), [11, 12]);
+    assert.equal(db.mlProductNote[0].publishedBy, "Beto");
   });
 
   test("datos raros en el pedido", () => {

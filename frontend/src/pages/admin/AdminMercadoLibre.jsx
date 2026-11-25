@@ -304,7 +304,7 @@ export default function AdminMercadoLibre() {
           ))}
         </div>
 
-        {tab === "faltan" && <MlMissingTab connected={status?.status === "CONECTADA"} listingsAt={status?.listingsAt} onLinked={load} />}
+        {tab === "faltan" && <MlMissingTab connected={status?.status === "CONECTADA"} mode={status?.mode} listingsAt={status?.listingsAt} onLinked={load} />}
 
         {tab === "publicaciones" && <>
         <div className="flex flex-wrap gap-2 items-center">

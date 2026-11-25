@@ -152,7 +152,7 @@ export const mlApi = {
   publishDraft: (productId, category) => api.post(`/ml/publish/${productId}/draft`, category ? { category } : {}, { timeout: 150000 }),
   publishFees:  (price, category) => api.get("/ml/publish/fees", { params: { price, category } }),
   publishCategories: (q) => api.get("/ml/publish/categories", { params: { q } }),
-  publish:      (productId, payload) => api.post(`/ml/publish/${productId}`, payload, { timeout: 120000 }),
+  publish:      (productId, payload) => api.post(`/ml/publish/${productId}`, payload, { timeout: 300000 }),
 };
 
 export const productsApi = {

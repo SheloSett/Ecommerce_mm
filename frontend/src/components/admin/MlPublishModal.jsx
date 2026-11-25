@@ -135,7 +135,13 @@ export default function MlPublishModal({ product, onClose, onDone }) {
       setResult(res.data);
       onDone?.();
     } catch (err) {
-      const list = err?.response?.data?.problems;
+      if (!err?.response) {
+        // Sin respuesta (corte o demora): el servidor puede haber publicado igual.
+        setProblems(["No llegó la respuesta del servidor: puede que se haya publicado igual. Cerrá esta ventana y fijate en la lista (y en Mercado Libre) antes de volver a probar."]);
+        onDone?.();
+        return;
+      }
+      const list = err.response.data?.problems;
       setProblems(Array.isArray(list) && list.length ? list : [errorText(err, "No se pudo publicar")]);
     } finally {
       setBusy(false);
@@ -182,7 +188,9 @@ export default function MlPublishModal({ product, onClose, onDone }) {
                     {it.value ? ` · ${it.value}` : ""}
                   </div>
                   <div className="text-xs text-slate-500">
-                    {it.active ? "Vinculada y compartiendo stock con la página." : it.linked ? "Vinculada (falta activar desde Publicaciones)." : "Sin vincular todavía."}
+                    {it.active
+                      ? (result.mode === "ACTIVO" ? "Vinculada y compartiendo stock con la página." : "Vinculada y activada: el stock se empieza a compartir cuando el modo de Mercado Libre esté en Activo.")
+                      : it.linked ? "Vinculada (falta activar desde Publicaciones)." : "Sin vincular todavía."}
                   </div>
                 </div>
               ))}
@@ -239,8 +247,8 @@ export default function MlPublishModal({ product, onClose, onDone }) {
                   )}
                   {form.units.map((u) => (
                     <label key={u.variantId ?? "unico"} className="flex items-center gap-2 text-sm">
-                      <input type="checkbox" checked={u.include} onChange={(e) => setUnit(u.variantId, { include: e.target.checked })} />
-                      <span className="flex-1">{u.value || "Único"}</span>
+                      <input type="checkbox" checked={u.include} disabled={!!u.published} onChange={(e) => setUnit(u.variantId, { include: e.target.checked })} />
+                      <span className="flex-1">{u.value || "Único"}{u.published && <span className="text-xs text-amber-700"> · ya publicada, falta vincular</span>}</span>
                       {u.unlimited
                         ? <input value={u.qty} inputMode="numeric" placeholder="Stock" onChange={(e) => setUnit(u.variantId, { qty: e.target.value })} className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm" />
                         : <span className="text-xs text-slate-500">stock {u.qty}</span>}

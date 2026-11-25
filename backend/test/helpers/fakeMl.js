@@ -129,6 +129,12 @@ class FakeMl {
 
     let m;
     if ((m = u.pathname.match(/^\/users\/(\d+)\/items\/search$/))) {
+      const sku = u.searchParams.get("seller_sku");
+      if (sku !== null) {
+        if (this.skuSearchFails) return response(500, { message: "falla" });
+        const found = [...this.items.values()].filter((i) => i.sku === sku && String(i.seller_id) === m[1]).map((i) => i.id);
+        return response(200, { results: found, paging: { total: found.length, offset: 0, limit: 50 } });
+      }
       const status = u.searchParams.get("status");
       const ids = [...this.items.values()].filter((i) => i.status === status && String(i.seller_id) === m[1]).map((i) => i.id);
       const offset = parseInt(u.searchParams.get("offset") || "0", 10);

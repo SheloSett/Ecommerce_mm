@@ -125,7 +125,7 @@ function ProductCard({ p, busy, canPublish, onLink, onDismiss, onSkip, onPublish
   );
 }
 
-export default function MlMissingTab({ connected, listingsAt, onLinked }) {
+export default function MlMissingTab({ connected, mode, listingsAt, onLinked }) {
   const [data, setData] = useState(null);
   const [filter, setFilter] = useState("todos");
   const [withStock, setWithStock] = useState(true);
@@ -226,6 +226,11 @@ export default function MlMissingTab({ connected, listingsAt, onLinked }) {
         <div className="text-xs text-slate-500">
           {products.length} sin vincular · {withCandidates} con una publicación parecida · {data.onMl ?? 0} ya vinculados
         </div>
+        {connected && mode === "APAGADO" && (
+          <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
+            Mercado Libre está en modo Apagado: para publicar, el dueño lo pasa a Observar o Activo en Configuración → Mercado Libre.
+          </div>
+        )}
         {!listingsAt && (
           <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
             Todavía no se trajeron las publicaciones de Mercado Libre: hacelo desde la pestaña Publicaciones para poder compararlas.
@@ -265,7 +270,7 @@ export default function MlMissingTab({ connected, listingsAt, onLinked }) {
 
       <div className="space-y-3">
         {shown.slice(0, limit).map((p) => (
-          <ProductCard key={p.productId} p={p} busy={busyId === p.productId} canPublish={connected} onLink={link} onDismiss={dismiss} onSkip={skip} onPublish={setPublishing} />
+          <ProductCard key={p.productId} p={p} busy={busyId === p.productId} canPublish={connected && mode !== "APAGADO"} onLink={link} onDismiss={dismiss} onSkip={skip} onPublish={setPublishing} />
         ))}
       </div>
       {shown.length > limit && (
