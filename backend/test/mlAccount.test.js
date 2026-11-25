@@ -351,3 +351,94 @@ describe("revisión: publicaciones nuevas y respuestas grandes", () => {
     assert.ok(chunksRead <= 6, `cortó a los ${chunksRead} pedazos de 512 KB`);
   });
 });
+
+describe("acceso prestado por el publicador (ML_TOKEN_SOURCE=publicador)", () => {
+  const pubCfg = { ...cfg, tokenSource: "publicador", publicadorUrl: "http://igwt-equipo-web:8080", publicadorHost: "trastienda.example", publicadorKey: "k".repeat(40) };
+  const { forgetPublicadorToken, internalGet } = require("../src/services/ml/mlPublicadorToken");
+  let calls;
+  let reply;
+  const fakeGet = async (url, headers) => { calls.push({ url, headers }); return reply(); };
+
+  beforeEach(async () => {
+    reset();
+    forgetPublicadorToken();
+    calls = [];
+    const { access } = ml.issueTokens();
+    reply = () => ({ ok: true, status: 200, data: { access_token: access, user_id: "123456789", expires_at: Math.floor(T0 / 1000) + 3 * 3600 } });
+    await fake.mlAccount.create({ data: { id: 1, mlUserId: cfg.expectedUserId, status: "CONECTADA", mode: "ACTIVO" } });
+  });
+
+  test("lo pide al publicador con la clave y el Host del panel, y lo guarda en memoria", async () => {
+    const a = await mlAuth.getAccessToken({ now: () => clock.now(), cfg: pubCfg, publicadorGet: fakeGet });
+    const b = await mlAuth.getAccessToken({ now: () => clock.now(), cfg: pubCfg, publicadorGet: fakeGet });
+    assert.equal(a.ok, true);
+    assert.equal(b.token, a.token);
+    assert.equal(calls.length, 1, "el segundo sale de memoria");
+    assert.equal(calls[0].url, "http://igwt-equipo-web:8080/internal/ml-token");
+    assert.equal(calls[0].headers["X-Internal-Key"], "k".repeat(40));
+    assert.equal(calls[0].headers.Host, "trastienda.example");
+    assert.equal(db.mlAccount[0].accessToken, null, "no se guarda en la base");
+  });
+
+  test("varios pedidos a la vez: una sola consulta; force pide otro", async () => {
+    await Promise.all([1, 2, 3].map(() => mlAuth.getAccessToken({ now: () => clock.now(), cfg: pubCfg, publicadorGet: fakeGet })));
+    assert.equal(calls.length, 1);
+    await mlAuth.getAccessToken({ now: () => clock.now(), cfg: pubCfg, publicadorGet: fakeGet, force: true });
+    assert.equal(calls.length, 2);
+  });
+
+  test("cerca de vencer pide uno nuevo", async () => {
+    await mlAuth.getAccessToken({ now: () => clock.now(), cfg: pubCfg, publicadorGet: fakeGet });
+    clock.advance(3 * 3600 - 60);
+    await mlAuth.getAccessToken({ now: () => clock.now(), cfg: pubCfg, publicadorGet: fakeGet });
+    assert.equal(calls.length, 2);
+  });
+
+  test("un acceso de otra cuenta, una clave rechazada o el publicador en simulación: no", async () => {
+    reply = () => ({ ok: true, status: 200, data: { access_token: "APP_USR-otra-cuenta-xx", user_id: "555", expires_at: Math.floor(T0 / 1000) + 3600 } });
+    assert.match((await mlAuth.getAccessToken({ now: () => clock.now(), cfg: pubCfg, publicadorGet: fakeGet })).message, /no es de la cuenta/);
+    reply = () => ({ ok: false, status: 404, data: null });
+    assert.match((await mlAuth.getAccessToken({ now: () => clock.now(), cfg: pubCfg, publicadorGet: fakeGet, force: true })).message, /no tiene habilitado/);
+    reply = () => ({ ok: false, status: 503, data: null });
+    assert.match((await mlAuth.getAccessToken({ now: () => clock.now(), cfg: pubCfg, publicadorGet: fakeGet, force: true })).message, /no tiene acceso/);
+  });
+
+  test("sin la cuenta conectada en la tienda no se pide nada", async () => {
+    db.mlAccount[0].status = "DESCONECTADA";
+    const r = await mlAuth.getAccessToken({ now: () => clock.now(), cfg: pubCfg, publicadorGet: fakeGet });
+    assert.equal(r.ok, false);
+    assert.equal(calls.length, 0);
+  });
+
+  test("conectar: comprueba que la cuenta sea la de la tienda y la deja conectada sin guardar tokens", async () => {
+    db.mlAccount[0].status = "DESCONECTADA";
+    const r = await mlAuth.connectViaPublicador({ actor: "Dueño", now: clock.now(), cfg: pubCfg, fetchImpl: ml.fetch, publicadorGet: fakeGet });
+    assert.equal(r.ok, true, r.error);
+    assert.equal(db.mlAccount[0].status, "CONECTADA");
+    assert.equal(db.mlAccount[0].accessToken, null);
+    assert.equal(db.mlAccount[0].nickname, "TIENDA_PRUEBA");
+  });
+
+  test("el pedido interno manda el Host y la clave, y corta una respuesta enorme", async () => {
+    const http = require("http");
+    let seen;
+    const server = http.createServer((req, res) => {
+      seen = { host: req.headers.host, key: req.headers["x-internal-key"], url: req.url };
+      if (req.url === "/grande") { res.end("x".repeat(100 * 1024)); return; }
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const port = server.address().port;
+    try {
+      const r = await internalGet(`http://127.0.0.1:${port}/internal/ml-token`, { Host: "trastienda.example", "X-Internal-Key": "clave" });
+      assert.equal(r.status, 200);
+      assert.deepEqual(seen, { host: "trastienda.example", key: "clave", url: "/internal/ml-token" });
+      const big = await internalGet(`http://127.0.0.1:${port}/grande`, {});
+      assert.equal(big.ok, false);
+      assert.equal((await internalGet("https://otro.example/x", {})).ok, false, "solo http por la red interna");
+    } finally {
+      server.close();
+    }
+  });
+});

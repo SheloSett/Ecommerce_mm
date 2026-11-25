@@ -125,6 +125,8 @@ function storefrontAuthHeaders() {
 export const mlApi = {
   status:      () => api.get("/ml/status"),
   startOAuth:  () => api.post("/ml/oauth/start"),
+  // Con la conexión del publicador: comprobarla y dejar la cuenta conectada
+  connectPublicador: () => api.post("/ml/connect-publicador", null, { timeout: 30000 }),
   exchange:    (code, state) => api.post("/ml/oauth/exchange", { code, state }, { timeout: 30000 }),
   disconnect:  () => api.post("/ml/disconnect"),
   setMode:     (mode) => api.put("/ml/settings", { mode }),

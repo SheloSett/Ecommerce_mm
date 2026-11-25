@@ -474,6 +474,13 @@ En el browser, hard refresh con `Ctrl+Shift+R` (si no, te queda el JS viejo cach
 Código en `backend/src/services/ml/`. Se enciende por pasos; en cada uno se puede volver atrás poniendo
 el modo en Apagado (Configuración → Mercado Libre) o sacando `ML_SYNC_ENABLED`.
 
+0. **Conexión: la del publicador (recomendado mientras convivan).** Los dos sistemas usan la misma
+   aplicación de Mercado Libre; el token lo renueva solo el publicador y la tienda se lo pide por la red
+   interna. En el publicador: rama `tienda-token` desplegada, `IGWT_INTERNAL_KEY` en su `.env` y
+   `respond /internal/* 404` en `/srv/proxy/sites/igwt-equipo.caddy` (ver su docs/equipo/LEEME.md). En la
+   tienda: `ML_TOKEN_SOURCE=publicador`, `ML_PUBLICADOR_HOST`, `ML_PUBLICADOR_KEY` (la misma clave),
+   `ML_EXPECTED_USER_ID` y `ML_SYNC_ENABLED=1`. Así no hace falta el paso 2 ni conectar por Mercado Libre:
+   en Configuración → Mercado Libre, "Conectar" solo comprueba que el acceso sea de la cuenta de la tienda.
 1. **Variables** en `backend/.env` del VPS (plantilla en `backend/.env.production.example`):
    `SECRETS_KEY`, `ML_SYNC_ENABLED=1`, `ML_APP_ID`, `ML_CLIENT_SECRET`, `ML_REDIRECT_URI`,
    `ML_WEBHOOK_TOKEN`, `ML_EXPECTED_USER_ID`. Después:

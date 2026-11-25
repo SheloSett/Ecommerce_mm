@@ -10,6 +10,7 @@ const ml = require("../controllers/ml.controller");
 router.get("/status",            authMiddleware, adminMiddleware, requireAnyPermission("configuracion", "productos"), ml.getStatus);
 router.post("/oauth/start",      authMiddleware, adminMiddleware, superAdminMiddleware, ml.startOAuth);
 router.post("/oauth/exchange",   authMiddleware, adminMiddleware, superAdminMiddleware, ml.exchangeOAuth);
+router.post("/connect-publicador", authMiddleware, adminMiddleware, superAdminMiddleware, ml.connectPublicador);
 router.post("/disconnect",       authMiddleware, adminMiddleware, superAdminMiddleware, ml.disconnect);
 router.put("/settings",          authMiddleware, adminMiddleware, superAdminMiddleware, ml.updateSettings);
 

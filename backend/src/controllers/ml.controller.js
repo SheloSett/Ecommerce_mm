@@ -27,6 +27,7 @@ async function getStatus(req, res) {
     const count = (pred) => pools.filter(pred).length;
     res.json({
       enabled:        cfg.enabled,
+      tokenSource:    cfg.tokenSource,
       missing:        missingForConnect(cfg),
       webhookReady:   cfg.webhookToken.length >= 24,
       status:         account?.status || "DESCONECTADA",
@@ -71,6 +72,17 @@ async function exchangeOAuth(req, res) {
     send(res, await mlAuth.exchangeOAuth({ user: req.user, code, state, actor: actorOf(req.user) }));
   } catch (err) {
     console.error("ml exchangeOAuth:", err.message);
+    res.status(500).json({ error: "No se pudo completar la conexión" });
+  }
+}
+
+// Con ML_TOKEN_SOURCE=publicador: comprobar el acceso que presta el publicador y dejar la cuenta conectada.
+async function connectPublicador(req, res) {
+  try {
+    if (mlConfig().tokenSource !== "publicador") return res.status(400).json({ error: "Este servidor usa su propia conexión con Mercado Libre" });
+    send(res, await mlAuth.connectViaPublicador({ actor: actorOf(req.user) }));
+  } catch (err) {
+    console.error("ml connectPublicador:", err.message);
     res.status(500).json({ error: "No se pudo completar la conexión" });
   }
 }
@@ -196,7 +208,7 @@ function webhook(req, res) {
 }
 
 module.exports = {
-  getStatus, startOAuth, exchangeOAuth, disconnect, updateSettings,
+  getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,
   webhook, webhookGate, handleNotification, tokenMatches,
 };

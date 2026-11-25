@@ -20,6 +20,7 @@ const { seal, open } = require("../../utils/secretBox");
 const { reportError } = require("../errorAlerts.service");
 const api = require("./mlApi");
 const { mlConfig, missingForConnect } = require("./mlConfig");
+const { getPublicadorToken, forgetPublicadorToken } = require("./mlPublicadorToken");
 
 const ACCOUNT_ID = 1;
 const REFRESH_MARGIN_MS = 10 * 60 * 1000;
@@ -134,7 +135,33 @@ async function exchangeOAuth({ user, code, state, actor = null, now = new Date()
   return { ok: true, nickname: me.data.nickname || null };
 }
 
+// Con ML_TOKEN_SOURCE=publicador: "conectar" es comprobar que el acceso del publicador es de la cuenta
+// de la tienda y dejarla como conectada. No se guarda ningún token.
+async function connectViaPublicador({ actor = null, now = new Date(), cfg = mlConfig(), fetchImpl, publicadorGet } = {}) {
+  const missing = missingForConnect(cfg);
+  if (missing.length) return { ok: false, error: `Faltan datos en backend/.env: ${missing.join(", ")}` };
+  forgetPublicadorToken();
+  const t = await getPublicadorToken({ cfg, now: () => now, force: true, ...(publicadorGet ? { getImpl: publicadorGet } : {}) });
+  if (!t.ok) return { ok: false, error: t.message };
+  const me = await api.getMe(t.token, { fetchImpl });
+  if (!me.ok) return { ok: false, error: `No se pudo verificar la cuenta: ${me.message}` };
+  if (String(me.data?.id) !== cfg.expectedUserId) return { ok: false, error: "Esa cuenta de Mercado Libre no es la de la tienda." };
+  await ensureAccount();
+  await prisma.mlAccount.update({
+    where: { id: ACCOUNT_ID },
+    data: {
+      mlUserId: cfg.expectedUserId,
+      nickname: typeof me.data.nickname === "string" ? me.data.nickname.slice(0, 80) : null,
+      accessToken: null, refreshToken: null, tokenExpiresAt: null,
+      status: "CONECTADA", connectedAt: now, connectedBy: actor ? String(actor).slice(0, 120) : null,
+      lastError: null, lastErrorAt: null,
+    },
+  });
+  return { ok: true, nickname: me.data.nickname || null };
+}
+
 async function disconnect() {
+  forgetPublicadorToken();
   await ensureAccount();
   await prisma.mlAccount.update({
     where: { id: ACCOUNT_ID },
@@ -203,8 +230,14 @@ async function doRefresh({ now, cfg, fetchImpl, force }) {
  * Token vigente para llamar a la API. force: renovar aunque no esté por vencer (después de un 401).
  * @returns {Promise<{ok:true,token:string}|{ok:false,kind:string,message:string}>}
  */
-async function getAccessToken({ now = () => new Date(), cfg = mlConfig(), fetchImpl, force = false } = {}) {
+async function getAccessToken({ now = () => new Date(), cfg = mlConfig(), fetchImpl, force = false, publicadorGet } = {}) {
   if (!cfg.enabled) return { ok: false, kind: "disabled", message: "Mercado Libre está desactivado en este servidor (ML_SYNC_ENABLED)" };
+  if (cfg.tokenSource === "publicador") {
+    // El acceso lo presta el publicador; la cuenta conectada en la base solo dice si se usa o no.
+    const account = await getAccount();
+    if (!account || account.status !== "CONECTADA") return { ok: false, kind: "not_connected", message: "Mercado Libre no está conectado" };
+    return getPublicadorToken({ cfg, now, force, ...(publicadorGet ? { getImpl: publicadorGet } : {}) });
+  }
   const account = await getAccount();
   if (!account || account.status !== "CONECTADA" || !account.accessToken) {
     return {
@@ -237,4 +270,4 @@ async function getAccessToken({ now = () => new Date(), cfg = mlConfig(), fetchI
   return r;
 }
 
-module.exports = { startOAuth, exchangeOAuth, disconnect, getAccessToken, getAccount, ensureAccount, ACCOUNT_ID };
+module.exports = { startOAuth, exchangeOAuth, connectViaPublicador, disconnect, getAccessToken, getAccount, ensureAccount, ACCOUNT_ID };

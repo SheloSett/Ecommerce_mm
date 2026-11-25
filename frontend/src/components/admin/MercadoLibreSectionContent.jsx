@@ -27,6 +27,13 @@ export default function MercadoLibreSectionContent() {
   const connect = async () => {
     setBusy(true);
     try {
+      if (status.tokenSource === "publicador") {
+        const res = await mlApi.connectPublicador();
+        toast.success(`Conectado${res.data.nickname ? ` como ${res.data.nickname}` : ""}`);
+        await load();
+        setBusy(false);
+        return;
+      }
       const res = await mlApi.startOAuth();
       window.location.assign(res.data.url);
     } catch (err) {
@@ -105,6 +112,9 @@ export default function MercadoLibreSectionContent() {
               className="px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-slate-900 text-sm font-semibold disabled:opacity-50">
               {status.status === "RECONECTAR" ? "Volver a conectar" : "Conectar con Mercado Libre"}
             </button>
+          )}
+          {!connected && status.tokenSource === "publicador" && (
+            <p className="w-full text-xs text-slate-500">Usa la misma conexión que el publicador: no hace falta entrar a Mercado Libre.</p>
           )}
           {status.status !== "DESCONECTADA" && (
             <button type="button" disabled={busy} onClick={disconnect}
