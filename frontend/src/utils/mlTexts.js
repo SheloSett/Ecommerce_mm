@@ -67,3 +67,38 @@ export function since(date, now = new Date()) {
   if (hours < 48) return `hace ${hours} h`;
   return `hace ${Math.round(hours / 24)} días`;
 }
+
+// ─── En la página y no en Mercado Libre ────────────────────────────────────
+
+// Por qué se sugiere una publicación para un producto de la página.
+export function matchSource(candidate) {
+  if (candidate?.by === "sku") return { text: "Mismo SKU", tone: "ok" };
+  if (candidate?.by === "ia") return { text: candidate.confidence === "alta" ? "La IA cree que es el mismo" : "La IA cree que puede ser", tone: "ai" };
+  return { text: "Título parecido", tone: "off" };
+}
+
+// Filtros de la lista: "parecido" (tiene una publicación sugerida), "sin" (no tiene), con stock y texto.
+export function filterMissing(products, { filter = "todos", withStock = false, q = "" } = {}) {
+  const text = String(q || "").trim().toLowerCase();
+  return (products || []).filter((p) => {
+    const has = (p.candidates?.length || 0) > 0;
+    if (filter === "parecido" && !has) return false;
+    if (filter === "sin" && has) return false;
+    if (withStock && !p.stockUnlimited && !(p.qty > 0)) return false;
+    if (!text) return true;
+    return Boolean(p.name?.toLowerCase().includes(text) || p.sku?.toLowerCase().includes(text)
+      || p.candidates?.some((c) => c.listings?.some((l) => l.title?.toLowerCase().includes(text))));
+  });
+}
+
+// Estado de la búsqueda con IA para mostrar al lado del botón (null si no hay nada que decir).
+export function aiSearchText(ai) {
+  if (!ai) return null;
+  if (!ai.available) return "Para usar la IA falta cargar su clave en el servidor.";
+  if (ai.running) return ai.total ? `Buscando con IA… ${ai.done} de ${ai.total} productos` : "Buscando con IA…";
+  if (ai.error) return `La última búsqueda se cortó: ${ai.error}`;
+  if (!ai.finishedAt) return null;
+  const found = ai.found === 1 ? "1 con una publicación parecida" : `${ai.found} con una publicación parecida`;
+  const rest = ai.remaining > 0 ? ` Quedan ${ai.remaining} por revisar: apretá de nuevo.` : "";
+  return ai.total ? `La IA revisó ${ai.total} productos: ${found}.${rest}` : "No había productos nuevos para revisar.";
+}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
+import MlMissingTab from "../../components/admin/MlMissingTab";
 import { mlApi } from "../../services/api";
 import { poolStatus, numbersMatch, cycleKind, parseStockNumber, since, accountStatus } from "../../utils/mlTexts";
 import { movementDate } from "../../utils/stockMovements";
@@ -10,6 +11,7 @@ import { movementDate } from "../../utils/stockMovements";
 // variante de la página. Las publicaciones que Mercado Libre agrupa (mismo producto, distinta
 // condición de venta) comparten stock y aparecen juntas. Vincular no cambia nada: el stock se
 // empieza a compartir al "Activar", eligiendo qué número queda. Ver backend/src/services/ml/.
+// La otra pestaña, "En la página y no en Mercado Libre", está en components/admin/MlMissingTab.jsx.
 
 const TONE = {
   ok:   "bg-emerald-100 text-emerald-700",
@@ -212,6 +214,7 @@ export default function AdminMercadoLibre() {
   const [q, setQ] = useState("");
   const [modal, setModal] = useState(null); // { type, pool }
   const [busyId, setBusyId] = useState(null);
+  const [tab, setTab] = useState("publicaciones");
 
   const load = useCallback(async () => {
     try {
@@ -292,6 +295,18 @@ export default function AdminMercadoLibre() {
           </button>
         </div>
 
+        <div className="flex gap-1 border-b border-slate-200">
+          {[["publicaciones", "Publicaciones de Mercado Libre"], ["faltan", "En la página y no en Mercado Libre"]].map(([id, label]) => (
+            <button key={id} type="button" onClick={() => setTab(id)}
+              className={`px-3 py-2 text-sm font-semibold border-b-2 -mb-px ${tab === id ? "border-blue-600 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-700"}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === "faltan" && <MlMissingTab connected={status?.status === "CONECTADA"} listingsAt={status?.listingsAt} onLinked={load} />}
+
+        {tab === "publicaciones" && <>
         <div className="flex flex-wrap gap-2 items-center">
           {FILTERS.map((f) => (
             <button key={f.id} type="button" onClick={() => setFilter(f.id)}
@@ -382,6 +397,7 @@ export default function AdminMercadoLibre() {
             );
           })}
         </div>
+        </>}
       </div>
 
       {modal?.type === "link" && <LinkModal pool={modal.pool} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />}

@@ -9,6 +9,8 @@ const mlAuth = require("../services/ml/mlAuth");
 const mlPools = require("../services/ml/mlPools");
 const { refreshListings, isRefreshing, attachItem } = require("../services/ml/mlListings");
 const mlWorker = require("../services/ml/mlWorker");
+const mlMissing = require("../services/ml/mlMissing");
+const mlMatchAi = require("../services/ml/mlMatchAi");
 
 const MODES = new Set(["APAGADO", "OBSERVAR", "ACTIVO"]);
 
@@ -142,6 +144,19 @@ const checkPool    = wrap((req) => mlPools.checkPool(req.params.id));
 const poolCycles   = wrap((req) => mlPools.poolCycles(req.params.id));
 const peekPool     = wrap((req) => mlPools.peekPool(req.params.id));
 
+// ─── En la página y no en Mercado Libre ─────────────────────────────────────
+
+const listMissing  = wrap(async () => ({ ok: true, ...(await mlMissing.listMissing()), ai: mlMatchAi.aiStatus() }));
+const skipProduct  = wrap((req) => mlMissing.setSkip(req.params.productId, req.body?.skip === true, actorOf(req.user)));
+const dismissMatch = wrap((req) => mlMissing.dismiss(req.params.productId, req.body?.poolId));
+
+// La búsqueda con IA corre en segundo plano (puede tardar minutos): el panel mira el avance en /missing.
+function startAiSearch(req, res) {
+  const r = mlMatchAi.startAiSearch({ actor: actorOf(req.user), force: req.body?.force === true });
+  if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+  return res.status(202).json({ ok: true, started: r.started });
+}
+
 // ─── Avisos de Mercado Libre (público) ──────────────────────────────────────
 // Mercado Libre no firma sus avisos: la dirección lleva una clave (ML_WEBHOOK_TOKEN). Sin la clave
 // correcta responde 404 sin tocar la base. Con la clave, responde 200 enseguida (Mercado Libre pide
@@ -210,5 +225,6 @@ function webhook(req, res) {
 module.exports = {
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,
+  listMissing, skipProduct, dismissMatch, startAiSearch,
   webhook, webhookGate, handleNotification, tokenMatches,
 };

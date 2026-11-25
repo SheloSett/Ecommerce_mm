@@ -1,5 +1,5 @@
 -- ─────────────────────────────────────────────────────────────────────────────
--- Migración: Mercado Libre, stock compartido (ml_account, ml_pools, ml_listings, ml_cycles)
+-- Migración: Mercado Libre, stock compartido (ml_account, ml_pools, ml_listings, ml_cycles, ml_product_notes)
 -- Fecha: 2026-11-11
 --
 -- Qué hace (100 % aditivo, no borra ni modifica datos existentes):
@@ -8,6 +8,8 @@
 --                 y su vínculo con un producto o variante de la página
 --   ml_listings → las publicaciones de la cuenta, vinculadas o no
 --   ml_cycles   → bitácora del motor (lo que leyó, aplicó y escribió)
+--   ml_product_notes → productos de la página que no están en Mercado Libre: "no va", "no es esta"
+--                 y lo que encontró la IA
 -- Ver backend/src/services/ml/.
 --
 -- Requiere la migración del historial de stock (migracion-stock-movimientos.sql) ya aplicada.
@@ -119,6 +121,18 @@ CREATE TABLE IF NOT EXISTS "ml_cycles" (
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "ml_cycles_pkey" PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS "ml_product_notes" (
+    "productId" INTEGER NOT NULL,
+    "skip" BOOLEAN NOT NULL DEFAULT false,
+    "skipBy" TEXT,
+    "dismissed" INTEGER[],
+    "aiHints" JSONB,
+    "aiCheckedAt" TIMESTAMP(3),
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "ml_product_notes_pkey" PRIMARY KEY ("productId")
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS "ml_pools_key_key" ON "ml_pools"("key");

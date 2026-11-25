@@ -274,4 +274,4 @@ function suggestionsFor(listings, units) {
   return scored.sort((a, b) => b.score - a.score).slice(0, 3);
 }
 
-module.exports = { refreshListings, isRefreshing, attachItem, rowsOf, skuOf, linkableUnits, suggestionsFor };
+module.exports = { refreshListings, isRefreshing, attachItem, rowsOf, skuOf, linkableUnits, suggestionsFor, wordsOf, similarity, normSku };

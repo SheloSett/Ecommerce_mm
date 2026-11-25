@@ -30,9 +30,13 @@ const TABLES = {
     fields: ["id", "poolId", "kind", "readQty", "readSold", "webBefore", "webAfter", "delta", "writeQty", "storedQty", "result", "detail", "createdAt"],
     defaults: () => ({}),
   },
+  mlProductNote: {
+    fields: ["productId", "skip", "skipBy", "dismissed", "aiHints", "aiCheckedAt", "updatedAt"],
+    defaults: () => ({ skip: false, dismissed: [] }),
+  },
   product: {
-    fields: ["id", "name", "sku", "stock", "stockUnlimited", "active", "hiddenByAdmin", "updatedAt"],
-    defaults: () => ({ stock: 0, stockUnlimited: false, active: true, hiddenByAdmin: false }),
+    fields: ["id", "name", "sku", "description", "images", "visibility", "stock", "stockUnlimited", "active", "hiddenByAdmin", "updatedAt"],
+    defaults: () => ({ stock: 0, stockUnlimited: false, active: true, hiddenByAdmin: false, images: [], visibility: "AMBOS" }),
   },
   productVariant: {
     fields: ["id", "productId", "sku", "stock", "stockUnlimited", "active", "combination", "updatedAt"],
@@ -158,8 +162,14 @@ function makeTable(db, name, now) {
   };
 }
 
-// db: { mlAccount: [], mlPool: [], mlListing: [], mlCycle: [], product: [], productVariant: [], movements: [] }
-function makeFakePrisma(getDb, now = () => new Date()) {
+// db: { mlAccount: [], mlPool: [], mlListing: [], mlCycle: [], mlProductNote: [], product: [], productVariant: [], movements: [] }
+// (las tablas que falten se crean vacías)
+function makeFakePrisma(rawGetDb, now = () => new Date()) {
+  const getDb = () => {
+    const db = rawGetDb();
+    if (db) for (const name of Object.keys(TABLES)) if (!db[name]) db[name] = [];
+    return db;
+  };
   const client = {};
   for (const name of Object.keys(TABLES)) {
     Object.defineProperty(client, name, { get: () => makeTable(getDb(), name, now), enumerable: true, configurable: true });

@@ -1,6 +1,6 @@
 # Stock central, Mercado Libre y ARCA: lo que falta y las dudas
 
-Actualizado el 11/11/2026. Plan aprobado: [plan.md](plan.md) (copia del plan de esa sesión).
+Actualizado el 25/11/2026. Plan aprobado: [plan.md](plan.md) (copia del plan de esa sesión).
 El avance real es el `git log` de cada rama. Las tres ramas están en GitHub desde el 11/11/2026, **sin
 desplegar**: el dueño dijo "todavía no" y quiere seguir desde otra computadora, con una guía para probar
 y vincular (https://claude.ai/artifact/QR2smbHsBBskC6EPjKfeKC, privada). Estas notas se borran cuando
@@ -80,3 +80,25 @@ ARCA (para el contador):
 Del dueño:
 - ¿Cuándo sale la Etapa 0? (Dijo "todavía no" el 11/11.)
 - ¿Sale antes, solo, el arreglo del documento del checkout?
+
+## 25/11/2026: el publicador adentro de la web, por partes (rama mercadolibre-stock, sin desplegar)
+Pedido del dueño (24/11): stock vinculado entre los dos, saber qué productos de la página no están en Mercado
+Libre (aunque estén con otro nombre) y un botón para publicarlos, con la IA. Decisiones: el precio de Mercado Libre
+se pregunta cada vez (suele ser más caro por la comisión: mostrarla); publican los admins con permiso de Productos.
+- [x] 1. Una sola conexión (e680cbf): con `ML_TOKEN_SOURCE=publicador` la tienda le pide el acceso al publicador
+  (`GET /internal/ml-token`, rama `tienda-token` del publicador, commit 17646f5, sin subir). Para desplegar: en el
+  publicador `IGWT_INTERNAL_KEY` (32+ caracteres) y `respond /internal/* 404` en `/srv/proxy/sites/igwt-equipo.caddy`;
+  en la tienda `ML_SYNC_ENABLED=1`, `ML_TOKEN_SOURCE=publicador`, `ML_PUBLICADOR_HOST`, `ML_PUBLICADOR_KEY` (la misma
+  clave), `ML_EXPECTED_USER_ID=419831750`.
+- [x] 2. Pestaña "En la página y no en Mercado Libre" (AVANCES 218): candidatos por SKU, título y "Buscar parecidos
+  con IA" (Claude, `ANTHROPIC_API_KEY` que ya está; `ML_AI_MODEL` opcional). Tabla nueva `ml_product_notes` dentro
+  de `migracion-mercadolibre.sql`.
+- [ ] Probar "Buscar parecidos con IA" contra la IA de verdad (todo lo probado fue con una IA simulada). Costo
+  estimado: menos de US$ 1 cada 300 productos.
+- [ ] 3. Botón "Publicar en Mercado Libre" con la IA: categoría (domain_discovery), atributos obligatorios, título
+  con family_name, descripción con el membrete y el pie de siempre, precio preguntado cada vez mostrando la comisión
+  (listing_prices), un color = una publicación, validar antes de publicar, y que quede vinculada sola. Reglas del
+  publicador a copiar: gold_special, retiro en persona sin envío gratis, SELLER_SKU sku-código, sin MAIN_COLOR, sin
+  emojis, IVA 21 % e impuesto de importación 0 %, medidas del paquete con +2/+2/+1 cm, hasta 10 fotos, R36s nunca
+  menos de $119.990.
+- [ ] Revisión de seguridad y de código de las tres partes antes de mergear.

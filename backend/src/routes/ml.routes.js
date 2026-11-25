@@ -1,7 +1,8 @@
 // Mercado Libre en el panel (/api/ml). La dirección pública de avisos va aparte, en mlWebhook.routes.js.
 //
 // Permisos: conectar, desconectar y cambiar el modo, solo el superadministrador (es la cuenta de
-// ventas de la tienda). Ver el estado: Configuración o Productos. Publicaciones y vínculos: Productos.
+// ventas de la tienda). Ver el estado: Configuración o Productos. Publicaciones, vínculos y la lista de
+// productos que no están en Mercado Libre (con la búsqueda con IA): Productos.
 const express = require("express");
 const router  = express.Router();
 const { authMiddleware, adminMiddleware, superAdminMiddleware, requireAnyPermission } = require("../middleware/auth.middleware");
@@ -25,5 +26,11 @@ router.post("/pools/:id/activate",   authMiddleware, adminMiddleware, requireAny
 router.post("/pools/:id/deactivate", authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.deactivate);
 router.post("/pools/:id/resolve",    authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.resolvePool);
 router.post("/pools/:id/check",      authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.checkPool);
+
+// En la página y no en Mercado Libre (los vínculos se hacen con /pools/:id/link)
+router.get("/missing",                       authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.listMissing);
+router.post("/missing/ai",                   authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.startAiSearch);
+router.post("/missing/:productId/skip",      authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.skipProduct);
+router.post("/missing/:productId/dismiss",   authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.dismissMatch);
 
 module.exports = router;
