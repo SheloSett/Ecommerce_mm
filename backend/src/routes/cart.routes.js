@@ -43,6 +43,13 @@ const PRICE_SELECT = {
 // Mismo criterio que sameMoney() en offers.service.js.
 const priceDiffers = (a, b) => Math.abs(a - b) >= 0.005;
 
+// ¿Se le avisa al cliente que el precio cambió desde que lo agregó? Solo si BAJÓ (pedido de la clienta,
+// 28/11/2026): "que el cliente no se entere si subí los precios o si se terminó una campaña o un descuento
+// por cantidad; si bajó, ahí sí". Si subió, el carrito muestra solo el precio de hoy, sin el anterior
+// tachado. El precio que se cobra es siempre el de hoy, en los dos casos (esto es solo el aviso).
+// Antes el aviso salía con cualquier cambio: priceDiffers(current, added).
+const priceDropped = (current, added) => priceDiffers(current, added) && current < added;
+
 // Etiqueta de una variante, con el mismo formato que la tienda y el checkout ("Color: Negro / Talle: M").
 const variantLabelOf = (variant) => {
   const combo = variant && Array.isArray(variant.combination) ? variant.combination : [];
@@ -147,8 +154,11 @@ async function enrichCarts(carts) {
       let previousPrice = null;
       if (product) {
         const current = effectiveUnitPrice({ product, variant, isMayorista, quantity: item.quantity });
+        // Antes: if (current > 0 && priceDiffers(current, item.price)) { previousPrice = item.price; price = current; }
+        // El precio de hoy se usa siempre que cambió (subió o bajó); el anterior solo viaja si bajó
+        // (ver priceDropped arriba).
         if (current > 0 && priceDiffers(current, item.price)) {
-          previousPrice = item.price;
+          if (priceDropped(current, item.price)) previousPrice = item.price;
           price = current;
         }
       }
@@ -362,7 +372,8 @@ async function buildGuestCart(rawItems) {
 
     const current = effectiveUnitPrice({ product, variant, isMayorista: false, quantity: line.quantity });
     const price = current > 0 ? current : (line.addedPrice ?? 0);
-    const previousPrice = line.addedPrice !== null && current > 0 && priceDiffers(current, line.addedPrice) ? line.addedPrice : null;
+    // Antes: ... && priceDiffers(current, line.addedPrice) ? ... — el anterior solo si bajó (ver priceDropped)
+    const previousPrice = line.addedPrice !== null && current > 0 && priceDropped(current, line.addedPrice) ? line.addedPrice : null;
 
     return [{
       id:           line.key,

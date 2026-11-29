@@ -73,9 +73,13 @@ describe("carrito sin cuenta", () => {
     assert.doesNotMatch(JSON.stringify(res.body), /wholesale|600|500/);
   });
 
-  test("avisa si el precio cambió desde que lo agregó", async () => {
+  // Antes: "avisa si el precio cambió desde que lo agregó", con subio → [900, 800, true]. Desde el
+  // 28/11/2026 solo se avisa si BAJÓ: si subió, el precio de hoy y nada más (pedido de la clienta).
+  test("avisa si el precio bajó desde que lo agregó; si subió, solo el precio de hoy", async () => {
     const subio = await only({ productId: 1, quantity: 1, price: 800 });
-    assert.deepEqual([subio.price, subio.previousPrice, subio.priceChanged], [900, 800, true]);
+    assert.deepEqual([subio.price, subio.previousPrice, subio.priceChanged], [900, null, false]);
+    const bajo = await only({ productId: 1, quantity: 1, price: 1000 });
+    assert.deepEqual([bajo.price, bajo.previousPrice, bajo.priceChanged], [900, 1000, true]);
     const igual = await only({ productId: 1, quantity: 1, price: 900 });
     assert.deepEqual([igual.price, igual.previousPrice, igual.priceChanged], [900, null, false]);
   });

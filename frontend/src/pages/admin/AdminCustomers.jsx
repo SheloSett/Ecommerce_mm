@@ -936,7 +936,9 @@ export default function AdminCustomers() {
                               {/* item.price es el precio VIGENTE, recalculado por el backend en cada
                                   lectura. previousPrice es al que el cliente lo agregó: se muestra
                                   tachado cuando cambió (típico al terminar una campaña de ofertas),
-                                  así se entiende por qué el cliente puede estar esperando otro monto. */}
+                                  así se entiende por qué el cliente puede estar esperando otro monto.
+                                  Desde el 28/11/2026 solo llega si BAJÓ (ver priceDropped en cart.routes.js):
+                                  acá se ve lo mismo que el cliente, que no se entera de los aumentos. */}
                               <p className="text-xs text-slate-400">
                                 ${item.price.toLocaleString("es-AR", { minimumFractionDigits: 2 })} c/u
                                 {item.priceChanged && (

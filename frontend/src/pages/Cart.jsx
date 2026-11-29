@@ -143,6 +143,9 @@ export default function Cart() {
                 // item.price ya es el precio VIGENTE (lo recalcula el backend en cada lectura);
                 // previousPrice es al que lo había agregado. Se avisa para que no se entere del
                 // cambio recién cuando le llega el pedido — típico al terminar una campaña de ofertas.
+                // Desde el 28/11/2026 el servidor solo manda previousPrice si el precio BAJÓ (pedido de la
+                // clienta: si subió, el cliente ve solo el de hoy). priceUp queda siempre en false; se deja
+                // por si algún carrito viejo en el navegador todavía trae un aumento.
                 const priceUp  = item.priceChanged && item.price > item.previousPrice;
                 return (
                   <div

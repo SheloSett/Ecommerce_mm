@@ -1159,9 +1159,12 @@ export default function Checkout() {
                   {items.some((i) => i.priceChanged) && (
                     <div className="flex gap-2 items-start bg-amber-50 border border-amber-200 rounded-lg p-3">
                       <span className="material-symbols-outlined text-[18px] text-amber-700 shrink-0">info</span>
+                      {/* Antes: "Actualizamos algunos precios desde que agregaste...". Desde el 28/11/2026 el
+                          servidor solo marca priceChanged cuando el precio BAJÓ (si subió, el cliente ve
+                          solo el de hoy, sin aviso; ver priceDropped en cart.routes.js). */}
                       <p className="text-xs text-amber-800 leading-relaxed">
-                        <span className="font-bold">Actualizamos algunos precios</span> desde que
-                        agregaste los productos al carrito. Los importes de abajo son los vigentes.
+                        <span className="font-bold">¡Bajaron algunos precios</span> desde que
+                        agregaste los productos al carrito! Los importes de abajo son los vigentes.
                       </p>
                     </div>
                   )}
