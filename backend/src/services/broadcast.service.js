@@ -632,13 +632,18 @@ function pickWhatsappRecipients(customers, audience) {
 }
 
 // La campaña o promo a avisar: { item, live, kind, ref } (ref = { offerId } | { cartPromoId }).
-async function waTarget(target, id) {
+// now: el momento contra el que se mira si está vigente. El cron (announceStartedWhatsapp) pasa el suyo, así
+// la consulta y este control usan la misma hora (28/11/2026: con el reloj real acá y otra hora en la consulta,
+// los tests del aviso automático empezaron a fallar solos al pasar la fecha de fin de sus datos de prueba,
+// y con ellos el build del VPS, que corre npm test).
+// Antes: async function waTarget(target, id) { ... isPromoLive(item) ... offerState(item) ... }
+async function waTarget(target, id, now = new Date()) {
   if (target === "promo") {
     const item = await prisma.cartPromo.findUnique({ where: { id } });
-    return { item, live: !!item && isPromoLive(item), kind: "WA_PROMO", ref: { cartPromoId: id } };
+    return { item, live: !!item && isPromoLive(item, now), kind: "WA_PROMO", ref: { cartPromoId: id } };
   }
   const item = await prisma.offer.findUnique({ where: { id } });
-  return { item, live: !!item && offerState(item) === "ACTIVA", kind: "WA_OFFER", ref: { offerId: id } };
+  return { item, live: !!item && offerState(item, now) === "ACTIVA", kind: "WA_OFFER", ref: { offerId: id } };
 }
 
 // Texto del aviso para un destinatario. cache: Map compartido (la promo / campaña y la configuración).
@@ -689,9 +694,12 @@ async function whatsappPreview(target, id) {
 
 // Encola el aviso por WhatsApp de una campaña o promo VIGENTE, a todos los que les aplica. Una sola vez
 // salvo force (el admin confirma que lo quiere mandar de nuevo).
-async function announceWhatsapp(target, id, { createdBy = null, force = false } = {}) {
+// now: ver waTarget (lo pasa el cron; desde el botón del panel es la hora de verdad)
+// Antes: async function announceWhatsapp(target, id, { createdBy = null, force = false } = {}) {
+async function announceWhatsapp(target, id, { createdBy = null, force = false, now = new Date() } = {}) {
   if (!whatsappConfigured()) throw new BroadcastError(400, "El WhatsApp de avisos todavía no está configurado (Emails → WhatsApp)");
-  const { item, live, kind, ref } = await waTarget(target, id);
+  // Antes: const { item, live, kind, ref } = await waTarget(target, id);
+  const { item, live, kind, ref } = await waTarget(target, id, now);
   if (!item) throw new BroadcastError(404, target === "promo" ? "Promo no encontrada" : "Campaña no encontrada");
   if (!live) throw new BroadcastError(400, "Solo se puede avisar mientras está vigente (en fecha y sin pausar)");
   // Mientras se arma uno, otro intento del mismo (el cron y el botón a la vez) espera afuera: si no, los
@@ -743,7 +751,8 @@ async function announceStartedWhatsapp(now = new Date()) {
     const prev = await prisma.emailBroadcast.findFirst({ where: { channel: "WHATSAPP", ...d.ref }, select: { id: true } });
     if (prev) continue;
     try {
-      const b = await announceWhatsapp(d.target, d.id);
+      // Antes: announceWhatsapp(d.target, d.id) — miraba si seguía vigente con otra hora que la consulta
+      const b = await announceWhatsapp(d.target, d.id, { now });
       console.log(`[WHATSAPP] Aviso de "${d.name}" en cola para ${b.total} cliente(s)`);
     } catch (err) {
       if (err.status === 409) continue;
