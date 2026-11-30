@@ -500,6 +500,8 @@ funciona -> preguntar si esta bien que deje sumar mas del stock disponible... el
 
 241- Mercado Libre: foto, precio y stock en la lista de publicaciones (30/11/2026): al conectar la cuenta de verdad y traer las publicaciones (875 en 804 pozos), el dueño vio "no veo foto ni precio ni stock ni nada". La foto: Mercado Libre manda thumbnail con http:// (y casi nunca secure_thumbnail) y la tienda solo aceptaba https, así que las descartaba todas; ahora la pasa a https, como el publicador (equipo/gateway.py), siempre solo de mlstatic.com, y una variación con foto propia usa la suya. El precio: no se guardaba; columnas nuevas price y currency en ml_listings (migracion-ml-precios.sql) y se muestra al lado de cada publicación. El stock: el panel mostraba solo lo que lee el motor (recién en Observar o Activo); ahora, si no hay lectura, el que trajo "Traer publicaciones" (con la aclaración). Además la lista muestra primero las activas y después las pausadas. Foto y precio aparecen después de volver a tocar "Traer publicaciones". Tests en mlAccount.test.js. Migración: backend/scripts/migracion-ml-precios.sql. ✅
 
+242- Mercado Libre: la lista de publicaciones, de entrada solo las activas y de a 50 (30/11/2026): al traer las 875 publicaciones de la cuenta (la mayoría pausadas viejas), el dueño dijo "trajo una cantidad impresionante de productos". Ahora arriba de la lista hay "En Mercado Libre: Activas (N) / Pausadas (N) / Todas (N)", de entrada Activas, y se muestran de a 50 con "Ver más". Los vínculos con problemas (o que se quedaron sin publicaciones) se ven siempre. Solo pantalla, sin migración. ✅
+
 ##
 
 

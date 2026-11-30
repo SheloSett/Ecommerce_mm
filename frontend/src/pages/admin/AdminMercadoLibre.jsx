@@ -28,6 +28,15 @@ const FILTERS = [
   { id: "problema",  label: "Con problemas" },
 ];
 
+// De a cuántas publicaciones se muestran (con "Ver más")
+const PAGE = 50;
+// Estado de un pozo en Mercado Libre: activo si alguna de sus publicaciones lo está.
+function mlStateOf(p) {
+  if (p.listings.some((l) => l.status === "active")) return "active";
+  if (p.listings.some((l) => l.status === "paused")) return "paused";
+  return "other";
+}
+
 function errorText(err, fallback) {
   return err?.response?.data?.error || fallback;
 }
@@ -222,6 +231,11 @@ export default function AdminMercadoLibre() {
   const [pools, setPools] = useState(null);
   const [filter, setFilter] = useState("todos");
   const [q, setQ] = useState("");
+  // Estado de la publicación en Mercado Libre (30/11/2026: al traer las 875 publicaciones, la mayoría pausadas
+  // viejas, el dueño dijo "trajo una cantidad impresionante"). De entrada solo las activas, y de a PAGE.
+  const [mlState, setMlState] = useState("active");
+  const [limit, setLimit] = useState(PAGE);
+  useEffect(() => { setLimit(PAGE); }, [filter, q, mlState]);
   const [modal, setModal] = useState(null); // { type, pool }
   const [busyId, setBusyId] = useState(null);
   const [tab, setTab] = useState("publicaciones");
@@ -273,6 +287,9 @@ export default function AdminMercadoLibre() {
     // Primero lo que necesita atención: problemas, después sin vincular o sin activar, al final lo que anda.
     const rank = (p) => (p.productId && p.status !== "OK" ? 0 : !p.productId || !p.active ? 1 : 2);
     return (pools || []).filter((p) => {
+      // Un vínculo con problemas (o que se quedó sin publicaciones) se ve siempre, esté como esté en ML.
+      const needsLook = p.productId && (p.status !== "OK" || !p.listings.length);
+      if (mlState !== "all" && mlStateOf(p) !== mlState && !needsLook) return false;
       if (filter === "sin" && p.productId) return false;
       if (filter === "vinculado" && !p.productId) return false;
       if (filter === "activo" && !(p.productId && p.active && p.status === "OK")) return false;
@@ -281,7 +298,13 @@ export default function AdminMercadoLibre() {
       return p.listings.some((l) => l.title?.toLowerCase().includes(text) || l.sku?.toLowerCase().includes(text) || l.itemId.toLowerCase().includes(text))
         || p.unit?.name?.toLowerCase().includes(text);
     }).sort((a, b) => rank(a) - rank(b));
-  }, [pools, filter, q]);
+  }, [pools, filter, q, mlState]);
+  // Cuántas hay de cada estado en Mercado Libre (para los botones)
+  const stateCounts = useMemo(() => {
+    const c = { active: 0, paused: 0, all: (pools || []).length };
+    for (const p of pools || []) { const s = mlStateOf(p); if (s in c) c[s]++; }
+    return c;
+  }, [pools]);
 
   const account = accountStatus(status?.status);
 
@@ -327,6 +350,17 @@ export default function AdminMercadoLibre() {
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar…"
             className="ml-auto w-full sm:w-64 rounded-xl border border-slate-300 px-3 py-1.5 text-sm" />
         </div>
+        {/* En Mercado Libre: activas (de entrada), pausadas o todas */}
+        <div className="flex flex-wrap gap-2 items-center text-xs">
+          <span className="text-slate-500">En Mercado Libre:</span>
+          {[["active", "Activas"], ["paused", "Pausadas"], ["all", "Todas"]].map(([id, label]) => (
+            <button key={id} type="button" onClick={() => setMlState(id)}
+              className={`px-3 py-1 rounded-full font-semibold border ${mlState === id ? "bg-yellow-100 text-yellow-900 border-yellow-300" : "bg-white text-slate-600 border-slate-200"}`}>
+              {label} ({stateCounts[id]})
+            </button>
+          ))}
+          {pools && <span className="ml-auto text-slate-500">{shown.length} en la lista</span>}
+        </div>
 
         {!pools && <p className="text-sm text-slate-500">Cargando…</p>}
         {pools?.length === 0 && (
@@ -336,7 +370,8 @@ export default function AdminMercadoLibre() {
         )}
 
         <div className="space-y-3">
-          {shown.map((p) => {
+          {/* Antes: shown.map, las 800 juntas. Ahora de a PAGE con "Ver más". */}
+          {shown.slice(0, limit).map((p) => {
             const st = poolStatus(p);
             const match = numbersMatch(p);
             const busy = busyId === p.id;
@@ -415,6 +450,15 @@ export default function AdminMercadoLibre() {
             );
           })}
         </div>
+        {shown.length > limit && (
+          <button type="button" onClick={() => setLimit((n) => n + PAGE)}
+            className="w-full py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-600 hover:bg-slate-50">
+            Ver más ({shown.length - limit} más)
+          </button>
+        )}
+        {pools?.length > 0 && shown.length === 0 && (
+          <p className="text-sm text-slate-500">No hay publicaciones con estos filtros.</p>
+        )}
         </>}
       </div>
 
