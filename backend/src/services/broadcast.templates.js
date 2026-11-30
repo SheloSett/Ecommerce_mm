@@ -588,13 +588,21 @@ ${ctx.unsubscribeUrl ? `<p style="margin:18px 0 0;font-size:12px;color:#888888">
 // ── Avisos de campañas por WhatsApp (Evolution, 25/11/2026) ───────────────────
 // Texto plano con el formato de WhatsApp (*negrita*). Corto y personal: es lo que menos llama la atención
 // de WhatsApp (el número de avisos no es el oficial, ver whatsapp.service.js). Siempre con el link de baja
-// y la aclaración de que el número no se lee. ctx: { storeName, frontendUrl, unsubscribeUrl, storePhone }
+// y el número de la tienda para consultas. ctx: { storeName, frontendUrl, unsubscribeUrl, storePhone }
 // (storePhone ya para mostrar, ej. "11 5039-5166").
+// 30/11/2026: termina invitando a contestar. El 26/11 WhatsApp desvinculó el servidor a los 2 mensajes de
+// promo (número de un día, a gente que no lo tenía agendado); que respondan y agenden el número es lo que más
+// confianza le da. Antes el pie decía "Este número solo envía avisos. Si necesitás algo, escribinos al ...",
+// que justamente desalentaba responder. Las respuestas llegan a la eSIM (teléfono o WhatsApp Web): no hace falta
+// contestarlas, nada automático las lee.
 function whatsappFooter(ctx) {
   return [
-    ctx.unsubscribeUrl ? `Si no querés recibir más promos: ${ctx.unsubscribeUrl}` : null,
-    `Este número solo envía avisos. Si necesitás algo, escribinos al ${ctx.storePhone}.`,
-  ].filter(Boolean).join("\n");
+    "¿Querés seguir recibiendo las ofertas por acá? Respondé *SÍ* y agendá este número 📲",
+    [
+      ctx.unsubscribeUrl ? `Si no querés recibir más promos: ${ctx.unsubscribeUrl}` : null,
+      `Para consultas o pedidos, escribinos al ${ctx.storePhone}.`,
+    ].filter(Boolean).join("\n"),
+  ].join("\n\n");
 }
 
 // promo: ya en la versión de quien lo recibe (promoForCustomer), con scopeLabel si es para algunos productos.

@@ -82,8 +82,11 @@ describe("campañas por WhatsApp", () => {
     assert.match(min, /^Hola Ana! 👋/);
     assert.match(min, /Arrancó \*Black Friday\* en Tienda: hasta 10% de descuento sobre el total de tu compra/);
     assert.match(min, /• A partir de \$ 100\.000: 5% de descuento/);
+    // 30/11/2026: invita a contestar (antes decía "Este número solo envía avisos")
+    assert.match(min, /Respondé \*SÍ\* y agendá este número/);
+    assert.ok(!/solo envía avisos/.test(min), "no desalienta a contestar");
     assert.match(min, /Si no querés recibir más promos: https:\/\/tienda\.test\/baja/);
-    assert.match(min, /escribinos al 11 5039-5166\.$/);
+    assert.match(min, /Para consultas o pedidos, escribinos al 11 5039-5166\.$/);
     const may = whatsappPromoText(promoForCustomer(promo, "MAYORISTA"), { name: "Beto", type: "MAYORISTA" }, ctx);
     assert.match(may, /^\*EXCLUSIVO PARA MAYORISTAS\*/);
     assert.match(may, /• A partir de \$ 500\.000: 18% de descuento/);
@@ -94,6 +97,7 @@ describe("campañas por WhatsApp", () => {
     const t = whatsappOfferText(offer, "retail", { name: "Ana", type: "MINORISTA" }, ctx);
     assert.match(t, /Arrancó \*Hot Sale\* en Tienda/);
     assert.match(t, /https:\/\/tienda\.test\/catalogo\?offerId=9/);
+    assert.match(t, /Respondé \*SÍ\* y agendá este número/);
   });
 
   test("a quién le llega: con celular válido, sin baja ni rechazados, sin repetir número, según el público", () => {
