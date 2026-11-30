@@ -3,6 +3,7 @@
 // con la casilla "Aplicar promo", en la venta manual y en "Modificar pedido".
 // Backend: controllers/cartPromo.controller.js. Reglas del cálculo: utils/cartPromo.js (back y front).
 import { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import { cartPromosApi, categoriesApi } from "../../services/api";
 // Qué productos entran (24/11/2026): lista con "Seleccionar todos" y casillas
@@ -46,6 +47,10 @@ function emptyForm() {
     startDay: localDay(hoy), startTime: "00:00",
     endDay: localDay(fin), endTime: "23:59",
     tiers: [{ minAmount: "", percent: "" }],
+    // Escalones para mayoristas (25/11/2026), solo con "Minoristas y mayoristas": wholesaleSame = usan los
+    // mismos que los minoristas; si no, los de wholesaleTiers.
+    wholesaleSame: true,
+    wholesaleTiers: [{ minAmount: "", percent: "" }],
     active: true,
     // Cómo se ve: tarjeta en el inicio y aviso del carrito (mismos estilos que las campañas)
     description: "",
@@ -53,6 +58,8 @@ function emptyForm() {
     cardStyle: "blackfriday",
     cardColor: "#d81b60",
     showCountdown: true,
+    // Avisar por email cuando empieza (25/11/2026; lo manda el servidor una vez, ver broadcast.service.js)
+    emailAnnounce: false,
     // Qué productos entran: todos, o algunas categorías (ids como texto, para el selector) y productos
     scopeAll: true,
     categoryIds: [],
@@ -78,6 +85,8 @@ export default function AdminCartPromos() {
   const [editing, setEditing]     = useState(null); // null = crear, id = editar
   const [form, setForm]           = useState(emptyForm);
   const [saving, setSaving]       = useState(false);
+  const [copyOf, setCopyOf]       = useState(null); // la promo que se está duplicando (para el aviso del formulario)
+  const [previewAs, setPreviewAs] = useState("MINORISTA"); // vista previa como minorista o mayorista
   // Para elegir qué productos entran
   const [categories, setCategories] = useState([]);
 
@@ -100,46 +109,99 @@ export default function AdminCartPromos() {
 
   function openCreate() {
     setEditing(null);
+    setCopyOf(null);
+    setPreviewAs("MINORISTA");
     setForm(emptyForm());
     setShowModal(true);
   }
 
+  // Antes: openEdit armaba el formulario acá adentro; ahora lo arma formFromPromo y lo usa también Duplicar.
   function openEdit(promo) {
     setEditing(promo.id);
+    setCopyOf(null);
+    setPreviewAs("MINORISTA");
+    setForm(formFromPromo(promo));
+    setShowModal(true);
+  }
+
+  // Duplicar (pedido de la clienta, 25/11/2026: el Black Friday con otros escalones y otro % para los
+  // mayoristas): una promo nueva con todo lo de esta (productos elegidos, estilo, fechas, escalones). Si era
+  // solo para minoristas pasa a mayoristas y al revés, que es para lo que se duplica; se revisa y se guarda.
+  function openDuplicate(promo) {
+    const swap = { MINORISTA: "MAYORISTA", MAYORISTA: "MINORISTA" };
+    setEditing(null);
+    setCopyOf(promo);
+    setPreviewAs("MINORISTA");
+    // emailAnnounce: la copia no hereda el aviso programado (se decide aparte)
+    setForm({ ...formFromPromo(promo), appliesTo: swap[promo.appliesTo] || promo.appliesTo, emailAnnounce: false });
+    setShowModal(true);
+  }
+
+  function formFromPromo(promo) {
     // Fecha y hora en la zona de la computadora, que es como se vuelven a guardar (mismo criterio que
     // los cupones: cortar el texto ISO, que está en UTC, corría las fechas 3 horas en cada edición).
     const ini = new Date(promo.startsAt);
     const fin = new Date(promo.endsAt);
-    setForm({
+    return {
       name: promo.name,
       appliesTo: promo.appliesTo,
       startDay: localDay(ini), startTime: localTime(ini),
       endDay: localDay(fin), endTime: localTime(fin),
       tiers: normalizePromoTiers(promo.tiers).map((t) => ({ minAmount: String(t.minAmount), percent: String(t.percent) })),
+      wholesaleSame: normalizePromoTiers(promo.wholesaleTiers).length === 0,
+      wholesaleTiers: normalizePromoTiers(promo.wholesaleTiers).length
+        ? normalizePromoTiers(promo.wholesaleTiers).map((t) => ({ minAmount: String(t.minAmount), percent: String(t.percent) }))
+        : [{ minAmount: "", percent: "" }],
       active: promo.active,
       description: promo.description || "",
       showCard: promo.showCard !== false,
       cardStyle: promo.cardStyle || "blackfriday",
       cardColor: promo.cardColor || "#d81b60",
       showCountdown: promo.showCountdown !== false,
+      emailAnnounce: !!promo.emailAnnounce,
       scopeAll: !(promo.categoryIds?.length || promo.productIds?.length),
       categoryIds: (promo.categoryIds || []).map(String),
       productIds: promo.productIds || [],
-    });
-    setShowModal(true);
+    };
   }
 
-  const setTier = (idx, field, value) =>
-    setForm((f) => ({ ...f, tiers: f.tiers.map((t, i) => (i === idx ? { ...t, [field]: value } : t)) }));
-  const addTier = () => setForm((f) => ({ ...f, tiers: [...f.tiers, { minAmount: "", percent: "" }] }));
-  const removeTier = (idx) => setForm((f) => ({ ...f, tiers: f.tiers.filter((_, i) => i !== idx) }));
+  // key: "tiers" (minoristas, o todos) o "wholesaleTiers" (mayoristas). Antes solo había "tiers".
+  const setTier = (key, idx, field, value) =>
+    setForm((f) => ({ ...f, [key]: f[key].map((t, i) => (i === idx ? { ...t, [field]: value } : t)) }));
+  const addTier = (key) => setForm((f) => ({ ...f, [key]: [...f[key], { minAmount: "", percent: "" }] }));
+  const removeTier = (key, idx) => setForm((f) => ({ ...f, [key]: f[key].filter((_, i) => i !== idx) }));
+
+  // Cambiar "Para quién" sin perder escalones: una promo "solo mayoristas" que pasa a "los dos" lleva sus
+  // escalones a la columna de mayoristas (y una copia a minoristas, para cambiarla); al revés, "solo
+  // mayoristas" se queda con los de mayoristas.
+  function changeAppliesTo(value) {
+    setForm((f) => {
+      const copy = (rows) => rows.map((t) => ({ ...t }));
+      if (f.appliesTo === "MAYORISTA" && value === "AMBOS") {
+        return { ...f, appliesTo: value, wholesaleSame: false, wholesaleTiers: copy(f.tiers) };
+      }
+      if (f.appliesTo === "AMBOS" && value === "MAYORISTA" && !f.wholesaleSame) {
+        return { ...f, appliesTo: value, tiers: copy(f.wholesaleTiers), wholesaleSame: true };
+      }
+      return { ...f, appliesTo: value };
+    });
+  }
+
+  // Las filas del formulario → escalones { minAmount, percent } (las vacías no cuentan)
+  const rowsToTiers = (rows) => rows
+    .filter((t) => t.minAmount !== "" || t.percent !== "")
+    .map((t) => ({ minAmount: parseFloat(t.minAmount), percent: parseFloat(t.percent) }));
+  const separateWholesale = form.appliesTo === "AMBOS" && !form.wholesaleSame;
 
   async function handleSubmit(e) {
     e.preventDefault();
-    const tiers = form.tiers
-      .filter((t) => t.minAmount !== "" || t.percent !== "")
-      .map((t) => ({ minAmount: parseFloat(t.minAmount), percent: parseFloat(t.percent) }));
-    if (tiers.length === 0) return toast.error("Agregá al menos un escalón");
+    // Antes: los escalones se armaban acá (ahora rowsToTiers, para los dos juegos)
+    const tiers = rowsToTiers(form.tiers);
+    if (tiers.length === 0) return toast.error(separateWholesale ? "Agregá al menos un escalón para minoristas" : "Agregá al menos un escalón");
+    const wholesaleTiers = separateWholesale ? rowsToTiers(form.wholesaleTiers) : [];
+    if (separateWholesale && wholesaleTiers.length === 0) {
+      return toast.error("Agregá al menos un escalón para mayoristas (o tildá “Igual que minoristas”)");
+    }
     const startsAt = new Date(`${form.startDay}T${form.startTime || "00:00"}:00`);
     const endsAt   = new Date(`${form.endDay}T${form.endTime || "23:59"}:00`);
     if (isNaN(startsAt) || isNaN(endsAt)) return toast.error("Revisá las fechas");
@@ -157,7 +219,11 @@ export default function AdminCartPromos() {
         appliesTo: form.appliesTo,
         startsAt: startsAt.toISOString(),
         endsAt: endsAt.toISOString(),
+        // Solo si todavía no empezó: una promo en curso se avisa a mano desde Emails (si no, al guardar
+        // saldría el aviso en el próximo minuto sin confirmarlo; mismo criterio que las campañas)
+        emailAnnounce: form.emailAnnounce && startsAt > new Date(),
         tiers,
+        wholesaleTiers, // [] = los mayoristas usan los mismos
         active: form.active,
         // Cómo se ve
         description: form.description.trim() || null,
@@ -209,16 +275,24 @@ export default function AdminCartPromos() {
     }
   }
 
-  // Vista previa de los escalones tal como los va a ver el cliente
-  const previewTiers = normalizePromoTiers(
-    form.tiers.map((t) => ({ minAmount: parseFloat(t.minAmount), percent: parseFloat(t.percent) }))
-  );
+  // Escalones tal como los va a ver el cliente: los de minoristas (o todos) y los de mayoristas
+  const minTiers = normalizePromoTiers(rowsToTiers(form.tiers));
+  const mayTiers = separateWholesale ? normalizePromoTiers(rowsToTiers(form.wholesaleTiers)) : [];
+  // La vista previa se ve como el cliente que corresponde: con escalones distintos, se elige cuál
+  // (previewAs); con "solo mayoristas", como mayorista.
+  const previewType = form.appliesTo === "AMBOS" ? (separateWholesale ? previewAs : "MINORISTA") : form.appliesTo;
+  // Antes: previewTiers = normalizePromoTiers(form.tiers...), siempre los de todos
+  const previewTiers = previewType === "MAYORISTA" && separateWholesale ? mayTiers : minTiers;
   // Vista previa de cómo se ve: la tarjeta del inicio y el aviso del carrito con un carrito de ejemplo
   // (el 60% del primer escalón, para que se vea el "sumá $X y llevás...")
   const previewEndsAt = new Date(`${form.endDay}T${form.endTime || "23:59"}:00`);
   const previewPromo = {
     id: 0, name: form.name.trim() || "Black Friday", description: form.description.trim(),
-    endsAt: isNaN(previewEndsAt) ? null : previewEndsAt, appliesTo: "AMBOS", tiers: previewTiers,
+    // Antes: appliesTo: "AMBOS" fijo. Ahora el que ve ese cliente, para que la vista previa muestre "Exclusivo
+    // para mayoristas" (en una promo para los dos con escalones de mayoristas, el mayorista la ve exclusiva)
+    endsAt: isNaN(previewEndsAt) ? null : previewEndsAt,
+    appliesTo: previewType === "MAYORISTA" && (form.appliesTo === "MAYORISTA" || separateWholesale) ? "MAYORISTA" : form.appliesTo,
+    tiers: previewTiers,
     cardStyle: form.cardStyle, cardColor: HEX_COLOR.test(form.cardColor) ? form.cardColor : null,
     showCountdown: form.showCountdown,
     // Para cuáles vale, como lo arma el servidor (services/cartPromo.service.js, resolveScope)
@@ -231,8 +305,52 @@ export default function AdminCartPromos() {
     })(),
   };
   const previewSummary = previewTiers.length > 0
-    ? cartPromoSummary([{ ...previewPromo, endsAt: null }], Math.round(previewTiers[0].minAmount * 0.6), "MINORISTA")
+    // Antes: siempre "MINORISTA" (con una promo solo para mayoristas no se veía el aviso)
+    ? cartPromoSummary([{ ...previewPromo, endsAt: null }], Math.round(previewTiers[0].minAmount * 0.6), previewType)
     : null;
+
+  // Una lista de escalones editable: key = "tiers" o "wholesaleTiers"; clean = esos escalones ya limpios,
+  // para el resumen de abajo. Antes estaba escrita una sola vez en el formulario (solo "tiers").
+  const tierEditor = (key, clean) => (
+    <>
+      <div className="space-y-2">
+        {form[key].map((t, idx) => (
+          // En el celular el monto se cortaba ("100000" no entraba): ahí "Desde $" queda en "$" y "% off"
+          // en "%". Antes: "Desde $" y "% off" siempre. (Se probó el % en w-16 en el celular: "12,5" no
+          // entraba, así que queda en w-20.)
+          <div key={idx} className="flex items-center gap-2">
+            <span className="text-sm text-slate-500 shrink-0"><span className="hidden sm:inline">A partir de </span>$</span>
+            <input
+              type="number" min="0" step="1"
+              value={t.minAmount}
+              onChange={(e) => setTier(key, idx, "minAmount", e.target.value)}
+              placeholder="100000"
+              className="input flex-1 min-w-0"
+            />
+            <input
+              type="number" min="1" max="100" step="0.5"
+              value={t.percent}
+              onChange={(e) => setTier(key, idx, "percent", e.target.value)}
+              placeholder="5"
+              className="input w-20"
+            />
+            <span className="text-sm text-slate-500 shrink-0">%<span className="hidden sm:inline"> off</span></span>
+            {form[key].length > 1 && (
+              <button type="button" onClick={() => removeTier(key, idx)} className="text-slate-400 hover:text-red-600 text-sm" title="Sacar escalón">✕</button>
+            )}
+          </div>
+        ))}
+      </div>
+      <button type="button" onClick={() => addTier(key)} className="mt-2 text-sm font-semibold text-blue-600 hover:text-blue-700">
+        + Agregar escalón
+      </button>
+      {clean.length > 0 && (
+        <p className="text-xs text-slate-500 mt-2">
+          {clean.map((t) => `a partir de ${formatPrice(t.minAmount)} → ${t.percent}% off`).join(" · ")}
+        </p>
+      )}
+    </>
+  );
 
   return (
     <AdminLayout title="Descuento por monto de compra">
@@ -284,17 +402,28 @@ export default function AdminCartPromos() {
                           <CampaignChip offer={promo} />
                           <p className="text-xs text-slate-400 mt-1">
                             {APPLIES_LABEL[promo.appliesTo]}{promo.showCard !== false ? " · tarjeta en el inicio" : ""}
+                            {promo.announcedAt ? " · avisada por email" : promo.emailAnnounce ? " · se avisa por email y WhatsApp al empezar" : ""}
                           </p>
                           <p className="text-xs text-slate-500">{scopeText(promo)}</p>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="flex flex-wrap gap-1">
-                            {normalizePromoTiers(promo.tiers).map((t) => (
-                              <span key={t.minAmount} className="text-xs font-semibold bg-green-100 text-green-700 px-2 py-0.5 rounded-full whitespace-nowrap">
-                                a partir de {formatPrice(t.minAmount)} → {t.percent}%
-                              </span>
-                            ))}
-                          </div>
+                          {/* Con escalones propios para mayoristas (25/11/2026), los dos juegos, cada uno con su título */}
+                          {[
+                            ...(promo.appliesTo === "AMBOS" && normalizePromoTiers(promo.wholesaleTiers).length
+                              ? [["Minoristas", promo.tiers], ["Mayoristas", promo.wholesaleTiers]]
+                              : [[null, promo.tiers]]),
+                          ].map(([quien, tiers]) => (
+                            <div key={quien || "todos"} className={quien ? "mb-1 last:mb-0" : ""}>
+                              {quien && <p className="text-[11px] font-semibold text-slate-500 mb-0.5">{quien}</p>}
+                              <div className="flex flex-wrap gap-1">
+                                {normalizePromoTiers(tiers).map((t) => (
+                                  <span key={t.minAmount} className="text-xs font-semibold bg-green-100 text-green-700 px-2 py-0.5 rounded-full whitespace-nowrap">
+                                    a partir de {formatPrice(t.minAmount)} → {t.percent}%
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
                         </td>
                         <td className="px-4 py-3 text-slate-600 text-xs hidden md:table-cell">
                           {formatDate(promo.startsAt)}<br />
@@ -318,6 +447,13 @@ export default function AdminCartPromos() {
                             <button onClick={() => openEdit(promo)} className="text-slate-400 hover:text-blue-600 transition-colors text-sm" title="Editar">
                               ✏️
                             </button>
+                            <button onClick={() => openDuplicate(promo)} className="text-slate-400 hover:text-blue-600 transition-colors text-sm" title="Duplicar (ej. la misma promo con otros escalones para mayoristas)">
+                              📄
+                            </button>
+                            {/* Aviso por email (25/11/2026): se manda desde Emails → Avisos de campañas */}
+                            <Link to="/admin/emails?tab=campanas" className="text-slate-400 hover:text-blue-600 transition-colors text-sm" title="Avisar por email a los clientes">
+                              📧
+                            </Link>
                             <button onClick={() => handleDelete(promo)} className="text-slate-400 hover:text-red-600 transition-colors text-sm" title="Eliminar">
                               🗑️
                             </button>
@@ -336,14 +472,24 @@ export default function AdminCartPromos() {
       {/* ── Modal crear/editar ────────────────────────────────────────────────── */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
-          {/* Antes: max-w-lg. Más ancho para la vista previa de la tarjeta del inicio. */}
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+          {/* Antes: max-w-lg, después max-w-2xl (para la vista previa de la tarjeta del inicio). Pedido de la
+              clienta (25/11/2026): "el modal de la promo hacelo más ancho" → max-w-5xl. */}
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
-              <h2 className="text-lg font-bold text-slate-800">{editing ? "Editar promo" : "Nueva promo"}</h2>
+              <h2 className="text-lg font-bold text-slate-800">{editing ? "Editar promo" : copyOf ? "Duplicar promo" : "Nueva promo"}</h2>
               <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-600 text-xl font-bold">×</button>
             </div>
 
             <form onSubmit={handleSubmit} className="p-6 space-y-5">
+              {/* Duplicando: qué se copió y qué falta revisar */}
+              {copyOf && (
+                <div className="rounded-lg bg-blue-50 border border-blue-200 px-3 py-2 text-sm text-blue-800">
+                  Copia de “{copyOf.name}” ({APPLIES_LABEL[copyOf.appliesTo].toLowerCase()}), con los mismos productos, estilo y fechas.
+                  {copyOf.appliesTo !== "AMBOS" && <> “Para quién” ya quedó en <b>{APPLIES_LABEL[form.appliesTo].toLowerCase()}</b>.</>}
+                  {" "}Poné los escalones y el % de esta y guardá.
+                </div>
+              )}
+
               {/* Nombre */}
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Nombre *</label>
@@ -362,11 +508,23 @@ export default function AdminCartPromos() {
               {/* Para quién */}
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Para quién *</label>
-                <select value={form.appliesTo} onChange={(e) => setForm({ ...form, appliesTo: e.target.value })} className="input">
+                {/* Antes: onChange={(e) => setForm({ ...form, appliesTo: e.target.value })} (ver changeAppliesTo) */}
+                <select value={form.appliesTo} onChange={(e) => changeAppliesTo(e.target.value)} className="input">
                   <option value="AMBOS">Minoristas y mayoristas</option>
                   <option value="MINORISTA">Solo minoristas</option>
                   <option value="MAYORISTA">Solo mayoristas</option>
                 </select>
+                {/* Pedido de la clienta (25/11/2026): otros escalones para mayoristas, y que diga "exclusivo" */}
+                {form.appliesTo === "MAYORISTA" && (
+                  <p className="text-xs text-slate-500 mt-1">La tarjeta del inicio y el aviso del carrito dicen “Exclusivo para mayoristas”.</p>
+                )}
+                {/* Antes: "¿Otros escalones o % para los mayoristas? Hacé dos promos, una para cada uno..." — a la
+                    clienta no le cerró ("lo de los minoristas no lo veo hecho"): ahora se cargan acá mismo. */}
+                {form.appliesTo === "AMBOS" && (
+                  <p className="text-xs text-slate-500 mt-1">
+                    Abajo, en Escalones, podés poner otros escalones y otro % para los mayoristas.
+                  </p>
+                )}
               </div>
 
               {/* Qué productos entran (pedido de la clienta, 24/11/2026). El monto se mide y el % se
@@ -427,44 +585,44 @@ export default function AdminCartPromos() {
                 </div>
               </div>
 
-              {/* Escalones */}
+              {/* Escalones. Con "Minoristas y mayoristas", dos columnas: los de minoristas y los de mayoristas
+                  (pedido de la clienta, 25/11/2026: otros escalones y otro % para los mayoristas, en la misma
+                  promo). Antes: una sola lista para todos. */}
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Escalones *</label>
-                <div className="space-y-2">
-                  {form.tiers.map((t, idx) => (
-                    // En el celular el monto se cortaba ("100000" no entraba): ahí "Desde $" queda en "$" y "% off"
-                    // en "%". Antes: "Desde $" y "% off" siempre. (Se probó el % en w-16 en el celular: "12,5" no
-                    // entraba, así que queda en w-20.)
-                    <div key={idx} className="flex items-center gap-2">
-                      <span className="text-sm text-slate-500 shrink-0"><span className="hidden sm:inline">A partir de </span>$</span>
-                      <input
-                        type="number" min="0" step="1"
-                        value={t.minAmount}
-                        onChange={(e) => setTier(idx, "minAmount", e.target.value)}
-                        placeholder="100000"
-                        className="input flex-1 min-w-0"
-                      />
-                      <input
-                        type="number" min="1" max="100" step="0.5"
-                        value={t.percent}
-                        onChange={(e) => setTier(idx, "percent", e.target.value)}
-                        placeholder="5"
-                        className="input w-20"
-                      />
-                      <span className="text-sm text-slate-500 shrink-0">%<span className="hidden sm:inline"> off</span></span>
-                      {form.tiers.length > 1 && (
-                        <button type="button" onClick={() => removeTier(idx)} className="text-slate-400 hover:text-red-600 text-sm" title="Sacar escalón">✕</button>
+                {form.appliesTo === "AMBOS" ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-5">
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-1">Escalones para minoristas *</label>
+                      {tierEditor("tiers", minTiers)}
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-1">
+                        <label className="text-sm font-medium text-slate-700">Escalones para mayoristas *</label>
+                        <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={form.wholesaleSame}
+                            onChange={(e) => setForm({ ...form, wholesaleSame: e.target.checked })}
+                            className="w-3.5 h-3.5 accent-blue-600"
+                          />
+                          Igual que minoristas
+                        </label>
+                      </div>
+                      {form.wholesaleSame ? (
+                        <p className="text-sm text-slate-400 py-2">Los mayoristas tienen los mismos escalones y el mismo %.</p>
+                      ) : (
+                        <>
+                          {tierEditor("wholesaleTiers", mayTiers)}
+                          <p className="text-xs text-slate-500 mt-1">A los mayoristas les dice “Exclusivo para mayoristas”.</p>
+                        </>
                       )}
                     </div>
-                  ))}
-                </div>
-                <button type="button" onClick={addTier} className="mt-2 text-sm font-semibold text-blue-600 hover:text-blue-700">
-                  + Agregar escalón
-                </button>
-                {previewTiers.length > 0 && (
-                  <p className="text-xs text-slate-500 mt-2">
-                    {previewTiers.map((t) => `a partir de ${formatPrice(t.minAmount)} → ${t.percent}% off`).join(" · ")}
-                  </p>
+                  </div>
+                ) : (
+                  <>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">Escalones *</label>
+                    {tierEditor("tiers", minTiers)}
+                  </>
                 )}
                 {/* Cómo se calcula hoy (dos puntos quedaron pendientes de confirmar con la clienta: si
                     cuentan los productos ya rebajados y si se combina con cupones — hoy sí en los dos) */}
@@ -478,7 +636,27 @@ export default function AdminCartPromos() {
               {/* ── Cómo se ve ── (pedido del 23/11/2026: "algo como lo tenemos con las campañas")
                   El estilo pinta la tarjeta del inicio y el aviso del carrito. Mismos estilos que las campañas. */}
               <div className="p-4 rounded-xl border-2 border-slate-200 space-y-4">
-                <p className="text-sm font-bold text-slate-800">🎨 Cómo se ve</p>
+                {/* Con escalones distintos para mayoristas, la vista previa se puede ver como cada uno */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-bold text-slate-800">🎨 Cómo se ve</p>
+                  {separateWholesale && (
+                    <div className="flex items-center gap-2 text-xs text-slate-500">
+                      Ver como
+                      <div className="flex rounded-md bg-slate-200 p-0.5">
+                        {[["MINORISTA", "Minorista"], ["MAYORISTA", "Mayorista"]].map(([k, l]) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => setPreviewAs(k)}
+                            className={`px-2.5 py-1 rounded transition-colors ${previewAs === k ? "bg-white text-slate-800 font-semibold shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
+                          >
+                            {l}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 <div>
                   <p className="text-xs font-semibold text-slate-600 mb-2">Estilo</p>
@@ -611,6 +789,45 @@ export default function AdminCartPromos() {
                   </div>
                 )}
               </div>
+
+              {/* Aviso por email (pedido de la clienta, 25/11/2026: "no llega mail"). Igual que las campañas: si
+                  todavía no empezó, se puede dejar programado; si ya empezó, se avisa desde Emails. */}
+              {(() => {
+                const startsAt = new Date(`${form.startDay}T${form.startTime || "00:00"}:00`);
+                const startsLater = !isNaN(startsAt) && startsAt > new Date();
+                const announcedAt = editing ? promos.find((p) => p.id === editing)?.announcedAt : null;
+                return (
+                  <div className="rounded-xl border border-slate-200 p-4 space-y-1.5">
+                    {/* Antes: "📧 Aviso por email" (26/11/2026: la casilla también manda el WhatsApp) */}
+                    <p className="text-sm font-semibold text-slate-800">📧📱 Aviso por email y WhatsApp</p>
+                    {announcedAt ? (
+                      <p className="text-xs text-emerald-700">
+                        ✅ Ya se avisó el {formatDate(announcedAt)}. Para mandarlo otra vez: <Link to="/admin/emails?tab=campanas" className="underline font-semibold">Emails y WhatsApp → Avisos de campañas</Link>.
+                      </p>
+                    ) : startsLater ? (
+                      <label className="flex items-start gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={form.emailAnnounce}
+                          onChange={(e) => setForm({ ...form, emailAnnounce: e.target.checked })}
+                          className="w-4 h-4 mt-0.5 rounded border-slate-300 flex-shrink-0"
+                        />
+                        <span>
+                          <span className="block text-sm text-slate-700">Avisarles por email y WhatsApp a los clientes cuando empiece</span>
+                          <span className="block text-xs text-slate-500 mt-0.5">
+                            Una sola vez, a quienes les aplica (a los mayoristas, con sus escalones). No les llega a los que se dieron de baja de las promociones. El WhatsApp sale de a uno, entre las 9 y las 21.
+                          </span>
+                        </span>
+                      </label>
+                    ) : (
+                      <p className="text-xs text-slate-600">
+                        {editing ? "Esta promo ya empezó." : "Esta promo empieza apenas la guardes."} Para avisarla, después de guardar andá a{" "}
+                        <Link to="/admin/emails?tab=campanas" className="text-blue-600 underline font-semibold">Emails y WhatsApp → Avisos de campañas</Link> y tocá “📧 Avisar ahora” y “📱 WhatsApp”.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Activa */}
               <label className="flex items-center gap-2 cursor-pointer select-none">

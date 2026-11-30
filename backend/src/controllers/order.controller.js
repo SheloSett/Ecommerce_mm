@@ -39,6 +39,8 @@ const {
   sendOrderFulfillmentEmail,
   sendPasswordResetEmail,
 } = require("../services/email.service");
+// WhatsApp de avisos por Evolution (25/11/2026): pedido nuevo a la tienda y estado al cliente
+const { notifyNewOrderWhatsapp, notifyOrderStatusWhatsapp } = require("../services/whatsapp.service");
 
 const prisma = require("../lib/prisma"); // cliente único (ver lib/prisma.js)
 // Cálculo de precio unitario efectivo (variante > producto por grupo + tiers), compartido con el carrito.
@@ -133,9 +135,11 @@ function sanitizeOrdersForCustomer(orders, viewer) {
 // reemplaza la orden en memoria con esta respuesta: si faltan slug/supplier, al cliente se le "borra"
 // el proveedor de todos los ítems y la lista (que se ordena por proveedor) se reacomoda sola.
 // Antes cada endpoint hacía: product: { select: { id: true, name: true, images: true } }
+// cost/currency (26/11/2026): para avisar en la cotización cuando el costo supera el precio de venta (las
+// ventas de la web no guardan el costo en la línea: sale del producto). Rutas solo para el admin.
 const ORDER_ITEM_PRODUCT_SELECT = {
   id: true, name: true, images: true, module: true, shelf: true,
-  slug: true, supplierId: true,
+  slug: true, supplierId: true, cost: true, currency: true,
   supplier: { select: SUPPLIER_SELECT },
 };
 
@@ -223,10 +227,12 @@ async function getOrders(req, res) {
               // slug: para linkear al detalle PÚBLICO del producto desde la cotización
               // supplier: proveedor del producto — se muestra y se puede cambiar desde la cotización
               // Antes: product: { select: { id: true, name: true, images: true, module: true, shelf: true } },
+              // cost/currency: aviso de costo mayor que el precio en la cotización (26/11/2026). Igual que
+              // ORDER_ITEM_PRODUCT_SELECT (los dos tienen que traer los mismos campos).
               product: {
                 select: {
                   id: true, name: true, images: true, module: true, shelf: true,
-                  slug: true, supplierId: true,
+                  slug: true, supplierId: true, cost: true, currency: true,
                   supplier: { select: SUPPLIER_SELECT },
                 },
               },
@@ -310,7 +316,71 @@ async function getOrder(req, res) {
 }
 
 // POST /api/orders - Crear orden (desde el checkout público)
+// ── Pedidos repetidos por doble envío (26/11/2026) ──────────────────────────────
+// La clienta vio dos cotizaciones idénticas seguidas (#280 y #281): el mismo envío llegó dos veces (doble
+// clic en "Confirmar" antes de que el botón se desactivara). Ver utils/orderDedup.js. Ahora:
+//   1) si el mismo pedido llega mientras el primero se está creando, espera y responde ese mismo pedido;
+//   2) si llega hasta 2 minutos después (dos pestañas, el celular reintentó), responde el que ya existe.
+// En los dos casos el cliente ve un solo pedido y no salen emails repetidos. Lo de antes de este control
+// (createOrderInner) no cambió.
+const { fingerprint: orderFingerprint, DEDUP_WINDOW_MS } = require("../utils/orderDedup");
+const inFlightOrders = new Map(); // huella → Promise<lo que se le respondió al primero (el pedido) | null>
+
 async function createOrder(req, res) {
+  const { customerEmail, paymentMethod, items } = req.body || {};
+  const fp = orderFingerprint({ email: customerEmail, paymentMethod, items });
+  if (!fp) return createOrderInner(req, res);
+
+  if (inFlightOrders.has(fp)) {
+    const first = await inFlightOrders.get(fp);
+    if (first) {
+      console.warn(`[PEDIDO] Llegó dos veces el pedido #${first.id} (doble envío): se responde el mismo`);
+      return res.status(201).json(first);
+    }
+  }
+  // Se anota ANTES de cualquier await: si no, dos envíos simultáneos pasarían los dos este control.
+  let release;
+  inFlightOrders.set(fp, new Promise((r) => { release = r; }));
+  let created = null;
+  try {
+    // Si esta consulta falla por lo que sea, se sigue sin el control: nunca frena un pedido.
+    let recent = [];
+    try {
+      recent = await prisma.order.findMany({
+        where: {
+          customerEmail: { equals: String(customerEmail).trim(), mode: "insensitive" },
+          createdAt: { gte: new Date(Date.now() - DEDUP_WINDOW_MS) },
+          status: { notIn: ["CANCELLED", "REJECTED"] },
+        },
+        include: { items: { include: { product: { select: { id: true, name: true, images: true } } } }, coupon: { select: { code: true } } },
+        orderBy: { createdAt: "desc" },
+        take: 5,
+      });
+    } catch (err) {
+      console.error("[PEDIDO] No se pudo revisar si el pedido estaba repetido:", err.message);
+    }
+    const dup = recent.find((o) => orderFingerprint({ email: o.customerEmail, paymentMethod: o.paymentMethod, items: o.items }) === fp);
+    if (dup) {
+      console.warn(`[PEDIDO] El pedido #${dup.id} llegó de nuevo a los ${Math.round((Date.now() - dup.createdAt) / 1000)} s: se responde el mismo`);
+      created = sanitizeOrdersForCustomer({ ...dup });
+      return res.status(201).json(created);
+    }
+    // Se guarda lo que createOrderInner le responde al cliente, para dárselo igual al envío repetido
+    const json = res.json.bind(res);
+    res.json = (body) => {
+      // Un pedido creado trae id; los errores son { error }. (No se mira res.statusCode: no depende de Express.)
+      if (body?.id && !body.error) created = body;
+      return json(body);
+    };
+    return await createOrderInner(req, res);
+  } finally {
+    release(created);
+    inFlightOrders.delete(fp);
+  }
+}
+
+// Antes se llamaba createOrder (ver el control de arriba)
+async function createOrderInner(req, res) {
   try {
     const { customerName, customerEmail, customerPhone, items, paymentMethod, customerId, couponCode, wantsInvoice, customerNote, shippingMethod, shippingAddress, shippingCost, sessionId, metaBrowser } = req.body;
     // Meta: cookies del Pixel (_fbp/_fbc) + IP + navegador del cliente al momento de comprar. Se
@@ -802,6 +872,9 @@ async function createOrder(req, res) {
       sendACConvenirToCustomer(order).catch(() => {}); // fire-and-forget
       sendACConvenirToAdmin(order).catch(() => {});
     }
+    // WhatsApp a la tienda (25/11/2026): "pedido nuevo". Mercado Pago avisa cuando se acredita el pago
+    // (payment.controller.js), igual que el email. Nunca tira error ni frena el pedido.
+    if (method !== "MERCADOPAGO") notifyNewOrderWhatsapp(order);
 
     // Sin `cost` en las líneas. Va sobre una copia porque los emails de arriba siguen leyendo `order`
     // en segundo plano. No se consulta quién pide: el producto de estas líneas solo trae id, nombre
@@ -1085,6 +1158,8 @@ async function updateOrderStatus(req, res) {
     sendOrderPaymentStatusEmail({ ...existing, ...order }, status).catch((e) =>
       console.error("[EMAIL] sendOrderPaymentStatusEmail falló:", e.message)
     );
+    // WhatsApp al cliente (25/11/2026): solo "pago aprobado" (ver customerStatusText). Solo si cambió.
+    if (existing?.status !== status) notifyOrderStatusWhatsapp({ ...existing, ...order }, { kind: "payment", status });
 
     res.json(order);
   } catch (err) {
@@ -2671,6 +2746,8 @@ async function confirmCotizacionPayment(req, res) {
     sendOrderConfirmationToCustomer(orderForEmail).catch(() => {});
     // Notificar al admin
     sendOrderNotificationToAdmin(orderForEmail).catch(() => {});
+    // WhatsApp a la tienda (25/11/2026): el cliente confirmó el pago de su cotización
+    notifyNewOrderWhatsapp(orderForEmail);
 
     res.json({ ok: true });
   } catch (err) {
@@ -3378,6 +3455,10 @@ async function updateOrderFields(req, res) {
       sendOrderFulfillmentEmail({ ...existing, ...order }, fulfillmentStatus).catch((e) =>
         console.error("[EMAIL] sendOrderFulfillmentEmail falló:", e.message)
       );
+      // WhatsApp al cliente (25/11/2026): listo para retirar / despachado. Solo si cambió.
+      if (existing.fulfillmentStatus !== fulfillmentStatus) {
+        notifyOrderStatusWhatsapp({ ...existing, ...order }, { kind: "fulfillment", status: fulfillmentStatus });
+      }
     }
 
     res.json(order);

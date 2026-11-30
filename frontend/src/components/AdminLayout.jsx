@@ -104,6 +104,7 @@ export default function AdminLayout({ children, title }) {
         { label: "Stock",           tab: "stock" },
         { label: "Ofertas",         tab: "ofertas" },
         { label: "Búsquedas y vistas", tab: "interes" },
+        { label: "Recorrido",       tab: "recorrido" }, // 26/11/2026: faltaba en el menú (la pestaña sí estaba)
         { label: "🟢 En vivo",       tab: "envivo" },
       ],
     },
@@ -126,7 +127,7 @@ export default function AdminLayout({ children, title }) {
     { path: "/admin/devoluciones", label: "Arrepentimiento", icon: "↩️", badge: badges.devoluciones, permission: "devoluciones" },
     {
       path: "/admin/emails",
-      label: "Emails",
+      label: "Emails y WhatsApp", // antes "Emails" (26/11/2026: también manda los avisos por WhatsApp)
       icon: "📧",
       permission: "emails",
       subItems: [
@@ -135,6 +136,8 @@ export default function AdminLayout({ children, title }) {
         { label: "Historial",            tab: "historial" },
         { label: "Cambios de email",     tab: "cambios" },
         { label: "Automáticos",          tab: "automaticos" },
+        // WhatsApp de avisos por Evolution (25/11/2026): estado de la eSIM y qué avisa
+        { label: "📱 WhatsApp",          tab: "whatsapp" },
       ],
     },
 

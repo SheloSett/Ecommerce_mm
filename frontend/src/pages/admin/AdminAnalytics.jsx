@@ -3,6 +3,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import { analyticsApi, getImageUrl } from "../../services/api";
 import { LineChart, ColumnChart, BarList, ShareBar, StatTile, DeltaBadge, pctDelta } from "../../components/admin/charts";
+// Recorrido por cliente: resumen, visitas y camino (26/11/2026)
+import { resumenOf, visitsOf } from "../../utils/recorridoVista";
 
 // ─── Formato ──────────────────────────────────────────────────────────────────
 const fmtArs = (v) => new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 }).format(v ?? 0);
@@ -58,6 +60,8 @@ const TABS = [
   { key: "stock", label: "Stock", icon: "📦" },
   { key: "ofertas", label: "Ofertas", icon: "🏷️" },
   { key: "interes", label: "Búsquedas y vistas", icon: "🔍" },
+  // Recorrido por cliente (pedido de la clienta, 26/11/2026: "quién buscó qué o miró qué en los últimos días")
+  { key: "recorrido", label: "Recorrido", icon: "👣" },
   { key: "envivo", label: "En vivo", icon: "🟢" },
 ];
 
@@ -710,6 +714,266 @@ function EnVivoTab({ data, refreshedAt }) {
   );
 }
 
+// ─── 👣 Recorrido por cliente ─────────────────────────────────────────────────
+// Pedido de la clienta (26/11/2026): "ver más específico QUIÉN buscó qué o miró qué en los últimos días,
+// ordenado por cliente, el último que estuvo". A la izquierda, una fila por persona (con cuenta o que compró
+// sin cuenta; todas sus visitas juntas, también lo de antes de iniciar sesión); a la derecha, su recorrido
+// paso a paso, por día. A diferencia de "Quiénes entraron y qué vieron" (Búsquedas y vistas), que va por
+// navegador y mezcla las visitas anónimas. Ver backend/src/utils/recorrido.js.
+// QUOTE_APPROVED faltaba y salía "quote_approved" (26/11/2026)
+const ORDER_STATUS_LABEL = {
+  PENDING: "pendiente", QUOTE_APPROVED: "aprobada, sin pagar", PAYMENT_REVIEW: "revisando el pago", APPROVED: "pagado",
+  REJECTED: "rechazado", CANCELLED: "cancelado",
+};
+function relTime(d) {
+  const s = (Date.now() - new Date(d).getTime()) / 1000;
+  if (s < 3600) return `hace ${Math.max(1, Math.round(s / 60))} min`;
+  if (s < 86400) return `hace ${Math.round(s / 3600)} h`;
+  const days = Math.round(s / 86400);
+  return days === 1 ? "ayer" : `hace ${days} días`;
+}
+function dayLabel(d) {
+  const x = new Date(d);
+  const same = (a, b) => a.toDateString() === b.toDateString();
+  if (same(x, new Date())) return "Hoy";
+  if (same(x, new Date(Date.now() - 86400000))) return "Ayer";
+  return x.toLocaleDateString("es-AR", { weekday: "long", day: "2-digit", month: "2-digit" });
+}
+const personName = (p) => p.customer?.name || p.guestName || p.guestEmail || "Cliente";
+
+function RecorridoTab({ data, dateFrom, dateTo }) {
+  const personas = data.personas || [];
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState("todos");
+  const [sel, setSel] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const detailRef = useRef(null);
+
+  const FILTERS = [
+    ["todos", "Todos", () => true],
+    ["mayoristas", "Mayoristas", (p) => p.customer?.type === "MAYORISTA"],
+    ["carrito", "Con carrito", (p) => p.carrito > 0],
+    ["compraron", "Hicieron pedido", (p) => p.pedidos > 0],
+    ["nocompraron", "No hicieron pedido", (p) => p.pedidos === 0],
+  ];
+  const words = q.trim().toLowerCase();
+  const fn = FILTERS.find((f) => f[0] === filter)?.[2] || (() => true);
+  const list = personas.filter((p) => fn(p) && (!words || `${personName(p)} ${p.customer?.email || p.guestEmail || ""}`.toLowerCase().includes(words)));
+
+  // Al cargar, se abre el primero (el último que anduvo)
+  useEffect(() => { if (!sel && personas[0]) setSel(personas[0].key); }, [personas]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!sel) return;
+    let vivo = true;
+    setDetail({ loading: true });
+    analyticsApi.recorridoPersona(sel, { dateFrom, dateTo })
+      .then((r) => vivo && setDetail(r.data))
+      .catch((e) => vivo && setDetail({ error: e.response?.data?.error || "No se pudo cargar el recorrido" }));
+    return () => { vivo = false; };
+  }, [sel, dateFrom, dateTo]);
+
+  const pick = (key) => {
+    setSel(key);
+    // En el celular el recorrido queda abajo de la lista: se baja hasta ahí
+    if (window.innerWidth < 1024) setTimeout(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
+
+  // Segunda versión (26/11/2026, "se ve medio feo el historial"): antes una fila por paso, agrupadas por día, y
+  // los "Entró a Carrito / Entró a Checkout" repetidos tapaban lo importante. Ahora: arriba el resumen (qué buscó,
+  // qué miró, sus pedidos) y abajo una tarjeta por visita con las páginas como camino en una línea y los ida y
+  // vuelta juntos. La lógica está en utils/recorridoVista.js (con tests).
+  const hora = (d) => new Date(d).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false });
+  const productLink = (product) => (product?.slug
+    ? <a href={`/producto/${product.slug}`} target="_blank" rel="noreferrer" className="font-medium text-blue-600 hover:underline">{product.name}</a>
+    : <span className="font-medium text-slate-800">{product?.name || "un producto"}</span>);
+  const orderLine = (it) => (
+    <><Link to={`/admin/ordenes/${it.orderId}`} className="font-semibold text-blue-600 hover:underline">#{it.orderId}</Link> · {fmtArs(it.total)}{it.totalUsd > 0 ? ` + ${fmtUsd(it.totalUsd)}` : ""} · <span className="text-slate-500">{ORDER_STATUS_LABEL[it.status] || String(it.status || "").toLowerCase()}</span></>
+  );
+
+  const detalle = () => {
+    const items = detail?.items || [];
+    if (items.length === 0) return <p className="py-8 text-center text-sm text-slate-400">No hay actividad en este período</p>;
+    const { terms, prods, orders } = resumenOf(items);
+    const visits = visitsOf(items);
+    return (
+      <>
+        {/* Resumen: lo que importa primero */}
+        <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">🔍 Buscó</p>
+            {terms.length === 0 ? <p className="text-sm text-slate-400">Nada</p> : (
+              <div className="flex flex-wrap gap-1.5">
+                {terms.map((t) => (
+                  <span key={t.term} title={t.sinResultados ? "Alguna vez no encontró nada" : undefined}
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${t.sinResultados ? "bg-red-50 text-red-700" : "bg-blue-50 text-blue-700"}`}>
+                    {t.term}{t.veces > 1 ? ` ×${t.veces}` : ""}{t.sinResultados ? " · sin resultados" : ""}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+          <div>
+            <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">👁 Miró</p>
+            {prods.length === 0 ? <p className="text-sm text-slate-400">Ningún producto</p> : (
+              <ul className="space-y-1">
+                {prods.slice(0, 8).map((p) => (
+                  <li key={p.productId} className="flex items-center gap-2 text-sm">
+                    {p.product?.image
+                      ? <img src={getImageUrl(p.product.image)} alt="" className="h-7 w-7 flex-shrink-0 rounded border border-slate-100 object-cover" />
+                      : <span className="h-7 w-7 flex-shrink-0 rounded bg-slate-100" />}
+                    <span className="min-w-0 flex-1 truncate">{productLink(p.product)}</span>
+                    {p.veces > 1 && <span className="flex-shrink-0 text-xs font-semibold text-slate-500">×{p.veces}</span>}
+                  </li>
+                ))}
+                {prods.length > 8 && <li className="text-xs text-slate-400">y {prods.length - 8} más (abajo, en el recorrido)</li>}
+              </ul>
+            )}
+          </div>
+        </div>
+        {orders.length > 0 && (
+          <div className="mb-5 rounded-lg bg-green-50 px-3 py-2 text-sm text-slate-700">
+            <span className="mr-1 font-semibold text-green-800">🧾 Pedidos:</span>
+            {orders.map((o, i) => <span key={o.orderId}>{i > 0 && <span className="text-slate-300"> | </span>}{orderLine(o)}</span>)}
+          </div>
+        )}
+
+        {/* Recorrido por visita */}
+        <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Recorrido</p>
+        <div className="space-y-3">
+          {visits.map((v) => {
+            const mins = Math.round((v.end - v.start) / 60000);
+            return (
+              <div key={`${v.sessionId}-${v.start}`} className="overflow-hidden rounded-xl border border-slate-200">
+                <p className="border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-xs text-slate-500">
+                  <span className="font-semibold text-slate-700">{dayLabel(v.start)}</span> · {hora(v.start)}{mins > 0 ? `–${hora(v.end)}` : ""}
+                  {" · "}{DEVICE_ICON_SM[v.device] || "🖥️"} {v.device || ""}{mins > 0 ? ` · ${mins} min` : ""}
+                </p>
+                <div className="space-y-1.5 px-3 py-2">
+                  {v.steps.map((s, i) => {
+                    if (s.kind === "camino") {
+                      return (
+                        <div key={i} className="flex flex-wrap items-center gap-1 text-xs text-slate-500">
+                          <span className="mr-1 w-10 flex-shrink-0 tabular-nums text-slate-400">{hora(s.at)}</span>
+                          {s.camino.map((c, j) => (
+                            <span key={j} className="flex items-center gap-1">
+                              {j > 0 && <span className="text-slate-300">→</span>}
+                              {c.label
+                                ? <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-slate-600">{c.label}</span>
+                                : <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-amber-800" title="Fue y vino entre estas dos páginas">{c.a} ⇄ {c.b}{c.veces > 1 ? ` ×${c.veces}` : ""}</span>}
+                            </span>
+                          ))}
+                        </div>
+                      );
+                    }
+                    return (
+                      <div key={i} className="flex items-center gap-2 text-sm text-slate-600">
+                        <span className="mr-1 w-10 flex-shrink-0 text-xs tabular-nums text-slate-400">{hora(s.at)}</span>
+                        {s.kind === "search" && (
+                          <span>🔍 Buscó <span className="font-semibold text-slate-800">"{s.term}"</span> <span className={s.results === 0 ? "text-red-500" : "text-slate-400"}>· {s.results === 0 ? "sin resultados" : s.results == null ? "" : `${s.results} resultados`}</span></span>
+                        )}
+                        {s.kind === "product" && (
+                          <span className="flex min-w-0 items-center gap-2">
+                            {s.product?.image && <img src={getImageUrl(s.product.image)} alt="" className="h-6 w-6 flex-shrink-0 rounded border border-slate-100 object-cover" />}
+                            <span className="min-w-0 truncate">Miró {productLink(s.product)}</span>
+                          </span>
+                        )}
+                        {s.kind === "order" && <span>🧾 <span className="font-semibold text-green-700">Hizo el pedido</span> {orderLine(s)}</span>}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </>
+    );
+  };
+
+  return (
+    <Section
+      title="Recorrido por cliente"
+      subtitle="Quién anduvo por la tienda, del último al primero. Tocá uno para ver qué buscó, qué miró y por dónde pasó. Son los clientes con cuenta y los que compraron sin cuenta; lo que hicieron antes de iniciar sesión en esa visita también cuenta."
+    >
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <input
+          type="text"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Buscar cliente por nombre o email"
+          className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
+        />
+        {FILTERS.map(([k, l, f]) => (
+          <button key={k} onClick={() => setFilter(k)} className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${filter === k ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>
+            {l} ({personas.filter(f).length})
+          </button>
+        ))}
+      </div>
+      {data.anonimas > 0 && (
+        <p className="mb-3 text-xs text-slate-400">Además hubo {fmtNum(data.anonimas)} visitas sin cuenta (no se sabe quién era; muchas son robots). Esas están en Búsquedas y vistas.</p>
+      )}
+
+      {personas.length === 0 ? (
+        <p className="py-10 text-center text-sm text-slate-400">Ningún cliente identificado anduvo por la tienda en este período</p>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+          {/* Personas */}
+          <div className="max-h-[640px] divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
+            {list.length === 0 && <p className="p-6 text-center text-sm text-slate-400">Nadie coincide</p>}
+            {list.map((p) => (
+              <button
+                key={p.key}
+                onClick={() => pick(p.key)}
+                className={`block w-full px-3 py-2.5 text-left transition-colors ${sel === p.key ? "bg-blue-50" : "hover:bg-slate-50"}`}
+              >
+                <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-800">
+                  {personName(p)}
+                  {p.customer?.type === "MAYORISTA" && <span className="rounded-full bg-purple-100 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700">Mayorista</span>}
+                  {!p.customerId && <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">sin cuenta</span>}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {relTime(p.lastAt)} · {DEVICE_ICON_SM[p.device] || "🖥️"} · {p.visitas} visita{p.visitas !== 1 ? "s" : ""}
+                </p>
+                <p className="mt-1 flex flex-wrap gap-1 text-[11px]">
+                  {p.busquedas > 0 && <span className="rounded-full bg-blue-50 px-2 py-0.5 font-medium text-blue-700">🔍 {p.busquedas}</span>}
+                  {p.productos > 0 && <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-700">👁 {p.productos} producto{p.productos !== 1 ? "s" : ""}</span>}
+                  {p.pedidos > 0 && <span className="rounded-full bg-green-100 px-2 py-0.5 font-medium text-green-700">🧾 {p.pedidos} pedido{p.pedidos !== 1 ? "s" : ""}</span>}
+                  {p.carrito > 0 && <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-700">🛒 {p.carrito} en el carrito</span>}
+                </p>
+                {p.terminos.length > 0 && (
+                  <p className="mt-1 truncate text-[11px] text-slate-400">buscó: {p.terminos.map((t) => `"${t}"`).join(", ")}</p>
+                )}
+              </button>
+            ))}
+          </div>
+
+          {/* Recorrido de la persona elegida */}
+          {/* Alto limitado solo en la compu (al lado de la lista); en el celular va abajo y se ve entero: antes era
+              una cajita con su propio scroll adentro de la página y el recorrido quedaba cortado */}
+          <div ref={detailRef} className="rounded-xl border border-slate-200 p-4 lg:sticky lg:top-4 lg:max-h-[640px] lg:overflow-y-auto">
+            {!detail || detail.loading ? (
+              <p className="py-10 text-center text-sm text-slate-400">Cargando el recorrido…</p>
+            ) : detail.error ? (
+              <p className="py-10 text-center text-sm text-red-600">{detail.error}</p>
+            ) : (
+              <>
+                <div className="mb-3 border-b border-slate-100 pb-3">
+                  <p className="font-bold text-slate-800">
+                    {detail.persona.name}
+                    {detail.persona.type === "MAYORISTA" && <span className="ml-2 rounded-full bg-purple-100 px-2 py-0.5 text-[11px] font-semibold text-purple-700">Mayorista</span>}
+                  </p>
+                  <p className="text-xs text-slate-500">{[detail.persona.email, detail.persona.phone].filter(Boolean).join(" · ")}</p>
+                </div>
+                {detalle()}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </Section>
+  );
+}
+
 // ─── Página ───────────────────────────────────────────────────────────────────
 export default function AdminAnalytics() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -732,7 +996,7 @@ export default function AdminAnalytics() {
     setError(null);
     try {
       const params = { dateFrom, dateTo, ...(tab === "" && granularity ? { granularity } : {}) };
-      const call = { "": () => analyticsApi.ventas(params), origen: () => analyticsApi.origen(params), embudo: () => analyticsApi.embudo(params), clientes: () => analyticsApi.clientes(params), stock: () => analyticsApi.stock(), ofertas: () => analyticsApi.ofertas(), interes: () => analyticsApi.interes(params), envivo: () => analyticsApi.enVivo() }[tab];
+      const call = { "": () => analyticsApi.ventas(params), origen: () => analyticsApi.origen(params), embudo: () => analyticsApi.embudo(params), clientes: () => analyticsApi.clientes(params), stock: () => analyticsApi.stock(), ofertas: () => analyticsApi.ofertas(), interes: () => analyticsApi.interes(params), recorrido: () => analyticsApi.recorrido(params), envivo: () => analyticsApi.enVivo() }[tab];
       if (!call) return;
       const res = await call();
       if (id !== reqId.current) return;
@@ -774,10 +1038,12 @@ export default function AdminAnalytics() {
       case "stock": return <StockTab data={current} />;
       case "ofertas": return <OfertasTab data={current} />;
       case "interes": return <InteresTab data={current} />;
+      case "recorrido": return <RecorridoTab data={current} dateFrom={dateFrom} dateTo={dateTo} />;
       case "envivo": return <EnVivoTab data={current} refreshedAt={refreshedAt} />;
       default: return null;
     }
-  }, [current, tab, granularity, refreshedAt]);
+  // Antes: [current, tab, granularity, refreshedAt] (el recorrido necesita el período para pedir el detalle)
+  }, [current, tab, granularity, refreshedAt, dateFrom, dateTo]);
 
   return (
     <AdminLayout title="Analíticas">

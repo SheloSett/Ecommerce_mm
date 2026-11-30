@@ -396,6 +396,9 @@ export const analyticsApi = {
   ofertas:  ()       => api.get("/analytics/ofertas"),
   interes:  (params) => api.get("/analytics/interes",  { params: params || {} }),
   enVivo:   ()       => api.get("/analytics/en-vivo"),
+  // Recorrido por cliente (26/11/2026): la lista de personas y el paso a paso de una (key "c:<id>" | "g:<email>")
+  recorrido:        (params)      => api.get("/analytics/recorrido", { params: params || {} }),
+  recorridoPersona: (key, params) => api.get(`/analytics/recorrido/${encodeURIComponent(key)}`, { params: params || {} }),
 };
 
 export const gastosApi = {
@@ -533,6 +536,8 @@ export const emailsApi = {
   sendTest:   (data)     => api.post("/emails/test", data),          // al email del admin logueado
   send:       (data)     => api.post("/emails/broadcasts", data),
   history:    ()         => api.get("/emails/broadcasts"),
+  // Todo lo que salió de a uno, emails y WhatsApp (26/11/2026): { channel, status, q, before }
+  messages:   (params)   => api.get("/emails/messages", { params }),
   detail:     (id)       => api.get(`/emails/broadcasts/${id}`),
   // A quién le salió y a qué hora: { total, items } (máx. 300), con buscador y filtro por estado
   recipients: (id, params) => api.get(`/emails/broadcasts/${id}/recipients`, { params }),
@@ -540,6 +545,22 @@ export const emailsApi = {
   announceOffer: (offerId, force = false) => api.post(`/emails/offers/${offerId}/announce`, { force }),
   // El aviso de una campaña solo a clientes elegidos (no la marca como avisada)
   sendOffer:  (offerId, customerIds) => api.post(`/emails/offers/${offerId}/send`, { customerIds }),
+  // Descuentos por monto (25/11/2026): el mismo aviso que las campañas
+  promos:        ()                    => api.get("/emails/promos"),
+  setPromoAuto:  (id, emailAnnounce)   => api.put(`/emails/promos/${id}/auto`, { emailAnnounce }),
+  announcePromo: (id, force = false)   => api.post(`/emails/promos/${id}/announce`, { force }),
+  sendPromo:     (id, customerIds)     => api.post(`/emails/promos/${id}/send`, { customerIds }),
+  // WhatsApp de avisos por Evolution (25/11/2026). type: "offer" | "promo"
+  whatsapp:          ()                => api.get("/emails/whatsapp"),
+  saveWhatsapp:      (data)            => api.put("/emails/whatsapp", data),
+  whatsappTest:      (to)              => api.post("/emails/whatsapp/test", { to }),
+  whatsappRestart:   ()                => api.post("/emails/whatsapp/restart"),
+  whatsappPreview:   (type, id)        => api.get(`/emails/${type === "promo" ? "promos" : "offers"}/${id}/whatsapp`),
+  whatsappAnnounce:  (type, id, force = false) => api.post(`/emails/${type === "promo" ? "promos" : "offers"}/${id}/whatsapp`, { force }),
+  // QR para vincular la eSIM desde el panel: { state: "open" } | { base64, pairingCode }
+  whatsappQr:        ()                => api.get("/emails/whatsapp/qr"),
+  // El aviso de una campaña o promo solo a un número (side: "retail" | "wholesale"), para probarlo
+  whatsappCampaignTest: (type, id, to, side) => api.post(`/emails/${type === "promo" ? "promos" : "offers"}/${id}/whatsapp/test`, { to, side }),
   getSettings:    ()     => api.get("/emails/settings"),
   updateSettings: (data) => api.put("/emails/settings", data),
 };

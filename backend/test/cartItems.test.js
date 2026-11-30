@@ -170,3 +170,28 @@ describe("POST /my/items: variante visible y etiqueta armada en el servidor", ()
     assert.equal(db.cartItems.length, 0);
   });
 });
+
+// 28/11/2026, pedido de la clienta: el cliente no tiene que enterarse si un precio SUBIÓ desde que lo
+// agregó (se terminó una campaña, un descuento por cantidad, o se subieron los precios); si BAJÓ, sí.
+// enrichCarts es lo que arma el carrito de la cuenta y la lista de Clientes → Carritos activos.
+describe("carrito de una cuenta: aviso de cambio de precio", () => {
+  beforeEach(resetDb);
+  const linea = async (type, price) => {
+    const [cart] = await enrichCarts([{ id: 1, customer: { type }, items: [{ id: 1, productId: 1, variantId: null, quantity: 1, price }] }]);
+    const i = cart.items[0];
+    return [i.price, i.previousPrice, i.priceChanged];
+  };
+
+  test("subió: solo el precio de hoy, sin el anterior", async () => {
+    assert.deepEqual(await linea("MINORISTA", 800), [1000, null, false]);
+  });
+
+  test("bajó: el de hoy y el anterior, para mostrarlo tachado", async () => {
+    assert.deepEqual(await linea("MINORISTA", 1200), [1000, 1200, true]);
+    assert.deepEqual(await linea("MAYORISTA", 900), [700, 900, true], "el mayorista, con su precio");
+  });
+
+  test("igual: sin aviso", async () => {
+    assert.deepEqual(await linea("MINORISTA", 1000), [1000, null, false]);
+  });
+});

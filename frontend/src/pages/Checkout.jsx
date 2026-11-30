@@ -76,6 +76,11 @@ export default function Checkout() {
   // Si el cliente vuelve a tocar "Pagar" con la misma compra, se reusa en vez de crear otro pedido.
   // { key: la compra (ítems, datos, envío, cupón), order }
   const pendingMpOrder = useRef(null);
+  // Candado contra el doble envío (26/11/2026): salieron dos cotizaciones idénticas (#280 y #281) por un doble
+  // clic en "Confirmar". El botón se desactiva con `loading`, pero eso recién se ve en el próximo render: un
+  // segundo clic en el mismo instante pasaba igual. El ref cambia en el acto. (El servidor también descarta
+  // el repetido: ver createOrder en order.controller.js.)
+  const submittingRef = useRef(false);
   // Estado de éxito: null = en progreso, objeto = orden creada exitosamente (para no-MP)
   const [successOrder, setSuccessOrder] = useState(null);
   // SEGURIDAD: se eliminó la posibilidad de que el cliente edite precios.
@@ -286,6 +291,7 @@ export default function Checkout() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submittingRef.current) return; // doble clic: el primero ya está en camino
 
     if (items.length === 0) {
       toast.error("Tu carrito está vacío");
@@ -318,6 +324,7 @@ export default function Checkout() {
       return;
     }
 
+    submittingRef.current = true;
     setLoading(true);
     try {
       const purchase = {
@@ -392,6 +399,7 @@ export default function Checkout() {
       if (err.response?.status === 409) setMotoQuoteRetry((n) => n + 1);
     } finally {
       setLoading(false);
+      submittingRef.current = false;
     }
   };
 
@@ -1151,9 +1159,12 @@ export default function Checkout() {
                   {items.some((i) => i.priceChanged) && (
                     <div className="flex gap-2 items-start bg-amber-50 border border-amber-200 rounded-lg p-3">
                       <span className="material-symbols-outlined text-[18px] text-amber-700 shrink-0">info</span>
+                      {/* Antes: "Actualizamos algunos precios desde que agregaste...". Desde el 28/11/2026 el
+                          servidor solo marca priceChanged cuando el precio BAJÓ (si subió, el cliente ve
+                          solo el de hoy, sin aviso; ver priceDropped en cart.routes.js). */}
                       <p className="text-xs text-amber-800 leading-relaxed">
-                        <span className="font-bold">Actualizamos algunos precios</span> desde que
-                        agregaste los productos al carrito. Los importes de abajo son los vigentes.
+                        <span className="font-bold">¡Bajaron algunos precios</span> desde que
+                        agregaste los productos al carrito! Los importes de abajo son los vigentes.
                       </p>
                     </div>
                   )}
