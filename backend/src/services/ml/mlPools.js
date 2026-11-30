@@ -95,6 +95,7 @@ async function listPools() {
         listings: ls.map((l) => ({
           itemId: l.itemId, variationId: l.variationId || null, title: l.title, sku: l.sku,
           permalink: l.permalink, thumbnail: l.thumbnail, status: l.status, quantity: l.quantity, sold: l.sold,
+          price: l.price ?? null, currency: l.currency ?? null, // 30/11/2026: para verlos en el panel
         })),
         suggestions: p.productId ? [] : suggestionsFor(ls, units).map((s) => ({
           productId: s.productId, variantId: s.variantId, name: s.name, sku: s.sku, qty: s.qty, by: s.by,
@@ -102,8 +103,12 @@ async function listPools() {
         })),
       };
     })
-    .sort((a, b) => (a.listings[0]?.title || a.key).localeCompare(b.listings[0]?.title || b.key, "es"));
+    // Primero las activas y después las pausadas, cada grupo por título (30/11/2026: con 800 pozos, la lista
+    // arrancaba con pausadas viejas). Antes: solo por título.
+    .sort((a, b) => statusRank(a) - statusRank(b)
+      || (a.listings[0]?.title || a.key).localeCompare(b.listings[0]?.title || b.key, "es"));
 }
+const statusRank = (p) => (p.listings.some((l) => l.status === "active") ? 0 : p.listings.some((l) => l.status === "paused") ? 1 : 2);
 
 // Buscador de unidades para vincular (productos sin variantes y variantes).
 async function searchUnits(q) {

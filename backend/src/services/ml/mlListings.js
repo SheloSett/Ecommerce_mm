@@ -41,13 +41,38 @@ function variationName(v) {
   return combos.map((c) => [c?.name, c?.value_name].filter(Boolean).join(": ")).filter(Boolean).join(", ");
 }
 
+// Foto chica de la publicación (o de la variación, si tiene la suya). Mercado Libre manda `thumbnail` con
+// http:// y casi nunca `secure_thumbnail`: se pasa a https, como hace el publicador (equipo/gateway.py).
+// Antes: safeUrl(item.secure_thumbnail || item.thumbnail, ML_IMG), que solo aceptaba https: al traer las
+// publicaciones quedaron todas sin foto (lo vio el dueño el 30/11/2026). Sigue aceptando solo mlstatic.com.
+function thumbOf(item, variation = null) {
+  const pics = Array.isArray(item.pictures) ? item.pictures.filter((p) => p && typeof p === "object") : [];
+  const own = variation && Array.isArray(variation.picture_ids) && variation.picture_ids.length
+    ? pics.find((p) => p.id === variation.picture_ids[0]) : null;
+  const candidates = [own?.secure_url, own?.url, item.secure_thumbnail, item.thumbnail, pics[0]?.secure_url, pics[0]?.url];
+  for (const c of candidates) {
+    if (typeof c !== "string" || !c) continue;
+    const url = safeUrl(c.replace(/^http:\/\//i, "https://"), ML_IMG);
+    if (url) return url;
+  }
+  return null;
+}
+
+// Precio de la publicación (o de la variación). null si no viene o es raro.
+function priceOf(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 // Filas de ml_listings que salen de una publicación: una, o una por variación.
 function rowsOf(item) {
   const base = {
     itemId:    String(item.id),
     title:     String(item.title || item.family_name || item.id).slice(0, 200),
     permalink: safeUrl(item.permalink, ML_SITE),
-    thumbnail: safeUrl(item.secure_thumbnail || item.thumbnail, ML_IMG),
+    thumbnail: thumbOf(item),
+    // Precio y moneda (30/11/2026): para verlos en el panel; no se usan para sincronizar nada.
+    price:     priceOf(item.price),
+    currency:  typeof item.currency_id === "string" && /^[A-Z]{3}$/.test(item.currency_id) ? item.currency_id : null,
     status:    String(item.status || "").slice(0, 30),
   };
   const variations = Array.isArray(item.variations) ? item.variations.filter((v) => v && api.isId("variation", String(v.id))) : [];
@@ -66,6 +91,8 @@ function rowsOf(item) {
     return {
       ...base, variationId: String(v.id), userProductId: up, sku: skuOf(v) || skuOf(item),
       title: (name ? `${base.title} — ${name}` : base.title).slice(0, 200),
+      thumbnail: thumbOf(item, v),
+      price: priceOf(v.price) ?? base.price,
       quantity: Number.isInteger(v.available_quantity) ? v.available_quantity : null,
       sold: Number.isInteger(v.sold_quantity) ? v.sold_quantity : null,
       poolKey: up ? `UP:${up}` : `IV:${item.id}:${v.id}`,

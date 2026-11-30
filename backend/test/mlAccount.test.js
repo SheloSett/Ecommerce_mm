@@ -270,6 +270,40 @@ describe("publicaciones", () => {
     ]);
   });
 
+  // 30/11/2026: al traer las publicaciones de verdad quedaron todas sin foto (Mercado Libre manda thumbnail
+  // con http://) y sin precio.
+  test("foto con http:// de Mercado Libre se guarda con https; precio y moneda", () => {
+    const [row] = rowsOf({
+      id: "MLA5000003", title: "Parlante", status: "active", price: 25999.5, currency_id: "ARS",
+      thumbnail: "http://http2.mlstatic.com/D_123-I.jpg",
+    });
+    assert.equal(row.thumbnail, "https://http2.mlstatic.com/D_123-I.jpg");
+    assert.equal(row.price, 25999.5);
+    assert.equal(row.currency, "ARS");
+  });
+
+  test("cada variación con su foto y su precio, si los tiene", () => {
+    const rows = rowsOf({
+      id: "MLA5000004", title: "Funda", status: "active", price: 5000, currency_id: "ARS",
+      thumbnail: "http://http2.mlstatic.com/D_general-I.jpg",
+      pictures: [{ id: "P1", secure_url: "https://http2.mlstatic.com/D_negra-O.jpg" }, { id: "P2", url: "http://http2.mlstatic.com/D_roja-O.jpg" }],
+      variations: [
+        { id: 111, price: 5500, picture_ids: ["P2"], attribute_combinations: [{ name: "Color", value_name: "Rojo" }] },
+        { id: 222, attribute_combinations: [{ name: "Color", value_name: "Azul" }] },
+      ],
+    });
+    assert.deepEqual(rows.map((r) => [r.variationId, r.thumbnail, r.price]), [
+      ["111", "https://http2.mlstatic.com/D_roja-O.jpg", 5500],
+      ["222", "https://http2.mlstatic.com/D_general-I.jpg", 5000],
+    ]);
+  });
+
+  test("precio o moneda raros no se guardan", () => {
+    const [row] = rowsOf({ id: "MLA5000005", title: "X", status: "active", price: "gratis", currency_id: "pesos" });
+    assert.equal(row.price, null);
+    assert.equal(row.currency, null);
+  });
+
   test("links e imágenes de otros dominios no se guardan", () => {
     const [row] = rowsOf({ id: "MLA5000002", title: "X", status: "active", permalink: "javascript:alert(1)", secure_thumbnail: "https://evil.example/a.jpg" });
     assert.equal(row.permalink, null);

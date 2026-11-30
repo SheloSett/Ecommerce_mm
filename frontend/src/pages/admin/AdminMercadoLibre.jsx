@@ -6,6 +6,7 @@ import MlMissingTab from "../../components/admin/MlMissingTab";
 import { mlApi } from "../../services/api";
 import { poolStatus, numbersMatch, cycleKind, parseStockNumber, since, accountStatus } from "../../utils/mlTexts";
 import { movementDate } from "../../utils/stockMovements";
+import { formatPrice } from "../../utils/formatPrice";
 
 // Productos → Mercado Libre: las publicaciones de la cuenta, cada una vinculada (o no) a un producto o
 // variante de la página. Las publicaciones que Mercado Libre agrupa (mismo producto, distinta
@@ -351,6 +352,8 @@ export default function AdminMercadoLibre() {
                         <span className="font-medium text-slate-800">{l.title}</span>
                         <span className="text-xs text-slate-400"> · {l.permalink ? <a href={l.permalink} target="_blank" rel="noopener noreferrer" className="hover:underline">{l.itemId}</a> : l.itemId}
                           {l.sku ? ` · SKU ${l.sku}` : ""}{l.status && l.status !== "active" ? ` · ${l.status === "paused" ? "pausada" : l.status}` : ""}</span>
+                        {/* Precio en Mercado Libre (30/11/2026: "no veo foto ni precio ni stock") */}
+                        {l.price != null && <span className="ml-1 text-xs font-semibold text-slate-600">· {formatPrice(l.price, l.currency || "ARS")}</span>}
                       </div>
                     ))}
                     <span className={`inline-block mt-1 px-2 py-0.5 rounded-full text-xs font-semibold ${TONE[st.tone]}`}>{st.text}</span>
@@ -360,7 +363,13 @@ export default function AdminMercadoLibre() {
                 <div className="grid grid-cols-2 gap-2 text-sm">
                   <div className="rounded-xl bg-slate-50 px-3 py-2">
                     <div className="text-xs text-slate-500">Mercado Libre</div>
-                    <div className="font-bold text-slate-800">{p.mlQty ?? "—"}</div>
+                    {/* Antes solo p.mlQty, que existe recién cuando el motor lee el pozo (Observar o Activo): en
+                        Apagado o sin vincular se veía "—". Ahora, si no hay lectura, el stock que trajo "Traer
+                        publicaciones" (las publicaciones de un pozo comparten stock: alcanza con una). */}
+                    <div className="font-bold text-slate-800">{p.mlQty ?? p.listings.find((l) => Number.isInteger(l.quantity))?.quantity ?? "—"}</div>
+                    {p.mlQty == null && p.listings.some((l) => Number.isInteger(l.quantity)) && (
+                      <div className="text-[11px] text-slate-400">al traer las publicaciones</div>
+                    )}
                   </div>
                   <div className={`rounded-xl px-3 py-2 ${match === false ? "bg-amber-50" : "bg-slate-50"}`}>
                     <div className="text-xs text-slate-500 truncate">{p.unit ? p.unit.name : "Página: sin vincular"}</div>

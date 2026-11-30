@@ -21,7 +21,7 @@ const TABLES = {
     defaults: () => ({ active: false, status: "OK", dirty: false, attempts: 0 }),
   },
   mlListing: {
-    fields: ["id", "itemId", "variationId", "userProductId", "poolId", "title", "sku", "permalink", "thumbnail", "status", "quantity", "sold",
+    fields: ["id", "itemId", "variationId", "userProductId", "poolId", "title", "sku", "permalink", "thumbnail", "price", "currency", "status", "quantity", "sold",
       "lastSeenAt", "createdAt", "updatedAt"],
     defaults: () => ({ variationId: "" }),
     unique: { itemId_variationId: ["itemId", "variationId"] },
