@@ -9,6 +9,10 @@ const mlAuth = require("../services/ml/mlAuth");
 const mlPools = require("../services/ml/mlPools");
 const { refreshListings, isRefreshing, attachItem } = require("../services/ml/mlListings");
 const mlWorker = require("../services/ml/mlWorker");
+// Cambiar el modo y desconectar esperan a que termine la unidad que se está sincronizando (revisión del
+// 30/11/2026): sin el candado, una escritura a Mercado Libre podía salir segundos DESPUÉS de pasar a
+// Observar o Apagado. Ver también el control del modo en mlSync.writeIfNeeded.
+const { withLock } = require("../services/ml/mlSync");
 const mlMissing = require("../services/ml/mlMissing");
 const mlMatchAi = require("../services/ml/mlMatchAi");
 const mlPublish = require("../services/ml/mlPublish");
@@ -92,7 +96,8 @@ async function connectPublicador(req, res) {
 
 async function disconnect(req, res) {
   try {
-    send(res, await mlAuth.disconnect());
+    // Antes: send(res, await mlAuth.disconnect());
+    send(res, await withLock(() => mlAuth.disconnect()));
   } catch (err) {
     console.error("ml disconnect:", err.message);
     res.status(500).json({ error: "No se pudo desconectar" });
@@ -104,7 +109,8 @@ async function updateSettings(req, res) {
     const mode = String(req.body?.mode || "");
     if (!MODES.has(mode)) return res.status(400).json({ error: "Modo inválido" });
     await mlAuth.ensureAccount();
-    await prisma.mlAccount.update({ where: { id: mlAuth.ACCOUNT_ID }, data: { mode } });
+    // Antes: el update directo, sin esperar a la unidad en curso
+    await withLock(() => prisma.mlAccount.update({ where: { id: mlAuth.ACCOUNT_ID }, data: { mode } }));
     if (mode !== "APAGADO") mlWorker.kick();
     res.json({ ok: true, mode });
   } catch (err) {

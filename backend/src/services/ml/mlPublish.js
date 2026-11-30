@@ -482,12 +482,25 @@ async function publishOne(productId, payload, actor, rawCtx) {
   try {
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
-      const r = await api.createItem(s.token, bodies[i], { fetchImpl: ctx.fetchImpl });
+      let r = await api.createItem(s.token, bodies[i], { fetchImpl: ctx.fetchImpl });
+      // 401: el token venció en el medio. Seguro que no se creó: se renueva una vez y se reintenta
+      // (revisión del 30/11/2026; antes quedaba como "no se sabe si se creó" y frenaba media hora).
+      if (!r.ok && r.kind === "auth") {
+        const again = await getAccessToken({ now: ctx.now, cfg: ctx.cfg, fetchImpl: ctx.fetchImpl, force: true });
+        if (again.ok) {
+          s.token = again.token;
+          r = await api.createItem(s.token, bodies[i], { fetchImpl: ctx.fetchImpl });
+        }
+      }
       if (!r.ok || !api.isId("item", String(r.data?.id || ""))) {
         const rej = r.ok ? null : rules.rejection(r);
         const done = created.length ? `Quedaron publicadas ${created.length} de ${parts.length}. ` : "No se publicó nada. ";
         if (rej) {
           error = `Mercado Libre rechazó la publicación${named(part)}. ${done}${rej.reasons.join(" | ")}`;
+        } else if (!r.ok && (r.kind === "auth" || r.kind === "forbidden")) {
+          // Sin permiso (401 que no se arregló renovando, o 403): Mercado Libre no creó nada. No se anota
+          // como dudosa, así se puede volver a publicar apenas se arregle la conexión.
+          error = `Mercado Libre no dejó publicar${named(part)} (${r.status}: sin permiso). ${done}Revisá la conexión con Mercado Libre y probá de nuevo.`;
         } else {
           error = `No se sabe si la publicación${named(part)} se creó (Mercado Libre no respondió bien). ${done}Revisá en Mercado Libre antes de volver a publicar.`;
           await saveNote(productId, actor, [{ itemId: null, variantId: part.unit.variantId, value: part.value, uncertainAt: ctx.now().toISOString() }], ctx);

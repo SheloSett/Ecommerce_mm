@@ -244,7 +244,9 @@ async function syncUnitLocked(unit, ctx) {
       const { pool, snap, d, book } = p;
       // Si después hay que escribirle, la reserva de revisión (LEASE_MS) sigue hasta que la escritura se
       // resuelva: si la relectura o la escritura se cortan, el pozo no queda olvidado.
-      const willWrite = !web.unlimited && current !== snap.qty && ["apply", "same", "baseline"].includes(d.kind);
+      // Solo un pozo OK se escribe (writeIfNeeded saltea los demás). Antes no se miraba el estado y un pozo
+      // en ERROR que difería quedaba con una revisión reservada cada 2 minutos para siempre (revisión 30/11).
+      const willWrite = pool.status === "OK" && !web.unlimited && current !== snap.qty && ["apply", "same", "baseline"].includes(d.kind);
       const data = {
         ...book, attempts: 0, lastError: web.unlimited ? "Stock ilimitado en la página: no se sincroniza" : null,
         nextAttemptAt: willWrite ? new Date(now.getTime() + LEASE_MS) : null, lastSyncAt: now,
@@ -268,9 +270,13 @@ async function syncUnitLocked(unit, ctx) {
       } else if (d.kind === "wait") {
         data.nextAttemptAt = d.retryAt;
       } else if (d.kind === "review") {
+        // lowered: cuánto se le bajó a la página por este pozo al frenarlo (el número más bajo posible). Al
+        // resolver con "la página" se descuenta de las ventas de Mercado Libre que faltan copiar, para no
+        // restarlas dos veces (mlPools.missedSalesFor; revisión del 30/11/2026).
         const review = {
           reason: d.reason, ml: snap.qty, web: web.unlimited ? null : current, wrote: pool.writeTarget ?? null,
           before: pool.writeBase?.qty ?? null, sold: snap.sold, at: now.toISOString(),
+          lowered: web.unlimited ? 0 : Math.max(0, -(d.conservative || 0)),
         };
         Object.assign(data, { status: "REVISAR", review, lastError: clip(d.reason) });
         await log(tx, pool.id, "REVISAR", { readQty: snap.qty, delta: d.conservative, webBefore: web.qty, webAfter: web.unlimited ? null : current, detail: d.reason });

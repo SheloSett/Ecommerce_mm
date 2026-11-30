@@ -103,5 +103,6 @@ se pregunta cada vez (suele ser más caro por la comisión: mostrarla); publican
   menos de $119.990.
 - [x] Revisión de seguridad y de errores de las tres partes (25/11): arreglado en 0e5a856 (no publicar dos veces la misma variante, buscar el SKU en Mercado Libre antes, respetar el modo Apagado, R36s por nombre, precio con centavos) y en el publicador 128b27f (bloqueo de /internal/ en su Caddyfile).
 - [ ] Al desplegar el publicador: comprobar desde afuera que `https://<dominio del panel>/internal/ml-token` dé 404.
-- [ ] Para publicar, el modo de Mercado Libre tiene que estar en Observar o Activo (en Apagado no se lee ni se escribe nada). En Observar queda vinculada y activada, pero el stock se empieza a compartir recién en Activo.
-- [ ] Antes de mergear a main: /security-review y /code-review de toda la rama.
+- [ ] Para publicar, el modo de Mercado Libre tiene que estar en Observar o Activo (en Apagado no se escribe nada en Mercado Libre ni se activa un vínculo; traer publicaciones y la ventana de Activar sí leen). En Observar queda vinculada y activada, pero el stock se empieza a compartir recién en Activo.
+- [x] Antes de mergear a main: revisión de seguridad y de errores de toda la rama (30/11). Seguridad: nada grave. Errores: 8 hallazgos, arreglados (AVANCES 240, test/mlRevision.test.js y mlPublish.test.js).
+- [ ] Traspasar un vínculo cuando Mercado Libre pasa la publicación a otro grupo (hoy: desactivar, desvincular, vincular y activar el pozo nuevo a mano; al activarlo las ventas de ML del medio no se descuentan solas).

@@ -144,12 +144,11 @@ function NumberModal({ pool, mode, onClose, onDone }) {
     }
   };
 
-  const Option = ({ id, children }) => (
-    <label className={`flex items-start gap-3 rounded-xl border px-3 py-2 cursor-pointer ${choice === id ? "border-blue-500 bg-blue-50" : "border-slate-200"}`}>
-      <input type="radio" name="choice" checked={choice === id} onChange={() => setChoice(id)} className="mt-1" />
-      <div className="text-sm">{children}</div>
-    </label>
-  );
+  // Antes: const Option = ({ id, children }) => (...) definido ACÁ adentro. Cada vez que el modal se
+  // redibujaba, React lo tomaba como un componente nuevo y volvía a crear el cuadro de "Otro número": se
+  // perdía el foco en cada tecla (revisión del 30/11/2026). Ahora es ChoiceOption, afuera, y se usa directo
+  // (un envoltorio definido acá tendría el mismo problema).
+  const pick = { choice, onPick: setChoice };
 
   return (
     <Modal title={mode === "resolve" ? "Resolver la diferencia" : "Empezar a compartir stock"} onClose={onClose}>
@@ -160,20 +159,20 @@ function NumberModal({ pool, mode, onClose, onDone }) {
       <p className="text-sm text-slate-600">¿Qué número queda? Se carga en los dos lados.</p>
       {liveError && <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">{liveError}</div>}
       <div className="space-y-2">
-        <Option id="web">
+        <ChoiceOption id="web" {...pick}>
           El de la página: <b>{web ?? "…"}</b>
           {live?.missedSales > 0 && (
             <span className="block text-xs text-slate-500">
               {live.web} menos {live.missedSales === 1 ? "1 venta" : `${live.missedSales} ventas`} en Mercado Libre mientras estaba frenado
             </span>
           )}
-        </Option>
-        <Option id="ml">El de Mercado Libre ahora: <b>{ml ?? "…"}</b></Option>
-        <Option id="number">
+        </ChoiceOption>
+        <ChoiceOption id="ml" {...pick}>El de Mercado Libre ahora: <b>{ml ?? "…"}</b></ChoiceOption>
+        <ChoiceOption id="number" {...pick}>
           Otro número (por ejemplo, el que contaste):
           <input type="text" inputMode="numeric" value={typed} onFocus={() => setChoice("number")} onChange={(e) => setTyped(e.target.value)}
             className="mt-1 w-28 rounded-lg border border-slate-300 px-2 py-1 text-sm" />
-        </Option>
+        </ChoiceOption>
       </div>
       <p className="text-xs text-slate-500">Ojo: de acá en adelante cada cambio se carga en un solo lado. Si entran 5 unidades y se suman en la página y también en Mercado Libre, el stock sube 10.</p>
       <button type="button" disabled={!choice || busy || (!live && !liveError)} onClick={submit}
@@ -181,6 +180,16 @@ function NumberModal({ pool, mode, onClose, onDone }) {
         {busy ? "Guardando…" : "Confirmar"}
       </button>
     </Modal>
+  );
+}
+
+// Una opción de la ventana de Activar / Resolver (afuera de NumberModal a propósito: ver ahí).
+function ChoiceOption({ id, choice, onPick, children }) {
+  return (
+    <label className={`flex items-start gap-3 rounded-xl border px-3 py-2 cursor-pointer ${choice === id ? "border-blue-500 bg-blue-50" : "border-slate-200"}`}>
+      <input type="radio" name="choice" checked={choice === id} onChange={() => onPick(id)} className="mt-1" />
+      <div className="text-sm">{children}</div>
+    </label>
   );
 }
 

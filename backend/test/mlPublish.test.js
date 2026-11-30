@@ -381,6 +381,30 @@ describe("publicar", () => {
     assert.match(r.error, /No se sabe si la publicación se creó.*Revisá en Mercado Libre/);
   });
 
+  // Revisión del 30/11/2026: un 401 o 403 al crear es un "no" seguro, no un "no se sabe".
+  test("401 al crear (token vencido en el medio): renueva una vez, reintenta y publica", async () => {
+    product();
+    const d = await draftOf();
+    ml.createAnswers = [{ status: 401, body: { message: "invalid_token", status: 401 } }];
+    const full = { ...cfg, appId: "1234567890", clientSecret: "secreto-app" };
+    const r = await mlPublish.publish(1, payloadFrom(d), "Ana", ctx({ cfg: full }));
+    assert.equal(r.ok, true, r.error);
+    assert.equal(ml.created.length, 1);
+  });
+
+  test("403 al crear: no se publicó, no queda como dudosa y se puede volver a publicar enseguida", async () => {
+    product();
+    const d = await draftOf();
+    ml.createAnswers = [{ status: 403, body: { message: "forbidden", status: 403 } }];
+    const first = await mlPublish.publish(1, payloadFrom(d), "Ana", ctx());
+    assert.equal(first.ok, false);
+    assert.match(first.error, /no dejó publicar.*sin permiso/);
+    assert.doesNotMatch(first.error, /No se sabe/);
+    const again = await mlPublish.publish(1, payloadFrom(d), "Ana", ctx());
+    assert.equal(again.ok, true, again.error);
+    assert.equal(ml.created.length, 1);
+  });
+
   test("otra cuenta, fotos ajenas, variante ya publicada, stock ilimitado sin número", async () => {
     product();
     const d = await draftOf();

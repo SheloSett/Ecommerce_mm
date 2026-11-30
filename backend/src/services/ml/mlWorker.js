@@ -49,7 +49,15 @@ async function runPass(rawCtx = {}) {
   if (!account.lastSweepAt || now - account.lastSweepAt >= SWEEP_EVERY_MS) {
     const linked = await prisma.mlPool.findMany({ where });
     const batch = Math.max(1, Math.ceil(linked.length / SWEEP_ROUND_MIN));
+    // Los que esperan un reintento (nextAttemptAt en el futuro) no entran: ya vuelven solos a su hora.
+    // Antes entraban, y uno que no se podía leer (en revisión en Mercado Libre, cortes) nunca actualizaba
+    // lastReadAt: quedaba primero para siempre, se leía cada minuto salteando su espera y el barrido no
+    // volvía a mirar ningún otro pozo (revisión del 30/11/2026).
+    // Tampoco los que ya van en esta pasada por marcados o por su reintento: el lugar del barrido es
+    // para otro.
+    const dueIds = new Set(due.map((p) => p.id));
     sweep = linked
+      .filter((p) => !dueIds.has(p.id) && (!p.nextAttemptAt || new Date(p.nextAttemptAt) <= now))
       .sort((a, b) => (a.lastReadAt ? new Date(a.lastReadAt).getTime() : 0) - (b.lastReadAt ? new Date(b.lastReadAt).getTime() : 0))
       .slice(0, batch);
     await prisma.mlAccount.update({ where: { id: ACCOUNT_ID }, data: { lastSweepAt: now } });

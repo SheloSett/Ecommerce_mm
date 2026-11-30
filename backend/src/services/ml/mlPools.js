@@ -19,6 +19,33 @@ const CLEAR_SYNC = {
   heldQty: null, heldAt: null, review: DbNull, attempts: 0, nextAttemptAt: null, lastError: null,
 };
 
+// Pozo vacío o publicación que pasó a otro grupo en Mercado Libre (revisión del 30/11/2026). Todavía no hay
+// un "traspasar el vínculo" que lleve las cuentas al pozo nuevo: se hace a mano con estos pasos.
+const EMPTY_POOL =
+  "Mercado Libre pasó esta publicación a otro grupo y ahora está en otro pozo de la lista. Para seguir: " +
+  "desactivá y desvinculá este pozo, y vinculá y activá el nuevo. Al activarlo fijate bien qué número " +
+  "elegís: las ventas de Mercado Libre del medio no se descuentan solas.";
+function readError(r) {
+  if (r.kind === "regrouped") {
+    return "Mercado Libre pasó esta publicación a otro grupo: tocá \"Traer publicaciones\" para que aparezca " +
+      "en su pozo nuevo, y después desactivá y desvinculá este y vinculá el nuevo.";
+  }
+  return `No se pudo leer Mercado Libre: ${r.message}`;
+}
+
+// Ventas de Mercado Libre que la página todavía no copió, para Resolver con "la página". Se cuentan desde lo
+// último que la página aplicó: agreedSold, o el punto de partida de una escritura sin cerrar
+// (writeBase.sold), y se les resta lo que ya se le bajó a la página al frenar el pozo (review.lowered, que
+// anota mlSync). Antes se contaban desde lastRead, que también avanza con lecturas que no se aplicaron (un
+// cambio grande en espera, una lectura vieja): esas ventas se perdían (revisión del 30/11/2026).
+function missedSalesFor(pool, soldNow) {
+  const inFlight = pool.writeTarget !== null && pool.writeTarget !== undefined && pool.writeBase?.sold;
+  const base = inFlight ? pool.writeBase.sold : pool.agreedSold;
+  const sold = rules.soldDelta(base, soldNow) ?? 0;
+  const lowered = Number.isInteger(pool.review?.lowered) ? pool.review.lowered : 0;
+  return Math.max(0, sold - lowered);
+}
+
 async function getPool(id) {
   const poolId = toId(id);
   if (!poolId) return null;
@@ -123,6 +150,10 @@ function unlinkPool(id) {
 async function unlinkPoolLocked(id) {
   const pool = await getPool(id);
   if (!pool) return fail("No existe ese pozo", 404);
+  // Un vínculo que comparte stock se desactiva primero (deactivatePool espera a que se cierre una
+  // escritura en camino). Antes se podía desvincular directo por la API (dos pestañas, dos admins) y se
+  // perdía la cuenta de una venta que esa escritura pudo pisar (revisión del 30/11/2026).
+  if (pool.active) return fail("Primero desactivá el vínculo (deja de compartir stock) y después desvinculalo", 409);
   await prisma.mlPool.update({
     where: { id: pool.id },
     data: { ...CLEAR_SYNC, productId: null, variantId: null, active: false, status: "OK", linkedAt: null, linkedBy: null, dirty: false },
@@ -149,7 +180,14 @@ async function activatePoolLocked(id, { choice, number } = {}, actor, rawCtx = {
   const pool = await getPool(id);
   if (!pool) return fail("No existe ese pozo", 404);
   if (!pool.productId) return fail("Primero vinculá el pozo a un producto de la página");
+  // Activar uno que ya comparte stock borraba las cuentas de una escritura en camino y no descontaba las
+  // ventas de Mercado Libre sin leer. Un pozo activo frenado se arregla con Resolver (resolving).
+  // Revisión del 30/11/2026: el panel escondía el botón, pero la API lo aceptaba.
+  if (pool.active && !resolving) return fail("Este vínculo ya comparte stock", 409);
   const members = await prisma.mlListing.findMany({ where: { poolId: pool.id } });
+  // Mercado Libre pasó la publicación a otro grupo y "Traer publicaciones" la movió a un pozo nuevo:
+  // este quedó vacío. Antes la ventana fallaba con "El pozo no tiene publicaciones" sin decir qué hacer.
+  if (!members.length) return fail(EMPTY_POOL);
   if (members.some((m) => m.variationId)) {
     return fail("Esta publicación tiene variaciones del modelo viejo de Mercado Libre: todavía no se puede compartir su stock. Se puede pasar al modelo nuevo desde Mercado Libre.");
   }
@@ -161,6 +199,8 @@ async function activatePoolLocked(id, { choice, number } = {}, actor, rawCtx = {
 
   const account = await prisma.mlAccount.findUnique({ where: { id: ACCOUNT_ID } });
   if (!account || account.status !== "CONECTADA") return fail("Mercado Libre no está conectado");
+  // Activar o resolver cambia el stock de la página: en Apagado no (revisión del 30/11/2026).
+  if (account.mode === "APAGADO") return fail("Mercado Libre está en Apagado: pasalo a Observar o Activo para activar vínculos");
   const unit = { productId: pool.productId, variantId: pool.variantId ?? null };
   const before = await webStock(unit);
   if (before.missing) return fail(before.reason || "El producto vinculado ya no existe");
@@ -169,11 +209,12 @@ async function activatePoolLocked(id, { choice, number } = {}, actor, rawCtx = {
   const t = await getAccessToken({ now: ctx.now, cfg: ctx.cfg, fetchImpl: ctx.fetchImpl });
   if (!t.ok) return fail(t.message);
   const r = await readOne(pool, account, { token: t.token }, ctx);
-  if (!r.ok) return fail(`No se pudo leer Mercado Libre: ${r.message}`);
+  if (!r.ok) return fail(readError(r));
   const snap = { qty: r.qty, sold: r.sold };
   const N = choice === "web" ? before.qty : choice === "ml" ? snap.qty : typed;
   const now = ctx.now();
-  const missedSales = resolving ? Math.max(0, rules.soldDelta(pool.lastRead?.sold, snap.sold) ?? 0) : 0;
+  // Antes: soldDelta(pool.lastRead?.sold, snap.sold). Ver missedSalesFor.
+  const missedSales = resolving ? missedSalesFor(pool, snap.sold) : 0;
 
   const result = await stock.transaction(async (tx) => {
     await stock.lockUnits(tx, [unit]);
@@ -237,12 +278,15 @@ async function peekPool(id, rawCtx = {}) {
   if (!account || account.status !== "CONECTADA") return fail("Mercado Libre no está conectado");
   const web = await webStock({ productId: pool.productId, variantId: pool.variantId ?? null });
   if (web.missing) return fail(web.reason || "El producto vinculado ya no existe");
+  const members = await prisma.mlListing.count({ where: { poolId: pool.id } });
+  if (!members) return fail(EMPTY_POOL);
   const t = await getAccessToken({ now: ctx.now, cfg: ctx.cfg, fetchImpl: ctx.fetchImpl });
   if (!t.ok) return fail(t.message);
   const r = await readOne(pool, account, { token: t.token }, ctx);
-  if (!r.ok) return fail(`No se pudo leer Mercado Libre: ${r.message}`);
+  if (!r.ok) return fail(readError(r));
   const resolving = pool.active && (pool.status === "REVISAR" || pool.status === "ERROR");
-  const missedSales = resolving ? Math.max(0, rules.soldDelta(pool.lastRead?.sold, r.sold) ?? 0) : 0;
+  // Antes: soldDelta(pool.lastRead?.sold, r.sold). Ver missedSalesFor.
+  const missedSales = resolving ? missedSalesFor(pool, r.sold) : 0;
   return {
     ok: true, ml: r.qty, web: web.unlimited ? null : web.qty, unlimited: !!web.unlimited, missedSales,
     webAfterSales: web.unlimited ? null : Math.max(0, web.qty - missedSales),
@@ -286,4 +330,4 @@ async function poolCycles(id, take = 50) {
   return { ok: true, cycles };
 }
 
-module.exports = { listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivatePool, checkPool, poolCycles, peekPool, unitInfo };
+module.exports = { listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivatePool, checkPool, poolCycles, peekPool, unitInfo, missedSalesFor };
