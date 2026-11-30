@@ -170,7 +170,8 @@ function NumberModal({ pool, mode, onClose, onDone }) {
       {liveError && <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">{liveError}</div>}
       <div className="space-y-2">
         <ChoiceOption id="web" {...pick}>
-          El de la página: <b>{web ?? "…"}</b>
+          {/* Antes: {web ?? "…"}: con stock ilimitado en la página quedaba "…" como si estuviera cargando */}
+          El de la página: <b>{live?.unlimited ? "ilimitado (sacale el ilimitado para compartir stock)" : web ?? "…"}</b>
           {live?.missedSales > 0 && (
             <span className="block text-xs text-slate-500">
               {live.web} menos {live.missedSales === 1 ? "1 venta" : `${live.missedSales} ventas`} en Mercado Libre mientras estaba frenado
