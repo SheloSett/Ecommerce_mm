@@ -90,12 +90,12 @@ se pregunta cada vez (suele ser más caro por la comisión: mostrarla); publican
   publicador `IGWT_INTERNAL_KEY` (32+ caracteres) y `respond /internal/* 404` en `/srv/proxy/sites/igwt-equipo.caddy`;
   en la tienda `ML_SYNC_ENABLED=1`, `ML_TOKEN_SOURCE=publicador`, `ML_PUBLICADOR_HOST`, `ML_PUBLICADOR_KEY` (la misma
   clave), `ML_EXPECTED_USER_ID=419831750`.
-- [x] 2. Pestaña "En la página y no en Mercado Libre" (AVANCES 237): candidatos por SKU, título y "Buscar parecidos
+- [x] 2. Pestaña "En la página y no en Mercado Libre" (AVANCES 238): candidatos por SKU, título y "Buscar parecidos
   con IA" (Claude, `ANTHROPIC_API_KEY` que ya está; `ML_AI_MODEL` opcional). Tabla nueva `ml_product_notes` dentro
   de `migracion-mercadolibre.sql`.
 - [ ] Probar "Buscar parecidos con IA" y "Publicar" contra la IA y Mercado Libre de verdad (todo lo probado fue simulado): publicar primero un producto barato, revisar la publicación en Mercado Libre y borrarla si algo no quedó bien. El borrador con IA puede tardar cerca de un minuto: si Cloudflare corta a los 100 s, pasarlo a segundo plano como la búsqueda. Costo
   estimado: menos de US$ 1 cada 300 productos.
-- [x] 3. Botón "Publicar en Mercado Libre" con la IA (AVANCES 238). Lo que quedó para después: fotos distintas por color (hoy van las mismas fotos del producto en todas), un precio distinto por color, variantes de dos características (color y talle), y el costo de envío que cobra Mercado Libre. Antes: categoría (domain_discovery), atributos obligatorios, título
+- [x] 3. Botón "Publicar en Mercado Libre" con la IA (AVANCES 239). Lo que quedó para después: fotos distintas por color (hoy van las mismas fotos del producto en todas), un precio distinto por color, variantes de dos características (color y talle), y el costo de envío que cobra Mercado Libre. Antes: categoría (domain_discovery), atributos obligatorios, título
   con family_name, descripción con el membrete y el pie de siempre, precio preguntado cada vez mostrando la comisión
   (listing_prices), un color = una publicación, validar antes de publicar, y que quede vinculada sola. Reglas del
   publicador a copiar: gold_special, retiro en persona sin envío gratis, SELLER_SKU sku-código, sin MAIN_COLOR, sin

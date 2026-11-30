@@ -135,6 +135,13 @@ class FakePrismaClient {
         db.orders[id] = { id, ...clone(rest), items: (items?.create || []).map((i) => ({ id: db.nextId++, orderId: id, ...clone(i) })) };
         return orderOut(db.orders[id], include);
       },
+      // Como Prisma: borra el pedido con sus líneas (cascada) o tira P2025 si ya no está
+      delete: async ({ where }) => {
+        const o = db.orders[where.id];
+        if (!o) throw Object.assign(new Error("Record to delete does not exist."), { code: "P2025" });
+        delete db.orders[where.id];
+        return clone(o);
+      },
     };
     this.orderItem = {
       findFirst: async ({ where }) => clone(allItems().find((i) => matchWhere(i, where))) || null,
@@ -346,6 +353,59 @@ describe("editar las líneas de un pedido", () => {
 });
 
 // ── La cotización del cliente ────────────────────────────────────────────────
+// ── Eliminar un pedido (30/11/2026) ──────────────────────────────────────────
+// La clienta probó con una venta manual de una calculadora (había 6) y la eliminó en vez de cancelarla: el
+// stock quedó en 5. Ahora eliminar devuelve lo que el pedido había descontado, como cancelar.
+describe("eliminar un pedido", () => {
+  beforeEach(resetDb);
+  const remove = (id) => call(orders.deleteOrder, { params: { id: String(id) } });
+
+  test("arreglo: eliminar una venta manual devuelve el stock (producto y variante) y lo anota en el historial", async () => {
+    const sold = await call(orders.createManualOrder, { body: { customerName: "Mostrador", customerId: 9, items: [
+      { productId: 1, quantity: 2, price: 1000 },
+      { productId: 3, variantId: 31, quantity: 3, price: 3000 },
+      { productName: "Flete", quantity: 1, price: 500 },
+    ] } });
+    assert.equal(stockOf(1), 8);
+    assert.equal(variantStock(31), 27);
+
+    const res = await remove(sold.body.id);
+    assert.equal(res.code, 200);
+    assert.equal(res.body.stockReturned, 5);
+    assert.equal(stockOf(1), 10);
+    assert.equal(variantStock(31), 30);
+    assert.equal(db.orders[sold.body.id], undefined, "el pedido ya no existe");
+    const back = db.movements.filter((m) => m.note === "Pedido eliminado");
+    assert.equal(back.length, 2);
+    assert.ok(back.every((m) => m.reason === "CANCELACION" && m.refId === String(sold.body.id) && m.actor));
+  });
+
+  test("eliminar lo último que se había vendido vuelve a publicar el producto", async () => {
+    const sold = await call(orders.createManualOrder, { body: { customerName: "Mostrador", customerId: 9, items: [{ productId: 5, quantity: 1, price: 1000 }] } });
+    assert.equal(db.products[5].active, false);
+    await remove(sold.body.id);
+    assert.equal(stockOf(5), 1);
+    assert.equal(db.products[5].active, true);
+  });
+
+  test("una cotización que no descontó se elimina sin tocar el stock", async () => {
+    addOrder(700, { status: "PENDING", paymentMethod: "COTIZACION", stockDeducted: false }, [{ productId: 1, quantity: 4 }]);
+    const res = await remove(700);
+    assert.equal(res.code, 200);
+    assert.equal(res.body.stockReturned, 0);
+    assert.equal(stockOf(1), 10);
+    assert.equal(db.orders[700], undefined);
+  });
+
+  test("seguridad: dos 'Eliminar' a la vez devuelven el stock una sola vez", async () => {
+    addOrder(701, { status: "APPROVED", stockDeducted: true }, [{ productId: 2, quantity: 3 }]);
+    db.products[2].stock = 7;
+    const [a, b] = await Promise.all([remove(701), remove(701)]);
+    assert.deepEqual([a.code, b.code].sort(), [200, 404]);
+    assert.equal(stockOf(2), 10);
+  });
+});
+
 describe("cotización que cancela o cambia el cliente", () => {
   beforeEach(resetDb);
 
