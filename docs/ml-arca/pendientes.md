@@ -1,5 +1,38 @@
 # Stock central, Mercado Libre y ARCA: lo que falta y las dudas
 
+## Estado al 30/11/2026 (leer primero; lo de abajo es la historia)
+
+Decisión del dueño (30/11): pasar **todo el publicador** (trastienda.igwtstore.com.ar, repo igwt-publicador-ml)
+a la tienda, de a un paso por vez y avisándole antes de cada despliegue. Orden:
+
+1. [x] **Stock central** en producción (30/11, migracion-stock-movimientos.sql). Probado en la web con una venta
+       manual: el historial anota venta y carga a mano con quién. Arreglado ese día: eliminar un pedido devuelve
+       el stock (AVANCES 236).
+2. [~] **Mercado Libre** en producción (30/11, migracion-mercadolibre.sql + migracion-ml-precios.sql). Conexión
+       prestada por trastienda (`ML_TOKEN_SOURCE=publicador`; clave compartida `IGWT_INTERNAL_KEY` /
+       `ML_PUBLICADOR_KEY` ya cargada en los dos `.env` del VPS; `/internal/*` da 404 desde internet, comprobado).
+       Cuenta **conectada**, modo **Apagado**. Traídas 875 publicaciones (136 activas; 19 de ellas con variaciones
+       del formato viejo). Revisión de seguridad (nada grave) y de errores (8 arreglados, AVANCES 240) antes de salir.
+   - [ ] Vincular las publicaciones activas con sus productos (Productos → 🤝 Mercado Libre). Ofrecido: botón
+         "Vincular todas las que coinciden por SKU" (el dueño todavía no contestó).
+   - [ ] Modo **Observar** unos días (Configuración → Mercado Libre) y revisar la bitácora con el dueño.
+   - [ ] **Activo**: primero una publicación de prueba barata, después el resto.
+   - [ ] Las 19 con variaciones del formato viejo: escribirles el stock mandando TODAS las variaciones (un PUT
+         que omite una la borra) y probarlo con una publicación de prueba.
+   - [ ] Traspasar un vínculo cuando Mercado Libre pasa la publicación a otro grupo.
+3. [ ] Publicar en la web y en ML a la vez (si ya está en ML, vincular en vez de publicar) + alta desde fotos con IA.
+4. [ ] Preguntas de ML con respuesta sugerida por IA.
+5. [ ] Avisos de ventas, reclamos y mensajes.
+6. [ ] Proveedores (Jorgito), comparar precios con la comisión real, tendencias, tablero.
+7. [ ] Apagar trastienda (la tienda se queda con la conexión de ML y los respaldos).
+
+Dónde se trabaja: desde el 30/11 la rama `mercadolibre-stock` está en `main` (desplegada). Seguir sobre main
+(en esta PC, el worktree `.claude/worktrees/mercadolibre-stock`, subiendo con `git push origin HEAD:main`,
+porque en la carpeta principal suele haber otra sesión trabajando). Trastienda se actualiza en el VPS con
+`cd /srv/igwt-equipo && git pull --ff-only && docker compose --project-directory /srv/igwt-equipo -f deploy/compose.vps.yaml up -d --build`.
+Sus tests corren en Windows con un `fcntl.py` falso en PYTHONPATH y `PYTHONUTF8=1` (3 tests de permisos y
+respaldo fallan solo en Windows, también en su main).
+
 Actualizado el 25/11/2026. Plan aprobado: [plan.md](plan.md) (copia del plan de esa sesión).
 El avance real es el `git log` de cada rama. Las tres ramas están en GitHub desde el 11/11/2026, **sin
 desplegar**: el dueño dijo "todavía no" y quiere seguir desde otra computadora, con una guía para probar
