@@ -4,6 +4,8 @@ const jwt = require("jsonwebtoken");
 const rateLimit = require("express-rate-limit");
 const { authMiddleware, adminMiddleware, customerMiddleware, requireAnyPermission } = require("../middleware/auth.middleware");
 const { sendAbandonedCartEmail } = require("../services/email.service");
+// El recordatorio manual también por WhatsApp (25/11/2026)
+const { whatsappConfigured, getWhatsappSettings, sendWhatsapp, abandonedCartText } = require("../services/whatsapp.service");
 // Precio efectivo (variante > producto por grupo + tiers), compartido con el checkout.
 const { effectiveUnitPrice, effectiveCurrency } = require("../utils/pricing");
 
@@ -40,6 +42,13 @@ const PRICE_SELECT = {
 // Diferencia de precio real, no ruido de punto flotante (medio centavo).
 // Mismo criterio que sameMoney() en offers.service.js.
 const priceDiffers = (a, b) => Math.abs(a - b) >= 0.005;
+
+// ¿Se le avisa al cliente que el precio cambió desde que lo agregó? Solo si BAJÓ (pedido de la clienta,
+// 28/11/2026): "que el cliente no se entere si subí los precios o si se terminó una campaña o un descuento
+// por cantidad; si bajó, ahí sí". Si subió, el carrito muestra solo el precio de hoy, sin el anterior
+// tachado. El precio que se cobra es siempre el de hoy, en los dos casos (esto es solo el aviso).
+// Antes el aviso salía con cualquier cambio: priceDiffers(current, added).
+const priceDropped = (current, added) => priceDiffers(current, added) && current < added;
 
 // Etiqueta de una variante, con el mismo formato que la tienda y el checkout ("Color: Negro / Talle: M").
 const variantLabelOf = (variant) => {
@@ -145,8 +154,11 @@ async function enrichCarts(carts) {
       let previousPrice = null;
       if (product) {
         const current = effectiveUnitPrice({ product, variant, isMayorista, quantity: item.quantity });
+        // Antes: if (current > 0 && priceDiffers(current, item.price)) { previousPrice = item.price; price = current; }
+        // El precio de hoy se usa siempre que cambió (subió o bajó); el anterior solo viaja si bajó
+        // (ver priceDropped arriba).
         if (current > 0 && priceDiffers(current, item.price)) {
-          previousPrice = item.price;
+          if (priceDropped(current, item.price)) previousPrice = item.price;
           price = current;
         }
       }
@@ -360,7 +372,8 @@ async function buildGuestCart(rawItems) {
 
     const current = effectiveUnitPrice({ product, variant, isMayorista: false, quantity: line.quantity });
     const price = current > 0 ? current : (line.addedPrice ?? 0);
-    const previousPrice = line.addedPrice !== null && current > 0 && priceDiffers(current, line.addedPrice) ? line.addedPrice : null;
+    // Antes: ... && priceDiffers(current, line.addedPrice) ? ... — el anterior solo si bajó (ver priceDropped)
+    const previousPrice = line.addedPrice !== null && current > 0 && priceDropped(current, line.addedPrice) ? line.addedPrice : null;
 
     return [{
       id:           line.key,
@@ -626,8 +639,8 @@ router.post("/:customerId/remind", authMiddleware, adminMiddleware, requireAnyPe
     const cart = await prisma.cart.findUnique({
       where: { customerId },
       include: {
-        // type: hace falta para resolver el precio mayorista al recalcular (ver enrichCarts)
-        customer: { select: { id: true, name: true, email: true, type: true } },
+        // type: hace falta para resolver el precio mayorista al recalcular (ver enrichCarts). phone: WhatsApp
+        customer: { select: { id: true, name: true, email: true, type: true, phone: true } },
         items: { orderBy: { id: "asc" } },
       },
     });
@@ -644,7 +657,25 @@ router.post("/:customerId/remind", authMiddleware, adminMiddleware, requireAnyPe
     const storeUrl = process.env.FRONTEND_URL || "http://localhost:3000";
     await sendAbandonedCartEmail(cart.customer, enriched.items, { couponCode, couponDescription, storeUrl });
 
-    res.json({ ok: true });
+    // También por WhatsApp, en el momento (25/11/2026: "me llegó por mail y no por WhatsApp"). Lo manda el admin
+    // a un cliente puntual, así que no pasa por la cola lenta. Con el mismo cupón. whatsapp: { ok, motivo }
+    // para que el panel diga si salió (null = WhatsApp apagado, sin configurar o el cliente sin celular).
+    let whatsapp = null;
+    if (whatsappConfigured() && cart.customer.phone) {
+      const wa = await getWhatsappSettings();
+      const items = enriched.items.filter((i) => !i.outOfStock);
+      if (wa.abandonedCart && items.length) {
+        whatsapp = await sendWhatsapp({
+          to: cart.customer.phone,
+          text: abandonedCartText(cart.customer, items, { frontendUrl: storeUrl, storePhone: wa.storePhone, couponCode, couponDescription }),
+          kind: "Recordatorio de carrito", // para Emails → Historial
+        });
+        if (!whatsapp.ok) console.error(`[WHATSAPP] Recordatorio de carrito a ${customerId}: ${whatsapp.motivo}`);
+      }
+    }
+
+    // Antes: res.json({ ok: true })
+    res.json({ ok: true, whatsapp });
   } catch (err) {
     console.error("Error al enviar recordatorio de carrito:", err);
     res.status(500).json({ error: "Error al enviar recordatorio" });

@@ -9,7 +9,8 @@ import { useAuth } from "../../context/AuthContext";
 
 // Admin → Emails. Pestañas (?tab=):
 //   ""           Enviar email: escribir un email a todos, a un público o a clientes elegidos
-//   campanas     Avisos de campañas: avisar por email una campaña de ofertas (a mano o al empezar)
+//   campanas     Avisos de campañas: avisar por email una campaña de ofertas o un descuento por monto (a mano
+//                o al empezar)
 //   historial    Lo que se mandó, cómo va la cola y el tope diario
 //   cambios      Cambios de email de los clientes (antes en Clientes)
 //   automaticos  Recomendaciones y recordatorios automáticos (antes en Configuración)
@@ -22,6 +23,7 @@ const TITLES = {
   historial: "Historial de envíos",
   cambios: "Cambios de email",
   automaticos: "Emails automáticos",
+  whatsapp: "WhatsApp de avisos",
 };
 
 const AUDIENCE_OPTIONS = [
@@ -412,6 +414,267 @@ const OFFER_FORMATS = [
   },
 ];
 
+// ── WhatsApp de avisos (Evolution, 25/11/2026) ────────────────────────────────
+// Texto de WhatsApp con *negrita* → JSX (para las vistas previas)
+function WhatsappText({ text }) {
+  return (
+    <div className="bg-[#dcf8c6] text-slate-800 rounded-xl rounded-tr-sm px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words shadow-sm max-w-md">
+      {String(text || "").split(/(\*[^*\n]+\*)/g).map((part, i) =>
+        part.startsWith("*") && part.endsWith("*") && part.length > 2 ? <b key={i}>{part.slice(1, -1)}</b> : <span key={i}>{part}</span>
+      )}
+    </div>
+  );
+}
+
+// Vincular la eSIM desde el panel (pedido de la clienta, 25/11/2026: "un botón de reconectar en la web misma",
+// sin túnel al panel de Evolution). Muestra el QR, lo renueva cada 25 s (vence) y cada 3 s mira si ya
+// conectó: ahí avisa y se cierra sola.
+function WhatsappQrModal({ onClose, onConnected }) {
+  const [qr, setQr] = useState({ loading: true });
+  useEffect(() => {
+    let vivo = true;
+    const pedirQr = () => emailsApi.whatsappQr()
+      .then((r) => {
+        if (!vivo) return;
+        if (r.data.state === "open") { onConnected(); return; }
+        setQr({ base64: r.data.base64, pairingCode: r.data.pairingCode });
+      })
+      .catch((e) => vivo && setQr({ error: e.response?.data?.error || "No se pudo pedir el QR" }));
+    pedirQr();
+    const renovar = setInterval(pedirQr, 25_000);
+    const mirar = setInterval(() => {
+      emailsApi.whatsapp().then((r) => { if (vivo && r.data.state === "open") onConnected(); }).catch(() => {});
+    }, 3_000);
+    return () => { vivo = false; clearInterval(renovar); clearInterval(mirar); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3">
+          <h3 className="font-bold text-slate-800">📷 Vincular la eSIM</h3>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-xl font-bold">×</button>
+        </div>
+        <ol className="text-sm text-slate-600 list-decimal pl-5 space-y-1">
+          <li>En el teléfono de la eSIM, abrí <strong>WhatsApp Business</strong>.</li>
+          <li><strong>⋮ → Dispositivos vinculados → Vincular un dispositivo</strong> (en iPhone: Configuración → Dispositivos vinculados).</li>
+          <li>Escaneá este código. Se cierra solo cuando conecta.</li>
+        </ol>
+        <div className="flex justify-center items-center bg-slate-50 rounded-xl min-h-[280px] p-3">
+          {qr.loading ? (
+            <p className="text-sm text-slate-400">Pidiendo el código…</p>
+          ) : qr.error ? (
+            <p className="text-sm text-red-600 text-center">{qr.error}</p>
+          ) : (
+            <img src={qr.base64} alt="Código QR para vincular WhatsApp" className="w-64 h-64" />
+          )}
+        </div>
+        {qr.pairingCode && (
+          <p className="text-xs text-slate-500 text-center">
+            ¿No podés escanear? En “Vincular con el número de teléfono” poné este código: <strong className="tracking-widest">{qr.pairingCode}</strong>
+          </p>
+        )}
+        <p className="text-xs text-slate-400 text-center">⚠️ Escanealo solo con la eSIM de avisos, nunca con el WhatsApp de la tienda.</p>
+      </div>
+    </div>
+  );
+}
+
+// Pestaña "WhatsApp": si la eSIM está conectada, qué avisa y la prueba. Ver backend/src/services/whatsapp.service.js.
+function WhatsappTab() {
+  const [showQr, setShowQr] = useState(false);
+  const [data, setData] = useState(null);
+  const [form, setForm] = useState({ adminNumbers: "", newOrder: true, customerStatus: true, dailyLimit: 100, abandonedCart: true, restock: true });
+  const [saving, setSaving] = useState(false);
+  const [testTo, setTestTo] = useState("");
+  const [busy, setBusy] = useState("");
+
+  const load = () => emailsApi.whatsapp()
+    .then((r) => {
+      setData(r.data);
+      setForm({
+        adminNumbers: (r.data.adminNumbers || []).join(", "), newOrder: r.data.newOrder, customerStatus: r.data.customerStatus,
+        dailyLimit: r.data.dailyLimit, abandonedCart: r.data.abandonedCart, restock: r.data.restock,
+      });
+    })
+    .catch((e) => toast.error(e.response?.data?.error || "No se pudo leer la configuración de WhatsApp"));
+  useEffect(() => { load(); }, []);
+
+  async function save() {
+    setSaving(true);
+    try {
+      await emailsApi.saveWhatsapp({ ...form, dailyLimit: parseInt(form.dailyLimit, 10) });
+      toast.success("Guardado");
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.error || "No se pudo guardar");
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function test() {
+    setBusy("test");
+    try {
+      await emailsApi.whatsappTest(testTo);
+      toast.success("Prueba enviada: fijate en ese WhatsApp");
+    } catch (e) {
+      toast.error(e.response?.data?.error || "No se pudo mandar la prueba");
+    } finally {
+      setBusy("");
+    }
+  }
+  async function reconnect() {
+    setBusy("restart");
+    try {
+      const r = await emailsApi.whatsappRestart();
+      toast.success(r.data.state === "open" ? "Conectado de nuevo" : "Se reinició; puede tardar un minuto en conectar");
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.error || "No se pudo reconectar");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  if (!data) return <div className="text-center py-16 text-slate-400">Cargando…</div>;
+  const connected = data.state === "open";
+
+  return (
+    <div className="space-y-4 max-w-3xl">
+      {/* Estado de la eSIM */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-slate-700">📱 WhatsApp de avisos (eSIM)</p>
+            <p className={`text-lg font-bold mt-0.5 ${!data.configured ? "text-slate-400" : connected ? "text-emerald-700" : "text-red-600"}`}>
+              {!data.configured ? "Sin configurar" : connected ? "🟢 Conectado" : data.state ? "🔴 Desconectado" : "🔴 No responde"}
+            </p>
+          </div>
+          {/* Antes: solo "Reconectar", y solo desconectado. Pedido de la clienta (25/11/2026): reconectar desde la
+              web. Reconectar (reinicia la sesión, alcanza si el teléfono se cortó un rato) queda siempre a mano, y
+              si la sesión se perdió, "Vincular con QR" muestra el código acá mismo. */}
+          {data.configured && (
+            <div className="flex flex-wrap gap-2">
+              <button onClick={reconnect} disabled={busy === "restart"} className={`px-4 py-2 rounded-xl text-sm font-semibold disabled:opacity-50 ${connected ? "border border-slate-200 text-slate-700 hover:bg-slate-50" : "bg-blue-600 text-white hover:bg-blue-700"}`}>
+                {busy === "restart" ? "Reconectando…" : "🔄 Reconectar"}
+              </button>
+              {!connected && (
+                <button onClick={() => setShowQr(true)} className="px-4 py-2 rounded-xl border border-blue-200 text-sm font-semibold text-blue-700 hover:bg-blue-50">
+                  📷 Vincular con QR
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        {showQr && (
+          <WhatsappQrModal
+            onClose={() => setShowQr(false)}
+            onConnected={() => { setShowQr(false); toast.success("¡WhatsApp conectado!"); load(); }}
+          />
+        )}
+        {!data.configured ? (
+          <p className="text-sm text-slate-600 leading-relaxed">
+            Todavía no está encendido en el servidor. Mientras tanto todos los avisos siguen saliendo por email.
+            Para encenderlo hay que levantar Evolution en el VPS y vincular la eSIM con un QR (los pasos están en
+            <code className="mx-1 text-xs bg-slate-100 px-1 rounded">deploy/docker-compose.vps.yml</code>).
+          </p>
+        ) : !connected ? (
+          <p className="text-sm text-slate-600 leading-relaxed">
+            Fijate que el teléfono de la eSIM esté <strong>prendido y con internet</strong> y tocá “Reconectar”. Si no vuelve, tocá
+            “📷 Vincular con QR” y escanealo con la eSIM. Mientras tanto los avisos siguen por email. (El servidor intenta reconectarlo solo cada 10 minutos.)
+          </p>
+        ) : (
+          <p className="text-sm text-slate-500">
+            Avisos de campañas en las últimas 24 horas: <strong>{data.sentToday}</strong> de {data.dailyLimit}.
+          </p>
+        )}
+        <p className="text-xs bg-amber-50 text-amber-800 rounded-lg px-3 py-2 leading-relaxed">
+          ⚠️ Este WhatsApp no es el oficial de Meta: si WhatsApp lo detecta, puede bloquear el número. Por eso va en la eSIM de avisos y
+          <strong> nunca en el número de la tienda</strong>. Los mensajes salen despacio a propósito.
+        </p>
+      </div>
+
+      {/* Qué avisa */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-4">
+        <p className="text-sm font-semibold text-slate-700">Qué avisa</p>
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input type="checkbox" checked={form.newOrder} onChange={(e) => setForm({ ...form, newOrder: e.target.checked })} className="w-4 h-4 mt-0.5" />
+          <span>
+            <span className="block text-sm text-slate-800 font-medium">🛒 Cada pedido nuevo, a nosotros</span>
+            <span className="block text-xs text-slate-500">Con el cliente, el total y el link al pedido. A estos números (separados por coma):</span>
+          </span>
+        </label>
+        <input
+          type="text"
+          value={form.adminNumbers}
+          onChange={(e) => setForm({ ...form, adminNumbers: e.target.value })}
+          placeholder="ej: 11 5039-5166, 11 4444-5555"
+          className="input text-sm ml-7"
+          style={{ width: "calc(100% - 1.75rem)" }}
+        />
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input type="checkbox" checked={form.customerStatus} onChange={(e) => setForm({ ...form, customerStatus: e.target.checked })} className="w-4 h-4 mt-0.5" />
+          <span>
+            <span className="block text-sm text-slate-800 font-medium">📦 Al cliente, el estado de su pedido</span>
+            <span className="block text-xs text-slate-500">Cuando se aprueba el pago y cuando está listo para retirar o despachado. Al celular que cargó en el pedido.</span>
+          </span>
+        </label>
+        {/* Carrito abandonado y restock (25/11/2026): el mismo recordatorio del email, también por WhatsApp */}
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input type="checkbox" checked={form.abandonedCart} onChange={(e) => setForm({ ...form, abandonedCart: e.target.checked })} className="w-4 h-4 mt-0.5" />
+          <span>
+            <span className="block text-sm text-slate-800 font-medium">🛒 Carrito abandonado, también por WhatsApp</span>
+            <span className="block text-xs text-slate-500">
+              Cuando sale el email de “te quedó esto en el carrito”, le llega lo mismo por WhatsApp. El recordatorio se prende en Emails → Automáticos.
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input type="checkbox" checked={form.restock} onChange={(e) => setForm({ ...form, restock: e.target.checked })} className="w-4 h-4 mt-0.5" />
+          <span>
+            <span className="block text-sm text-slate-800 font-medium">📦 Restock a mayoristas, también por WhatsApp</span>
+            <span className="block text-xs text-slate-500">
+              Al mayorista que hace tiempo no compra, el mismo recordatorio del email (“¿reponemos?”) con el link al catálogo.
+            </span>
+          </span>
+        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-sm text-slate-800 font-medium">📣 Campañas y recordatorios: hasta</span>
+          <input
+            type="number" min="10" max="400"
+            value={form.dailyLimit}
+            onChange={(e) => setForm({ ...form, dailyLimit: e.target.value })}
+            className="input text-sm w-24"
+          />
+          <span className="text-sm text-slate-600">mensajes por día</span>
+          <p className="text-xs text-slate-500 w-full">
+            {/* Antes: "Se mandan desde “Avisos de campañas” → 📱 WhatsApp. ..." (ahora también los recordatorios) */}
+            {/* Antes: "Las campañas (desde “Avisos de campañas” → 📱 WhatsApp) y los ..." (26/11/2026: ahora salen solas) */}
+            Las campañas (solas al empezar, si tienen tildado el aviso, o a mano desde “Avisos de campañas” → 📱 WhatsApp) y los recordatorios de carrito y restock salen por la misma cola:
+            de a uno (cada 1,5 a 3 minutos) y solo entre las 9 y las 21. Más por día = más riesgo de bloqueo.
+          </p>
+        </div>
+        <div className="flex justify-end">
+          <button onClick={save} disabled={saving} className="px-5 py-2 bg-blue-600 text-white rounded-xl text-sm font-semibold hover:bg-blue-700 disabled:opacity-50">
+            {saving ? "Guardando…" : "Guardar"}
+          </button>
+        </div>
+      </div>
+
+      {/* Prueba */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-2">
+        <p className="text-sm font-semibold text-slate-700">Mandar una prueba</p>
+        <div className="flex flex-wrap gap-2">
+          <input type="text" value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder="Tu celular, ej: 11 5039-5166" className="input text-sm flex-1 min-w-[200px]" />
+          <button onClick={test} disabled={!testTo.trim() || busy === "test" || !data.configured} className="px-4 py-2 rounded-xl border border-blue-200 text-sm font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-40">
+            {busy === "test" ? "Mandando…" : "📱 Mandar prueba"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Pestaña "Avisos de campañas" ──────────────────────────────────────────────
 const STATE_STYLES = {
   ACTIVA:     "bg-green-100 text-green-700",
@@ -420,8 +683,55 @@ const STATE_STYLES = {
   FINALIZADA: "bg-slate-100 text-slate-500",
 };
 
+// Cada fila es una campaña de Ofertas o un descuento por monto (25/11/2026, pedido de la clienta: "no llega
+// mail" con la promo de Black Friday). _type: "offer" | "promo"; las acciones van a la ruta de cada una.
 function CampaignsTab() {
   const [offers, setOffers] = useState([]);
+  const [promos, setPromos] = useState([]);
+  // Aviso por WhatsApp (25/11/2026): la campaña/promo elegida y su vista previa ({ count, retail, wholesale, ... })
+  const [waOf, setWaOf] = useState(null);
+  const [waData, setWaData] = useState(null);
+  const [waSide, setWaSide] = useState("retail");
+  const [waSending, setWaSending] = useState(false);
+  // Probar el aviso solo con un número antes de mandarlo a todos (25/11/2026: "quiero probarlo")
+  const [waTestTo, setWaTestTo] = useState("");
+  const [waTesting, setWaTesting] = useState(false);
+  async function testWhatsapp() {
+    setWaTesting(true);
+    try {
+      await emailsApi.whatsappCampaignTest(waOf._type, waOf.id, waTestTo, waSide);
+      toast.success("Prueba enviada: fijate en ese WhatsApp");
+    } catch (e) {
+      toast.error(e.response?.data?.error || "No se pudo mandar la prueba");
+    } finally {
+      setWaTesting(false);
+    }
+  }
+  useEffect(() => {
+    if (!waOf) return;
+    setWaData(null);
+    setWaSide(waOf.appliesTo === "MAYORISTA" ? "wholesale" : "retail");
+    emailsApi.whatsappPreview(waOf._type, waOf.id)
+      .then((r) => setWaData(r.data))
+      .catch((e) => setWaData({ error: e.response?.data?.error || "No se pudo armar el aviso" }));
+  }, [waOf]);
+  async function sendWhatsapp(force = false) {
+    setWaSending(true);
+    try {
+      const r = await emailsApi.whatsappAnnounce(waOf._type, waOf.id, force);
+      toast.success(`Aviso por WhatsApp en camino para ${r.data.total} cliente(s): sale de a uno`);
+      setWaOf(null);
+      navigate("/admin/emails?tab=historial");
+    } catch (e) {
+      if (e.response?.status === 409 && !force) {
+        if (confirm(`"${waOf.name}" ya se mandó por WhatsApp. ¿Mandarlo OTRA VEZ a todos?`)) return sendWhatsapp(true);
+      } else {
+        toast.error(e.response?.data?.error || "No se pudo mandar por WhatsApp");
+      }
+    } finally {
+      setWaSending(false);
+    }
+  }
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);           // id de la campaña en proceso
   const [previewOf, setPreviewOf] = useState(null); // { offer, side }
@@ -448,28 +758,39 @@ function CampaignsTab() {
   }
   const navigate = useNavigate();
 
+  // Antes: solo offersApi.getAll(). Ahora también los descuentos por monto que no terminaron.
   const load = () => {
     setLoading(true);
-    offersApi.getAll()
-      .then((r) => setOffers(r.data.filter((o) => o.state !== "FINALIZADA")))
-      .catch(() => toast.error("Error al cargar las campañas"))
-      .finally(() => setLoading(false));
+    Promise.all([
+      offersApi.getAll()
+        .then((r) => setOffers(r.data.filter((o) => o.state !== "FINALIZADA").map((o) => ({ ...o, _type: "offer" }))))
+        .catch(() => toast.error("Error al cargar las campañas")),
+      emailsApi.promos()
+        .then((r) => setPromos(r.data.map((p) => ({ ...p, _type: "promo" }))))
+        .catch(() => toast.error("Error al cargar los descuentos por monto")),
+    ]).finally(() => setLoading(false));
   };
   useEffect(load, []);
+  const items = [...promos, ...offers];
 
   useEffect(() => {
     if (!previewOf) return;
     setPreview((p) => ({ ...p, loading: true }));
-    emailsApi.preview({ kind: "OFFER", offerId: previewOf.offer.id, side: previewOf.side, format: offerFormat })
+    // Antes: siempre { kind: "OFFER", offerId }
+    const it = previewOf.offer;
+    emailsApi.preview(it._type === "promo"
+      ? { kind: "PROMO", cartPromoId: it.id, side: previewOf.side, format: offerFormat }
+      : { kind: "OFFER", offerId: it.id, side: previewOf.side, format: offerFormat })
       .then((r) => setPreview({ ...r.data, loading: false, error: "" }))
       .catch((e) => setPreview({ subject: "", html: "", loading: false, error: e.response?.data?.error || "No se pudo armar la vista previa" }));
   }, [previewOf, offerFormat]);
 
   async function toggleAuto(offer) {
-    setBusy(offer.id);
+    setBusy(`${offer._type}-${offer.id}`);
     try {
-      await offersApi.update(offer.id, { emailAnnounce: !offer.emailAnnounce });
-      toast.success(!offer.emailAnnounce ? "Se avisa por email cuando empiece" : "Aviso automático desactivado");
+      if (offer._type === "promo") await emailsApi.setPromoAuto(offer.id, !offer.emailAnnounce);
+      else await offersApi.update(offer.id, { emailAnnounce: !offer.emailAnnounce });
+      toast.success(!offer.emailAnnounce ? "Se avisa por email y WhatsApp cuando empiece" : "Aviso automático desactivado");
       load();
     } catch (e) {
       toast.error(e.response?.data?.error || "No se pudo guardar");
@@ -484,9 +805,11 @@ function CampaignsTab() {
       ? `Esta campaña ya se avisó el ${fmtDateTime(offer.announcedAt)}. ¿Mandar el aviso OTRA VEZ a todos?`
       : `¿Avisar "${offer.name}" por email a los clientes ahora?`;
     if (!confirm(msg)) return;
-    setBusy(offer.id);
+    setBusy(`${offer._type}-${offer.id}`);
     try {
-      const r = await emailsApi.announceOffer(offer.id, again);
+      const r = offer._type === "promo"
+        ? await emailsApi.announcePromo(offer.id, again)
+        : await emailsApi.announceOffer(offer.id, again);
       toast.success(`Aviso en camino para ${r.data.total} cliente(s)`);
       navigate("/admin/emails?tab=historial");
     } catch (e) {
@@ -499,7 +822,8 @@ function CampaignsTab() {
   async function sendToChosen() {
     setSendingTo(true);
     try {
-      const r = await emailsApi.sendOffer(sendTo.id, chosen.map((c) => c.id));
+      const ids = chosen.map((c) => c.id);
+      const r = sendTo._type === "promo" ? await emailsApi.sendPromo(sendTo.id, ids) : await emailsApi.sendOffer(sendTo.id, ids);
       toast.success(`Aviso en camino para ${r.data.total} cliente(s)${r.data.skipped ? ` (${r.data.skipped} no aplicaban)` : ""}`);
       setSendTo(null);
       navigate("/admin/emails?tab=historial");
@@ -515,9 +839,9 @@ function CampaignsTab() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-500 max-w-3xl">
-        Cada campaña puede avisarse por email <strong>sola, cuando empieza</strong> (una única vez), a mano con "Avisar ahora",
+        Cada campaña o descuento por monto puede avisarse por email <strong>solo, cuando empieza</strong> (una única vez), a mano con "Avisar ahora",
         o solo a algunos clientes con "Mandar a…".
-        El aviso le llega a quien aplica la campaña, con su descuento. Los que se dieron de baja de las promociones no lo reciben.
+        El aviso le llega a quien aplica, con su descuento (a los mayoristas, sus escalones). Los que se dieron de baja de las promociones no lo reciben.
       </p>
 
       {/* Formato de los avisos */}
@@ -539,22 +863,27 @@ function CampaignsTab() {
         </div>
         <p className="text-xs text-slate-500 mt-2 leading-relaxed">
           {OFFER_FORMATS.find((f) => f.key === offerFormat)?.hint}
+          {offerFormat === "DESIGN" && " Los descuentos por monto no tienen fotos: salen como el liviano."}
         </p>
       </div>
 
-      {offers.length === 0 ? (
+      {/* Antes: offers.length / offers.map (solo campañas). Ahora también los descuentos por monto. */}
+      {items.length === 0 ? (
         <div className="text-center py-16 text-slate-400 bg-white rounded-2xl border border-slate-200">
           <p className="text-4xl mb-3">🏷</p>
-          <p>No hay campañas activas ni programadas</p>
+          <p>No hay campañas ni descuentos por monto activos o programados</p>
         </div>
       ) : (
         <div className="space-y-3">
-          {offers.map((o) => (
-            <div key={o.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-center gap-4">
+          {items.map((o) => (
+            <div key={`${o._type}-${o.id}`} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-center gap-4">
               <div className="flex-1 min-w-[220px]">
                 <div className="flex items-center gap-2 flex-wrap">
                   <p className="font-semibold text-slate-800">{o.name}</p>
                   <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${STATE_STYLES[o.state] || ""}`}>{o.state}</span>
+                  {o._type === "promo" && (
+                    <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-purple-100 text-purple-700">🎉 Descuento por monto</span>
+                  )}
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {fmtDateTime(o.startsAt)} → {fmtDateTime(o.endsAt)} ·{" "}
@@ -573,15 +902,16 @@ function CampaignsTab() {
                   <input
                     type="checkbox"
                     checked={!!o.emailAnnounce}
-                    disabled={busy === o.id}
+                    disabled={busy === `${o._type}-${o.id}`}
                     onChange={() => toggleAuto(o)}
                     className="w-4 h-4 rounded border-slate-300"
                   />
-                  <span className="text-slate-700">Avisar sola al empezar</span>
+                  <span className="text-slate-700">Avisar sola al empezar (email y WhatsApp)</span>
                 </label>
               )}
 
-              <div className="flex gap-2">
+              {/* Antes: "flex gap-2". Con el botón de WhatsApp son cuatro: en el celular bajan de renglón. */}
+              <div className="flex flex-wrap gap-2">
                 <button
                   onClick={() => setPreviewOf({ offer: o, side: o.appliesTo === "MAYORISTA" ? "wholesale" : "retail" })}
                   className="px-3 py-2 rounded-lg border border-slate-200 text-sm text-slate-700 hover:bg-slate-50"
@@ -596,9 +926,16 @@ function CampaignsTab() {
                 >
                   👤 Mandar a…
                 </button>
+                {/* Por WhatsApp (eSIM de avisos, 25/11/2026): abre la vista previa; manda solo si está activa */}
+                <button
+                  onClick={() => setWaOf(o)}
+                  className="px-3 py-2 rounded-lg border border-emerald-200 text-sm font-semibold text-emerald-700 hover:bg-emerald-50"
+                >
+                  📱 WhatsApp
+                </button>
                 <button
                   onClick={() => announce(o)}
-                  disabled={o.state !== "ACTIVA" || busy === o.id}
+                  disabled={o.state !== "ACTIVA" || busy === `${o._type}-${o.id}`}
                   title={o.state !== "ACTIVA" ? "Se puede avisar cuando la campaña está activa" : undefined}
                   className="px-3 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-40"
                 >
@@ -650,6 +987,79 @@ function CampaignsTab() {
         </div>
       )}
 
+      {/* Aviso por WhatsApp: a cuántos les llega, cómo se ve y cuánto tarda */}
+      {waOf && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => setWaOf(null)}>
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="font-bold text-slate-800">📱 Avisar "{waOf.name}" por WhatsApp</h3>
+              <button onClick={() => setWaOf(null)} className="text-slate-400 hover:text-slate-600 text-xl font-bold">×</button>
+            </div>
+            {!waData ? (
+              <p className="text-sm text-slate-400 py-6 text-center">Armando el aviso…</p>
+            ) : waData.error ? (
+              <p className="text-sm bg-red-50 text-red-700 rounded-lg px-3 py-2">{waData.error}</p>
+            ) : (
+              <>
+                {!waData.configured && (
+                  <p className="text-xs bg-amber-50 text-amber-800 rounded-lg px-3 py-2">
+                    El WhatsApp de avisos todavía no está encendido (ver Emails → 📱 WhatsApp). Podés ver cómo queda, pero no mandarlo.
+                  </p>
+                )}
+                <p className="text-sm text-slate-600">
+                  Le llega a <strong>{waData.count}</strong> cliente{waData.count === 1 ? "" : "s"} con celular cargado (sin los que se dieron de baja).
+                  Sale de a uno, entre las 9 y las 21: con el tope de {waData.dailyLimit} por día tarda
+                  {" "}<strong>unos {Math.max(1, Math.ceil(waData.count / waData.dailyLimit))} día{Math.ceil(waData.count / waData.dailyLimit) > 1 ? "s" : ""}</strong>.
+                </p>
+                {waData.retail && waData.wholesale && (
+                  <div className="flex gap-1.5">
+                    {[["retail", "Minorista"], ["wholesale", "Mayorista"]].map(([k, l]) => (
+                      <button key={k} onClick={() => setWaSide(k)} className={`px-3 py-1 rounded-lg text-sm ${waSide === k ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{l}</button>
+                    ))}
+                  </div>
+                )}
+                <div className="bg-[#efeae2] rounded-xl p-4 flex justify-end">
+                  <WhatsappText text={waSide === "wholesale" ? waData.wholesale || waData.retail : waData.retail || waData.wholesale} />
+                </div>
+                {/* Prueba: este mismo mensaje (la versión que se está viendo) solo a un número */}
+                <div className="space-y-1">
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      value={waTestTo}
+                      onChange={(e) => setWaTestTo(e.target.value)}
+                      placeholder="Tu celular, ej: 11 5039-5166"
+                      className="input text-sm flex-1 min-w-[180px]"
+                    />
+                    <button
+                      onClick={testWhatsapp}
+                      disabled={!waTestTo.trim() || waTesting || !waData.configured}
+                      className="px-4 py-2 rounded-xl border border-emerald-200 text-sm font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-40"
+                    >
+                      {waTesting ? "Mandando…" : "🧪 Mandarme una prueba"}
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-400">Te llega este mismo mensaje solo a vos. No cuenta como enviado.</p>
+                </div>
+                {waOf.state !== "ACTIVA" && (
+                  <p className="text-xs bg-amber-50 text-amber-800 rounded-lg px-3 py-2">Se puede mandar cuando está activa (en fecha y sin pausar).</p>
+                )}
+                <div className="flex justify-end gap-2">
+                  <button onClick={() => setWaOf(null)} className="px-4 py-2 border border-slate-200 rounded-xl text-sm text-slate-600 hover:bg-slate-50">Cancelar</button>
+                  <button
+                    onClick={() => sendWhatsapp(false)}
+                    disabled={waSending || !waData.configured || waData.count === 0 || waOf.state !== "ACTIVA"}
+                    className="px-5 py-2 bg-emerald-600 text-white rounded-xl text-sm font-semibold hover:bg-emerald-700 disabled:opacity-40"
+                  >
+                    {waSending ? "Encolando…" : `📱 Mandar a ${waData.count} cliente${waData.count === 1 ? "" : "s"}`}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {previewOf && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => setPreviewOf(null)}>
           <div className="w-full max-w-2xl max-h-[92vh] overflow-y-auto space-y-3" onClick={(e) => e.stopPropagation()}>
@@ -664,7 +1074,7 @@ function CampaignsTab() {
               </div>
               <button onClick={() => setPreviewOf(null)} className="text-slate-400 hover:text-slate-600 text-xl font-bold px-2">×</button>
             </div>
-            {previewOf.offer.state !== "ACTIVA" && (
+            {previewOf.offer.state !== "ACTIVA" && previewOf.offer._type !== "promo" && (
               <p className="text-xs bg-amber-50 text-amber-800 rounded-lg px-3 py-2">
                 La campaña todavía no empezó: los productos aparecen en el email cuando ya tienen el descuento aplicado.
               </p>
@@ -716,7 +1126,12 @@ function RecipientsModal({ broadcast, initialStatus = "", onClose }) {
           <div>
             <h3 className="font-bold text-slate-800">Destinatarios</h3>
             <p className="text-xs text-slate-500">
-              {broadcast.kind?.startsWith("OFFER") ? `Aviso: ${broadcast.offer?.name || broadcast.subject}` : broadcast.subject} · {fmtDateTime(broadcast.createdAt)}
+              {/* PROMO_*: aviso de un descuento por monto (25/11/2026) */}
+              {/* WA_*: aviso por WhatsApp (25/11/2026) */}
+              {broadcast.kind?.startsWith("WA_") ? `📱 WhatsApp: ${broadcast.cartPromo?.name || broadcast.offer?.name || broadcast.subject}`
+                : broadcast.kind?.startsWith("OFFER") ? `Aviso: ${broadcast.offer?.name || broadcast.subject}`
+                : broadcast.kind?.startsWith("PROMO") ? `Aviso: ${broadcast.cartPromo?.name || broadcast.subject}`
+                : broadcast.subject} · {fmtDateTime(broadcast.createdAt)}
             </p>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-xl font-bold">×</button>
@@ -756,7 +1171,8 @@ function RecipientsModal({ broadcast, initialStatus = "", onClose }) {
                   <li key={r.id} className="px-2 py-2 flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-slate-800 truncate">{r.name || "—"}</p>
-                      <p className="text-xs text-slate-500 truncate">{r.email}</p>
+                      {/* Por WhatsApp: el celular (25/11/2026) */}
+                      <p className="text-xs text-slate-500 truncate">{r.phone ? `📱 ${r.phone}` : r.email}</p>
                       {r.error && <p className="text-xs text-red-600 break-words mt-0.5">{r.error}</p>}
                     </div>
                     <div className="text-right flex-shrink-0">
@@ -778,7 +1194,162 @@ function RecipientsModal({ broadcast, initialStatus = "", onClose }) {
   );
 }
 
+// "Todo lo que salió" (pedido de la clienta, 26/11/2026: "acá hay cosas que no se guardan; debería aparecer al
+// 100% todo lo que se manda"). Antes el historial mostraba solo los envíos masivos. Ahora también cada email y
+// cada WhatsApp que sale de a uno (pedidos, cotizaciones, estados, recordatorios, alertas, avisos de WhatsApp),
+// mezclados por fecha con los envíos masivos. Ver backend/src/services/messageLog.service.js.
+const MSG_FILTERS = [
+  { key: "", label: "Todo" },
+  { key: "EMAIL", label: "📧 Emails" },
+  { key: "WHATSAPP", label: "📱 WhatsApp" },
+  { key: "FAILED", label: "⚠️ Fallidos" },
+];
+function SentMessages({ broadcasts, onRecipients }) {
+  const [filter, setFilter] = useState("");
+  const [q, setQ] = useState("");
+  const [query, setQuery] = useState(""); // la búsqueda aplicada (con una pausa al escribir)
+  const [msgs, setMsgs] = useState([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const PAGE = 100;
+
+  useEffect(() => { const t = setTimeout(() => setQuery(q.trim()), 350); return () => clearTimeout(t); }, [q]);
+  const params = (before) => ({
+    ...(filter === "EMAIL" || filter === "WHATSAPP" ? { channel: filter } : {}),
+    ...(filter === "FAILED" ? { status: "FAILED" } : {}),
+    ...(query ? { q: query } : {}),
+    ...(before ? { before } : {}),
+  });
+  useEffect(() => {
+    setLoading(true);
+    emailsApi.messages(params())
+      .then((r) => { setMsgs(r.data); setHasMore(r.data.length === PAGE); })
+      .catch(() => toast.error("Error al cargar los mensajes"))
+      .finally(() => setLoading(false));
+  }, [filter, query]); // eslint-disable-line react-hooks/exhaustive-deps
+  const more = () => emailsApi.messages(params(msgs[msgs.length - 1]?.id))
+    .then((r) => { setMsgs((m) => [...m, ...r.data]); setHasMore(r.data.length === PAGE); })
+    .catch(() => toast.error("Error al cargar más"));
+
+  // Los envíos masivos entran en la misma lista (filtrados igual), hasta la fecha del último mensaje cargado
+  const oldest = hasMore && msgs.length ? new Date(msgs[msgs.length - 1].createdAt) : null;
+  const bcs = broadcasts.filter((b) =>
+    (filter !== "EMAIL" || b.channel !== "WHATSAPP") &&
+    (filter !== "WHATSAPP" || b.channel === "WHATSAPP") &&
+    (filter !== "FAILED" || b.failedCount > 0) &&
+    (!query || String(b.subject || "").toLowerCase().includes(query.toLowerCase())) &&
+    (!oldest || new Date(b.createdAt) >= oldest));
+  const rows = [
+    ...msgs.map((m) => ({ kind: "msg", at: m.createdAt, m })),
+    ...bcs.map((b) => ({ kind: "bc", at: b.createdAt, b })),
+  ].sort((x, y) => new Date(y.at) - new Date(x.at));
+
+  // Lo mismo para la tabla (compu) y las tarjetas (celular)
+  const rowKey = (r) => (r.kind === "msg" ? `m${r.m.id}` : `b${r.b.id}`);
+  const whatOf = (r) => r.kind === "msg" ? (
+    <>
+      <span className="mr-1.5" title={r.m.channel === "WHATSAPP" ? "WhatsApp" : "Email"}>{r.m.channel === "WHATSAPP" ? "📱" : "📧"}</span>
+      {r.m.subject}
+    </>
+  ) : (
+    <>
+      <span className="mr-1.5" title="Envío masivo">📣</span>
+      {r.b.cartPromo?.name || r.b.offer?.name || r.b.subject}
+      <span className="ml-2 text-xs font-normal text-slate-400">{r.b.channel === "WHATSAPP" ? "WhatsApp" : "email"} masivo</span>
+    </>
+  );
+  const toOf = (r) => r.kind === "msg" ? r.m.to : (
+    <>
+      {r.b.total} {r.b.total === 1 ? "cliente" : "clientes"}
+      {AUDIENCE_LABEL[r.b.audience] && ` (${AUDIENCE_LABEL[r.b.audience].toLowerCase()})`}
+      <button onClick={() => onRecipients(r.b)} className="ml-2 text-xs text-blue-600 hover:underline">ver</button>
+    </>
+  );
+  const statusOf = (r) => r.kind === "msg" ? (
+    r.m.status === "SENT"
+      ? <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-emerald-100 text-emerald-700">Enviado</span>
+      : <><span className="text-xs px-2 py-0.5 rounded-full font-medium bg-red-100 text-red-700">Falló</span>
+        {r.m.error && <p className="text-xs text-red-600 mt-1 max-w-xs">{r.m.error}</p>}</>
+  ) : (
+    <span className="text-xs text-slate-600">
+      {r.b.sentCount} de {r.b.total} enviados
+      {r.b.failedCount > 0 && <span className="text-red-600"> · {r.b.failedCount} fallaron</span>}
+      {r.b.status === "SENDING" && <span className="text-blue-600"> · enviando…</span>}
+    </span>
+  );
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {MSG_FILTERS.map((f) => (
+          <button key={f.key} onClick={() => setFilter(f.key)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${filter === f.key ? "bg-blue-600 text-white" : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{f.label}</button>
+        ))}
+        <input
+          type="text"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Buscar por email, celular o asunto (#284)"
+          className="input text-sm flex-1 min-w-[220px]"
+        />
+      </div>
+      <p className="text-xs text-slate-400">Se guarda desde el 26/11/2026 (lo de antes no quedó registrado) y se borra solo después de 180 días.</p>
+
+      {loading ? (
+        <div className="text-center py-12 text-slate-400">Cargando…</div>
+      ) : rows.length === 0 ? (
+        <div className="text-center py-12 text-slate-400 bg-white rounded-2xl border border-slate-200">Nada por acá</div>
+      ) : (
+        <>
+          {/* Compu: tabla */}
+          <div className="hidden sm:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-slate-500 text-xs uppercase">
+                <tr>
+                  <th className="text-left px-4 py-3">Fecha</th>
+                  <th className="text-left px-4 py-3">Qué</th>
+                  <th className="text-left px-4 py-3">Para</th>
+                  <th className="text-left px-4 py-3">Estado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={rowKey(r)} className={`border-t border-slate-100 align-top ${r.kind === "bc" ? "bg-slate-50/60" : ""}`}>
+                    <td className="px-4 py-2.5 whitespace-nowrap text-slate-600">{fmtDateTime(r.at)}</td>
+                    <td className="px-4 py-2.5 text-slate-800">{whatOf(r)}</td>
+                    <td className="px-4 py-2.5 text-slate-600 break-all">{toOf(r)}</td>
+                    <td className="px-4 py-2.5">{statusOf(r)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {/* Celular: una tarjeta por mensaje (en tabla no entraba el estado) */}
+          <div className="sm:hidden bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100">
+            {rows.map((r) => (
+              <div key={rowKey(r)} className={`px-4 py-3 space-y-1 text-sm ${r.kind === "bc" ? "bg-slate-50/60" : ""}`}>
+                <p className="text-slate-800 font-medium">{whatOf(r)}</p>
+                <p className="text-slate-500 break-all">{toOf(r)}</p>
+                <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                  <div>{statusOf(r)}</div>
+                  <span className="text-xs text-slate-400 whitespace-nowrap">{fmtDateTime(r.at)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      {hasMore && !loading && (
+        <div className="text-center">
+          <button onClick={more} className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-sm text-slate-600 hover:bg-slate-50">Ver más</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function HistoryTab() {
+  // "todo" = todo lo que salió (mensajes sueltos + masivos); "masivos" = la tabla de siempre (26/11/2026)
+  const [view, setView] = useState("todo");
   const [items, setItems] = useState([]);
   const [settings, setSettings] = useState(null);
   const [limitInput, setLimitInput] = useState("");
@@ -854,7 +1425,16 @@ function HistoryTab() {
         </div>
       )}
 
-      {items.length === 0 ? (
+      {/* Todo lo que salió | Envíos masivos (26/11/2026) */}
+      <div className="flex rounded-xl bg-slate-200 p-1 w-fit text-sm">
+        {[["todo", "📬 Todo lo que salió"], ["masivos", "📣 Envíos masivos"]].map(([k, l]) => (
+          <button key={k} onClick={() => setView(k)} className={`px-4 py-1.5 rounded-lg font-semibold transition-colors ${view === k ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>{l}</button>
+        ))}
+      </div>
+
+      {view === "todo" ? (
+        <SentMessages broadcasts={items} onRecipients={(b) => setRecipientsOf({ broadcast: b, status: "" })} />
+      ) : items.length === 0 ? (
         <div className="text-center py-16 text-slate-400 bg-white rounded-2xl border border-slate-200">
           <p className="text-4xl mb-3">📭</p>
           <p>Todavía no se mandó ningún email</p>
@@ -882,9 +1462,15 @@ function HistoryTab() {
                     <td className="px-4 py-3 whitespace-nowrap text-slate-600">{fmtDateTime(b.createdAt)}</td>
                     <td className="px-4 py-3">
                       <p className="font-medium text-slate-800">
-                        {b.kind?.startsWith("OFFER") ? `🏷 Aviso: ${b.offer?.name || b.subject}` : b.kind === "PLAIN" ? `✉️ ${b.subject}` : b.subject}
+                        {/* PROMO_*: aviso de un descuento por monto (25/11/2026) */}
+                        {/* WA_*: aviso por WhatsApp (25/11/2026) */}
+                        {b.kind?.startsWith("WA_") ? `📱 WhatsApp: ${b.cartPromo?.name || b.offer?.name || b.subject}`
+                          : b.kind?.startsWith("OFFER") ? `🏷 Aviso: ${b.offer?.name || b.subject}`
+                          : b.kind?.startsWith("PROMO") ? `🎉 Aviso: ${b.cartPromo?.name || b.subject}`
+                          : b.kind === "PLAIN" ? `✉️ ${b.subject}` : b.subject}
                       </p>
-                      <p className="text-xs text-slate-400">{b.createdBy ? `Mandado por ${b.createdBy}` : "Automático (al empezar la campaña)"}</p>
+                      {/* Antes: siempre "Automático (al empezar la campaña)"; los recordatorios de WhatsApp (WA_TEXT) no son campañas */}
+                      <p className="text-xs text-slate-400">{b.createdBy ? `Mandado por ${b.createdBy}` : b.kind === "WA_TEXT" ? "Automático" : "Automático (al empezar la campaña)"}</p>
                     </td>
                     <td className="px-4 py-3 text-slate-600">{AUDIENCE_LABEL[b.audience] || b.audience}</td>
                     <td className="px-4 py-3">
@@ -931,12 +1517,13 @@ export default function AdminEmails() {
   const title = useMemo(() => TITLES[tab] || TITLES[""], [tab]);
 
   return (
-    <AdminLayout title={`Emails — ${title}`}>
+    <AdminLayout title={`Emails y WhatsApp — ${title}`}>
       {tab === "" && <ComposeTab />}
       {tab === "campanas" && <CampaignsTab />}
       {tab === "historial" && <HistoryTab />}
       {tab === "cambios" && <EmailChangeRequests />}
       {tab === "automaticos" && <EmailAutomationsSection />}
+      {tab === "whatsapp" && <WhatsappTab />}
     </AdminLayout>
   );
 }
