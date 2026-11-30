@@ -1369,6 +1369,10 @@ async function getStatsUsd(req, res) {
 }
 
 // DELETE /api/orders/:id - Eliminar una orden (admin)
+// 30/11/2026: si el pedido ya había descontado stock (pagado, o una venta manual, que descuenta al cargarse),
+// al eliminarlo las unidades vuelven, igual que al cancelarlo. Antes se borraba y el stock quedaba descontado
+// para siempre: la clienta lo vio probando con una venta manual de una calculadora (había 6, quedaron 5).
+// Antes: findUnique + prisma.order.delete, sin mirar el stock.
 async function deleteOrder(req, res) {
   try {
     const { id } = req.params;
@@ -1378,11 +1382,41 @@ async function deleteOrder(req, res) {
       return res.status(404).json({ error: "Orden no encontrada" });
     }
 
-    // Prisma borra los OrderItems en cascada gracias a onDelete: Cascade en el schema
-    await prisma.order.delete({ where: { id: parseInt(id) } });
+    const stockRef   = { type: "order", id: order.id };
+    const stockActor = actorOf(req.user);
+    let returned = 0;
+    await stockService.transaction(async (tx) => {
+      // Reclamo atómico (como al cancelar): si se toca "Eliminar" dos veces, el stock vuelve una sola vez
+      const { count } = await tx.order.updateMany({ where: { id: order.id, stockDeducted: true }, data: { stockDeducted: false } });
+      if (count === 1) {
+        const touched = new Set();
+        const items = await tx.orderItem.findMany({ where: { orderId: order.id } });
+        // Mismo recorrido que la devolución al cancelar (updateOrderStatus)
+        for (const item of sortUnits(items)) {
+          if (!item.productId) continue; // ítem libre o producto borrado: no hay stock que devolver
+          if (item.variantId) {
+            const r = await adjustStock({ variantId: item.variantId, delta: item.quantity, reason: REASONS.CANCELACION, ref: stockRef, actor: stockActor, note: "Pedido eliminado", tx, visibility: "none" });
+            if (r.ok) { touched.add(r.productId); returned += item.quantity; }
+            continue;
+          }
+          const variantCount = await tx.productVariant.count({ where: { productId: item.productId, active: true } });
+          if (variantCount > 0) continue; // variante sin asignar: nunca se descontó
+          const r = await adjustStock({ productId: item.productId, delta: item.quantity, reason: REASONS.CANCELACION, ref: stockRef, actor: stockActor, note: "Pedido eliminado", tx, visibility: "none" });
+          if (r.ok) { touched.add(item.productId); returned += item.quantity; }
+        }
+        // Lo que vuelve a tener stock se publica de nuevo (salvo lo que el admin ocultó a mano)
+        for (const pid of [...touched].sort((a, b) => a - b)) {
+          await syncProductVisibility(pid, tx);
+        }
+      }
+      // Prisma borra los OrderItems en cascada gracias a onDelete: Cascade en el schema
+      await tx.order.delete({ where: { id: order.id } });
+    });
 
-    res.json({ message: "Orden eliminada correctamente" });
+    res.json({ message: "Orden eliminada correctamente", stockReturned: returned });
   } catch (err) {
+    // Dos "Eliminar" a la vez: el segundo ya no la encuentra
+    if (err.code === "P2025") return res.status(404).json({ error: "Orden no encontrada" });
     console.error("deleteOrder error:", err);
     res.status(500).json({ error: "Error al eliminar la orden" });
   }

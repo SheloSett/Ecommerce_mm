@@ -1414,10 +1414,13 @@ ${pagesHtml}
   };
 
   const handleDelete = async (order) => {
-    if (!confirm(`¿Eliminar la orden #${order.id} de ${order.customerName}? Esta acción no se puede deshacer.`)) return;
+    // 30/11/2026: eliminar devuelve el stock que el pedido había descontado (antes se perdía). Antes el
+    // mensaje era solo "¿Eliminar la orden #N de X? Esta acción no se puede deshacer."
+    if (!confirm(`¿Eliminar la orden #${order.id} de ${order.customerName}? Si ya había descontado stock, las unidades vuelven. Esta acción no se puede deshacer.`)) return;
     try {
-      await ordersApi.delete(order.id);
-      toast.success(`Orden #${order.id} eliminada`);
+      const res = await ordersApi.delete(order.id);
+      const back = res.data?.stockReturned || 0;
+      toast.success(back > 0 ? `Orden #${order.id} eliminada: volvieron ${back} unidad${back === 1 ? "" : "es"} al stock` : `Orden #${order.id} eliminada`);
       fetchOrders();
     } catch (err) {
       toast.error("Error al eliminar la orden");
@@ -1426,7 +1429,7 @@ ${pagesHtml}
 
   // Borrado masivo: elimina todas las órdenes seleccionadas en paralelo
   const handleBulkDelete = async () => {
-    if (!confirm(`¿Eliminar las ${checkedIds.length} órdenes seleccionadas? Esta acción no se puede deshacer.`)) return;
+    if (!confirm(`¿Eliminar las ${checkedIds.length} órdenes seleccionadas? Las que ya habían descontado stock lo devuelven. Esta acción no se puede deshacer.`)) return;
     setBulkDeleting(true);
     try {
       await Promise.all(checkedIds.map((id) => ordersApi.delete(id)));
