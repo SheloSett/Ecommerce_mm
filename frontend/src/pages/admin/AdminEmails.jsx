@@ -4,6 +4,7 @@ import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
 import EmailChangeRequests from "../../components/admin/EmailChangeRequests";
 import EmailAutomationsSection from "../../components/admin/EmailAutomationsSection";
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import { emailsApi, offersApi } from "../../services/api";
 import { useAuth } from "../../context/AuthContext";
 
@@ -70,15 +71,20 @@ const effectiveType = (c) => (c.type === "MAYORISTA" && c.status === "APPROVED" 
 function CustomerPicker({ selected, onChange, allowedType = null, hint, unsubscribedNote }) {
   const [search, setSearch] = useState("");
   const [results, setResults] = useState([]);
+  // searchError (01/12/2026): antes un error se veía igual que "no hay clientes con ese nombre"
+  const [searchError, setSearchError] = useState(false);
+  const [searchKey, setSearchKey] = useState(0); // lo sube Reintentar
 
   // Con espera, para no consultar en cada tecla
   useEffect(() => {
+    setSearchError(false);
     if (search.trim().length < 2) { setResults([]); return; }
     const t = setTimeout(() => {
-      emailsApi.customers(search.trim()).then((r) => setResults(r.data)).catch(() => setResults([]));
+      // Antes: .catch(() => setResults([]))
+      emailsApi.customers(search.trim()).then((r) => setResults(r.data)).catch(() => { setResults([]); setSearchError(true); });
     }, 300);
     return () => clearTimeout(t);
-  }, [search]);
+  }, [search, searchKey]);
 
   return (
     <div className="space-y-2">
@@ -121,6 +127,12 @@ function CustomerPicker({ selected, onChange, allowedType = null, hint, unsubscr
           </div>
         )}
       </div>
+      {searchError && (
+        <p className="text-xs text-red-600">
+          No se pudo buscar.{" "}
+          <button type="button" onClick={() => setSearchKey((k) => k + 1)} className="font-semibold underline">Reintentar</button>
+        </p>
+      )}
       {selected.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {selected.map((c) => (
@@ -165,11 +177,24 @@ function ComposeTab() {
     emailsApi.getSettings().then((r) => setSettings(r.data)).catch(() => {});
   }, []);
 
+  // statsError (01/12/2026): antes un error al contar dejaba stats en null ("Contando…" para siempre) y el
+  // botón decía "Enviar a 0 clientes" / "No hay clientes para mandarle este email". Ahora se avisa que no
+  // se pudo contar, con Reintentar, y no se deja mandar hasta saber a cuántos les llega.
+  const [statsError, setStatsError] = useState(false);
+  const [statsKey, setStatsKey] = useState(0); // lo sube Reintentar
+
   useEffect(() => {
     if (audience === "SELECTED") return;
+    let vivo = true;
     setStats(null);
-    emailsApi.audience(audience).then((r) => setStats(r.data)).catch(() => setStats(null));
-  }, [audience]);
+    setStatsError(false);
+    // Antes: emailsApi.audience(audience).then((r) => setStats(r.data)).catch(() => setStats(null));
+    // vivo: si se cambia de público rápido, la respuesta vieja no pisa la nueva
+    emailsApi.audience(audience)
+      .then((r) => { if (vivo) setStats(r.data); })
+      .catch(() => { if (vivo) { setStats(null); setStatsError(true); } });
+    return () => { vivo = false; };
+  }, [audience, statsKey]);
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const withButton = form.buttonText.trim() !== "";
@@ -204,6 +229,9 @@ function ComposeTab() {
     if (!form.body.trim()) return "Falta el mensaje";
     if (withButton && !/^https?:\/\/\S+$/i.test(form.buttonUrl.trim())) return "El link del botón tiene que empezar con https://";
     if (audience === "SELECTED" && selected.length === 0) return "Elegí al menos un cliente";
+    // No es "no hay clientes": no se sabe todavía (o falló) cuántos son
+    if (audience !== "SELECTED" && statsError) return "No se pudo contar a cuántos clientes les llega: tocá Reintentar";
+    if (audience !== "SELECTED" && stats == null) return "Todavía se está contando a cuántos clientes les llega";
     if (recipientsCount === 0) return "No hay clientes para mandarle este email";
     return null;
   }
@@ -261,7 +289,13 @@ function ComposeTab() {
           </div>
           {audience !== "SELECTED" ? (
             <p className="text-xs text-slate-500 mt-2">
-              {stats == null ? "Contando…" : (
+              {/* Antes: {stats == null ? "Contando…" : ( — también cuando el conteo había fallado */}
+              {statsError ? (
+                <span className="text-red-600">
+                  No se pudo contar a cuántos clientes les llega.{" "}
+                  <button type="button" onClick={() => setStatsKey((k) => k + 1)} className="font-semibold underline">Reintentar</button>
+                </span>
+              ) : stats == null ? "Contando…" : (
                 <>
                   Le llega a <strong className="text-slate-700">{stats.count}</strong> cliente{stats.count !== 1 ? "s" : ""}.
                   {stats.unsubscribed > 0 && ` ${stats.unsubscribed} se dieron de baja de las promociones y no lo reciben.`}
@@ -356,7 +390,10 @@ function ComposeTab() {
             onClick={() => { const e = validate(); if (e) toast.error(e); else setConfirming(true); }}
             className="px-6 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700"
           >
-            Enviar a {recipientsCount} cliente{recipientsCount !== 1 ? "s" : ""}
+            {/* Antes: siempre "Enviar a {recipientsCount} clientes" (decía 0 si el conteo falló) */}
+            {audience !== "SELECTED" && (statsError || stats == null)
+              ? "Enviar"
+              : `Enviar a ${recipientsCount} cliente${recipientsCount !== 1 ? "s" : ""}`}
           </button>
         </div>
         {user?.email && <p className="text-xs text-slate-400 -mt-2">La prueba te llega a {user.email}.</p>}
@@ -488,17 +525,27 @@ function WhatsappTab() {
   const [saving, setSaving] = useState(false);
   const [testTo, setTestTo] = useState("");
   const [busy, setBusy] = useState("");
+  // loadError (01/12/2026): antes, si la primera lectura fallaba, quedaba "Cargando…" para siempre
+  // (data seguía en null). Ahora: "No se pudo leer — Reintentar".
+  const [loadError, setLoadError] = useState(false);
 
-  const load = () => emailsApi.whatsapp()
-    .then((r) => {
-      setData(r.data);
-      setForm({
-        adminNumbers: (r.data.adminNumbers || []).join(", "), newOrder: r.data.newOrder, customerStatus: r.data.customerStatus,
-        dailyLimit: r.data.dailyLimit, abandonedCart: r.data.abandonedCart, restock: r.data.restock,
+  const load = () => {
+    setLoadError(false);
+    return emailsApi.whatsapp()
+      .then((r) => {
+        setData(r.data);
+        setForm({
+          adminNumbers: (r.data.adminNumbers || []).join(", "), newOrder: r.data.newOrder, customerStatus: r.data.customerStatus,
+          dailyLimit: r.data.dailyLimit, abandonedCart: r.data.abandonedCart, restock: r.data.restock,
+        });
+      })
+      // Antes: .catch((e) => toast.error(e.response?.data?.error || "No se pudo leer la configuración de WhatsApp"));
+      .catch((e) => {
+        setLoadError(true);
+        toast.error(e.response?.data?.error || "No se pudo leer la configuración de WhatsApp", { id: "whatsapp-load" });
       });
-    })
-    .catch((e) => toast.error(e.response?.data?.error || "No se pudo leer la configuración de WhatsApp"));
-  useEffect(() => { load(); }, []);
+  };
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function save() {
     setSaving(true);
@@ -536,6 +583,7 @@ function WhatsappTab() {
     }
   }
 
+  if (!data && loadError) return <LoadErrorRetry message="No se pudo leer la configuración de WhatsApp" onRetry={load} className="max-w-3xl" />;
   if (!data) return <div className="text-center py-16 text-slate-400">Cargando…</div>;
   const connected = data.state === "open";
 
@@ -742,14 +790,23 @@ function CampaignsTab() {
   const [sendingTo, setSendingTo] = useState(false);
   // Formato de los avisos: LIGHT = liviano (por defecto) | PLAIN = solo texto | DESIGN = con fotos y precios
   const [offerFormat, setOfferFormat] = useState("LIGHT");
-  useEffect(() => {
-    emailsApi.getSettings().then((r) => setOfferFormat(r.data.offerFormat || "LIGHT")).catch(() => {});
-  }, []);
+  // formatError (01/12/2026): antes un error al leer el formato quedaba en silencio y se marcaba "Liviano"
+  // aunque el guardado fuera otro (la vista previa mostraba un formato que no es el que sale). Ahora se
+  // avisa con Reintentar y no se marca ninguno hasta leerlo.
+  const [formatError, setFormatError] = useState(false);
+  const loadFormat = () => {
+    setFormatError(false);
+    // Antes: .catch(() => {})
+    emailsApi.getSettings().then((r) => setOfferFormat(r.data.offerFormat || "LIGHT")).catch(() => setFormatError(true));
+  };
+  useEffect(() => { loadFormat(); }, []);
   async function changeFormat(format) {
     const prev = offerFormat;
     setOfferFormat(format);
     try {
       await emailsApi.updateSettings({ offerFormat: format });
+      // 01/12/2026: si no se había podido leer, guardarlo ya deja el formato sabido (se marca y se va el aviso rojo)
+      setFormatError(false);
       toast.success(`Los avisos salen en formato "${OFFER_FORMATS.find((f) => f.key === format)?.short}"`);
     } catch (e) {
       setOfferFormat(prev);
@@ -758,17 +815,22 @@ function CampaignsTab() {
   }
   const navigate = useNavigate();
 
+  // listError (01/12/2026): qué no se pudo leer ("campañas" / "descuentos por monto"). Antes el error solo
+  // avisaba con un toast y abajo decía "No hay campañas ni descuentos por monto activos".
+  const [listError, setListError] = useState([]);
+
   // Antes: solo offersApi.getAll(). Ahora también los descuentos por monto que no terminaron.
   const load = () => {
     setLoading(true);
+    const failed = [];
     Promise.all([
       offersApi.getAll()
         .then((r) => setOffers(r.data.filter((o) => o.state !== "FINALIZADA").map((o) => ({ ...o, _type: "offer" }))))
-        .catch(() => toast.error("Error al cargar las campañas")),
+        .catch(() => { failed.push("las campañas"); setOffers([]); toast.error("Error al cargar las campañas"); }),
       emailsApi.promos()
         .then((r) => setPromos(r.data.map((p) => ({ ...p, _type: "promo" }))))
-        .catch(() => toast.error("Error al cargar los descuentos por monto")),
-    ]).finally(() => setLoading(false));
+        .catch(() => { failed.push("los descuentos por monto"); setPromos([]); toast.error("Error al cargar los descuentos por monto"); }),
+    ]).finally(() => { setListError(failed); setLoading(false); });
   };
   useEffect(load, []);
   const items = [...promos, ...offers];
@@ -847,28 +909,40 @@ function CampaignsTab() {
       {/* Formato de los avisos */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
         <p className="text-sm font-semibold text-slate-700 mb-2">Cómo salen los avisos</p>
+        {formatError && (
+          <LoadErrorRetry compact className="mb-2" message="No se pudo leer cómo salen los avisos (el formato marcado abajo puede no ser el guardado)" onRetry={loadFormat} />
+        )}
         <div className="flex flex-wrap gap-2">
           {OFFER_FORMATS.map((f) => (
             <button
               key={f.key}
               type="button"
-              onClick={() => offerFormat !== f.key && changeFormat(f.key)}
+              // 01/12/2026: con formatError se puede tocar cualquiera, también "Liviano" (que es el valor por defecto
+              // en memoria). Antes: onClick={() => offerFormat !== f.key && changeFormat(f.key)}
+              onClick={() => (formatError || offerFormat !== f.key) && changeFormat(f.key)}
               className={`px-3.5 py-1.5 rounded-lg border text-sm font-medium transition-colors ${
-                offerFormat === f.key ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                !formatError && offerFormat === f.key ? "border-blue-600 bg-blue-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
               }`}
             >
               {f.label}
             </button>
           ))}
         </div>
-        <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-          {OFFER_FORMATS.find((f) => f.key === offerFormat)?.hint}
-          {offerFormat === "DESIGN" && " Los descuentos por monto no tienen fotos: salen como el liviano."}
-        </p>
+        {!formatError && (
+          <p className="text-xs text-slate-500 mt-2 leading-relaxed">
+            {OFFER_FORMATS.find((f) => f.key === offerFormat)?.hint}
+            {offerFormat === "DESIGN" && " Los descuentos por monto no tienen fotos: salen como el liviano."}
+          </p>
+        )}
       </div>
 
+      {listError.length > 0 && (
+        <LoadErrorRetry message={`No se pudieron cargar ${listError.join(" ni ")}`} onRetry={load} />
+      )}
+
       {/* Antes: offers.length / offers.map (solo campañas). Ahora también los descuentos por monto. */}
-      {items.length === 0 ? (
+      {/* Antes: {items.length === 0 ? ( — también cuando la lista no se había podido leer */}
+      {items.length === 0 && listError.length > 0 ? null : items.length === 0 ? (
         <div className="text-center py-16 text-slate-400 bg-white rounded-2xl border border-slate-200">
           <p className="text-4xl mb-3">🏷</p>
           <p>No hay campañas ni descuentos por monto activos o programados</p>
@@ -1211,6 +1285,9 @@ function SentMessages({ broadcasts, onRecipients }) {
   const [msgs, setMsgs] = useState([]);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  // msgsError (01/12/2026): antes un error dejaba la lista anterior (de otro filtro) o "Nada por acá"
+  const [msgsError, setMsgsError] = useState(false);
+  const [msgsKey, setMsgsKey] = useState(0); // lo sube Reintentar
   const PAGE = 100;
 
   useEffect(() => { const t = setTimeout(() => setQuery(q.trim()), 350); return () => clearTimeout(t); }, [q]);
@@ -1222,11 +1299,13 @@ function SentMessages({ broadcasts, onRecipients }) {
   });
   useEffect(() => {
     setLoading(true);
+    setMsgsError(false);
     emailsApi.messages(params())
       .then((r) => { setMsgs(r.data); setHasMore(r.data.length === PAGE); })
-      .catch(() => toast.error("Error al cargar los mensajes"))
+      // Antes: .catch(() => toast.error("Error al cargar los mensajes"))
+      .catch(() => { setMsgs([]); setHasMore(false); setMsgsError(true); toast.error("Error al cargar los mensajes", { id: "messages-load" }); })
       .finally(() => setLoading(false));
-  }, [filter, query]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [filter, query, msgsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const more = () => emailsApi.messages(params(msgs[msgs.length - 1]?.id))
     .then((r) => { setMsgs((m) => [...m, ...r.data]); setHasMore(r.data.length === PAGE); })
     .catch(() => toast.error("Error al cargar más"));
@@ -1294,8 +1373,11 @@ function SentMessages({ broadcasts, onRecipients }) {
       </div>
       <p className="text-xs text-slate-400">Se guarda desde el 26/11/2026 (lo de antes no quedó registrado) y se borra solo después de 180 días.</p>
 
+      {/* Sin los mensajes no se muestran los masivos solos como si fuera todo lo que salió */}
       {loading ? (
         <div className="text-center py-12 text-slate-400">Cargando…</div>
+      ) : msgsError ? (
+        <LoadErrorRetry message="No se pudieron cargar los mensajes enviados" onRetry={() => setMsgsKey((k) => k + 1)} />
       ) : rows.length === 0 ? (
         <div className="text-center py-12 text-slate-400 bg-white rounded-2xl border border-slate-200">Nada por acá</div>
       ) : (
@@ -1355,16 +1437,21 @@ function HistoryTab() {
   const [limitInput, setLimitInput] = useState("");
   const [loading, setLoading] = useState(true);
   const [recipientsOf, setRecipientsOf] = useState(null); // { broadcast, status }
+  // historyError (01/12/2026): antes, si la primera carga fallaba, "Envíos masivos" decía "Todavía no se
+  // mandó ningún email". Las actualizaciones silenciosas (cada 10 s) que fallan dejan lo último leído.
+  const [historyError, setHistoryError] = useState(false);
 
   const load = (quiet = false) => {
-    if (!quiet) setLoading(true);
+    if (!quiet) { setLoading(true); setHistoryError(false); }
     Promise.all([emailsApi.history(), emailsApi.getSettings()])
       .then(([h, s]) => {
         setItems(h.data);
         setSettings(s.data);
         setLimitInput((prev) => prev || String(s.data.dailyLimit));
+        setHistoryError(false);
       })
-      .catch(() => { if (!quiet) toast.error("Error al cargar el historial"); })
+      // Antes: .catch(() => { if (!quiet) toast.error("Error al cargar el historial"); })
+      .catch(() => { if (!quiet) { setHistoryError(true); toast.error("Error al cargar el historial", { id: "history-load" }); } })
       .finally(() => setLoading(false));
   };
   useEffect(() => { load(); }, []);
@@ -1402,6 +1489,9 @@ function HistoryTab() {
 
   return (
     <div className="space-y-5">
+      {historyError && (
+        <LoadErrorRetry message="No se pudo cargar el historial de envíos ni el tope diario" onRetry={() => load()} />
+      )}
       {settings && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-end gap-x-8 gap-y-4">
           <div>
@@ -1434,7 +1524,7 @@ function HistoryTab() {
 
       {view === "todo" ? (
         <SentMessages broadcasts={items} onRecipients={(b) => setRecipientsOf({ broadcast: b, status: "" })} />
-      ) : items.length === 0 ? (
+      ) : historyError ? null : items.length === 0 ? (
         <div className="text-center py-16 text-slate-400 bg-white rounded-2xl border border-slate-200">
           <p className="text-4xl mb-3">📭</p>
           <p>Todavía no se mandó ningún email</p>

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import AdminLayout from "../../components/AdminLayout";
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import { couponsApi, customersApi } from "../../services/api";
 import toast from "react-hot-toast";
 import { localDay, localTime } from "../../utils/localDate";
@@ -40,6 +41,9 @@ export default function AdminCoupons() {
   // Modal de usos de un cupón
   const [usagesModal, setUsagesModal] = useState(null); // { coupon, usages }
   const [loadingUsages, setLoadingUsages] = useState(false);
+  // Errores de carga (01/12/2026): ver loadCoupons / loadCustomers
+  const [couponsError, setCouponsError]     = useState(false);
+  const [customersError, setCustomersError] = useState(false);
 
   useEffect(() => {
     loadCoupons();
@@ -49,9 +53,12 @@ export default function AdminCoupons() {
   async function loadCoupons() {
     try {
       setLoading(true);
+      setCouponsError(false);
       const res = await couponsApi.getAll();
       setCoupons(res.data);
     } catch {
+      // Antes: solo el toast, y abajo "No hay cupones creados" (01/12/2026)
+      setCouponsError(true);
       toast.error("Error al cargar cupones");
     } finally {
       setLoading(false);
@@ -59,11 +66,14 @@ export default function AdminCoupons() {
   }
 
   async function loadCustomers() {
+    setCustomersError(false);
     try {
       const res = await customersApi.getAll({ limit: 200 });
       setCustomers(res.data?.customers || res.data || []);
     } catch {
-      // ignorar — la lista de clientes es opcional para el formulario
+      // Antes: ignorar ("la lista de clientes es opcional para el formulario"). Pero sin la lista el
+      // desplegable de "Cupón personal" no tenía a nadie para elegir, sin decir por qué (01/12/2026).
+      setCustomersError(true);
     }
   }
 
@@ -192,6 +202,8 @@ export default function AdminCoupons() {
         {/* Tabla */}
         {loading ? (
           <div className="text-center py-16 text-slate-400">Cargando...</div>
+        ) : couponsError ? (
+          <LoadErrorRetry message="No se pudieron cargar los cupones" onRetry={loadCoupons} />
         ) : coupons.length === 0 ? (
           <div className="card p-12 text-center text-slate-400">
             <p className="text-4xl mb-3">🏷️</p>
@@ -477,12 +489,20 @@ export default function AdminCoupons() {
                   className="input"
                 >
                   <option value="">General (para todos los clientes)</option>
+                  {/* Si el cliente del cupón no está en la lista (falló la carga o no entra en los 200), antes
+                      el desplegable mostraba "General" aunque el cupón fuera personal (01/12/2026) */}
+                  {form.customerId && !customers.some((c) => String(c.id) === String(form.customerId)) && (
+                    <option value={form.customerId}>Cliente #{form.customerId} (no está en la lista)</option>
+                  )}
                   {customers.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name} — {c.email}
                     </option>
                   ))}
                 </select>
+                {customersError && (
+                  <LoadErrorRetry compact className="mt-1" message="No se pudo cargar la lista de clientes" onRetry={loadCustomers} />
+                )}
                 {form.customerId && (
                   <p className="text-xs text-purple-600 mt-1">
                     Solo este cliente podrá usar el cupón.

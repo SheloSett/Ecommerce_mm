@@ -15,6 +15,7 @@ import TermsSectionContent from "../../components/admin/TermsSectionContent";
 import MetaSectionContent from "../../components/admin/MetaSectionContent";
 import ShippingSectionContent from "../../components/admin/ShippingSectionContent";
 import MercadoLibreSectionContent from "../../components/admin/MercadoLibreSectionContent";
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 // RichTextEditor: se usaba para el viejo enfoque RTE de edición de páginas — reemplazado por secciones estructuradas
 // import RichTextEditor from "../../components/RichTextEditor";
 import toast from "react-hot-toast";
@@ -95,7 +96,17 @@ export default function AdminSettings() {
   const [termsContent, setTermsContent]           = useState("");
   const [savingContent, setSavingContent]         = useState(false);
 
+  // loadError: no se pudo leer la configuración (01/12/2026). Antes el catch solo hacía console.error y
+  // la pantalla mostraba los valores por defecto (mantenimiento apagado, mínimo mayorista "0", el footer
+  // de ejemplo) como si fueran los reales: al tocar Guardar se escribían encima de los de verdad.
+  // Ahora, si falló, Mantenimiento / Mayoristas / Footer muestran "No se pudo cargar — Reintentar" en vez
+  // del formulario. reloadKey: lo sube el botón Reintentar para volver a pedir.
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
   useEffect(() => {
+    setLoading(true);
+    setLoadError(false);
     settingsApi
       .get()
       .then((res) => {
@@ -114,7 +125,14 @@ export default function AdminSettings() {
               setScheduledInput("");
               refetch();
             })
-            .catch(console.error);
+            // Antes: .catch(console.error) — si fallaba, quedaba sin mostrar la fecha programada que el
+            // servidor sí tiene. Ahora se muestra lo que se leyó (apagado + la fecha vencida) y se avisa.
+            .catch(() => {
+              setMaintenance(false);
+              setScheduledSaved(raw);
+              setScheduledInput("");
+              toast.error("No se pudo activar el mantenimiento programado: activalo a mano");
+            });
         } else {
           setMaintenance(maintenanceOn);
           setScheduledSaved(raw);
@@ -140,9 +158,23 @@ export default function AdminSettings() {
         setPrivacyContent(res.data.privacyContent || "");
         setTermsContent(res.data.termsContent || "");
       })
-      .catch(console.error)
+      // Antes: .catch(console.error) — ver loadError arriba
+      .catch((err) => {
+        console.error(err);
+        setLoadError(true);
+        toast.error("No se pudo cargar la configuración", { id: "settings-load" });
+      })
       .finally(() => setLoading(false));
-  }, [refetch]);
+  }, [refetch, reloadKey]);
+
+  // Lo que va en lugar de los formularios que dependen de settingsApi.get() cuando no se pudo leer
+  const settingsLoadError = (
+    <LoadErrorRetry
+      message="No se pudo cargar la configuración"
+      detail="No se muestra el formulario para no guardar valores que no son los reales. Probá de nuevo en un momento."
+      onRetry={() => setReloadKey((k) => k + 1)}
+    />
+  );
 
   const handleSave = async () => {
     setSaving(true);
@@ -335,7 +367,9 @@ export default function AdminSettings() {
               columna y empujaba los botones fuera de la pantalla */}
           <div className="flex-1 min-w-0 space-y-5">
 
-            {activeSection === "mantenimiento" && (
+            {/* Antes: {activeSection === "mantenimiento" && ( — sin mirar si la configuración se pudo leer */}
+            {activeSection === "mantenimiento" && loadError && settingsLoadError}
+            {activeSection === "mantenimiento" && !loadError && (
               <>
                 {/* Card principal */}
                 <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
@@ -453,7 +487,9 @@ export default function AdminSettings() {
               </>
             )}
 
-            {activeSection === "mayoristas" && (
+            {/* Antes: {activeSection === "mayoristas" && ( — mostraba "0" (sin mínimo) si falló la carga */}
+            {activeSection === "mayoristas" && loadError && settingsLoadError}
+            {activeSection === "mayoristas" && !loadError && (
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
                 <div>
                   <h2 className="font-bold text-slate-800 text-base flex items-center gap-2">
@@ -530,7 +566,9 @@ export default function AdminSettings() {
             )}
 
             {/* ── Contenido > Footer ── */}
-            {activeSection === "contenido_footer" && (
+            {/* Antes: {activeSection === "contenido_footer" && ( — mostraba el footer de ejemplo si falló la carga */}
+            {activeSection === "contenido_footer" && loadError && settingsLoadError}
+            {activeSection === "contenido_footer" && !loadError && (
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
                 <div>
                   <h2 className="font-bold text-slate-800 text-base flex items-center gap-2">
@@ -634,7 +672,8 @@ export default function AdminSettings() {
             */}
             {activeSection === "contenido_terminos" && <TermsSectionContent />}
 
-            {activeSection === "announcement" && (
+            {activeSection === "announcement" && loadError && settingsLoadError}
+            {activeSection === "announcement" && !loadError && (
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
                 <div className="flex items-start justify-between gap-4">
                   <div>

@@ -7,6 +7,7 @@ import {
 } from "../../utils/shippingLabel";
 import { downloadZpl } from "../../utils/zplLabel";
 import { printOnThermal, downloadInstaller, DEFAULT_PRINTER } from "../../utils/thermalPrint";
+import LoadErrorRetry from "./LoadErrorRetry";
 
 // Editor de una etiqueta de envío (10×15): se cambian los datos, se ve cómo queda y se imprime.
 // Guardar es aparte: se puede imprimir con un cambio de una sola vez sin tocar la etiqueta guardada.
@@ -54,6 +55,8 @@ export default function ShippingLabelModal({ initial, others = [], subtitle, fro
   const [picking, setPicking] = useState(false);
   const [custQuery, setCustQuery] = useState("");
   const [custResults, setCustResults] = useState([]);
+  // Falló la búsqueda de clientes (01/12/2026): no es "no hay ninguno con ese nombre"
+  const [custError, setCustError] = useState(false);
   const custTimer = useRef(null);
 
   const dirty = JSON.stringify(form) !== JSON.stringify(saved);
@@ -62,6 +65,7 @@ export default function ShippingLabelModal({ initial, others = [], subtitle, fro
 
   const searchCustomers = (q) => {
     setCustQuery(q);
+    setCustError(false);
     clearTimeout(custTimer.current);
     if (q.trim().length < 2) { setCustResults([]); return; }
     custTimer.current = setTimeout(async () => {
@@ -69,7 +73,11 @@ export default function ShippingLabelModal({ initial, others = [], subtitle, fro
         const res = await customersApi.getAll({ search: q.trim() });
         const list = Array.isArray(res.data) ? res.data : (res.data?.customers || []);
         setCustResults(list.slice(0, 8));
-      } catch { setCustResults([]); }
+      } catch {
+        // Antes: solo setCustResults([]) — sin aviso, parecía que el cliente no existía
+        setCustResults([]);
+        setCustError(true);
+      }
     }, 300);
   };
   const linkCustomer = (c) => {
@@ -238,6 +246,9 @@ export default function ShippingLabelModal({ initial, others = [], subtitle, fro
                     <input autoFocus value={custQuery} onChange={(e) => searchCustomers(e.target.value)} placeholder="Buscar cliente por nombre o email…" className={input} />
                     <button type="button" onClick={() => { setPicking(false); setCustResults([]); }} className="px-3 text-sm text-slate-500">Cancelar</button>
                   </div>
+                  {custError && (
+                    <LoadErrorRetry compact message="No se pudo buscar el cliente (no es que no exista)" onRetry={() => searchCustomers(custQuery)} />
+                  )}
                   {custResults.length > 0 && (
                     <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-48 overflow-y-auto">
                       {custResults.map((c) => (

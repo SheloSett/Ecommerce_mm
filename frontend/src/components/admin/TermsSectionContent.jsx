@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { settingsApi } from "../../services/api";
 import { useSiteConfig } from "../../context/SiteConfigContext";
 import toast from "react-hot-toast";
+import LoadErrorRetry from "./LoadErrorRetry";
 
 const DEFAULT_SECTIONS = [
   { title: "1. Aceptación", content: "Al acceder y utilizar el sitio web igwtstore.com.ar, aceptás estos Términos y Condiciones en su totalidad. Si no estás de acuerdo, te pedimos que no utilices el sitio." },
@@ -21,12 +22,20 @@ export default function TermsSectionContent() {
   const [loading, setLoading] = useState(true);
   const [sections, setSections] = useState(DEFAULT_SECTIONS);
   const [saving, setSaving] = useState(false);
+  // loadError (01/12/2026): antes un error al leer solo hacía console.error y quedaba el texto por defecto
+  // en el formulario; "Guardar términos" lo escribía encima del texto real. Ahora se muestra Reintentar.
+  const [loadError, setLoadError] = useState(false);
 
-  useEffect(() => {
+  const load = () => {
+    setLoading(true);
+    setLoadError(false);
     settingsApi.get().then((res) => {
       try { if (res.data.termsSections) setSections(JSON.parse(res.data.termsSections)); } catch {}
-    }).catch(console.error).finally(() => setLoading(false));
-  }, []);
+    // Antes: .catch(console.error)
+    }).catch((err) => { console.error(err); setLoadError(true); }).finally(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSave = async () => {
     setSaving(true);
@@ -45,6 +54,14 @@ export default function TermsSectionContent() {
     <div className="flex justify-center py-10">
       <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600" />
     </div>
+  );
+
+  if (loadError) return (
+    <LoadErrorRetry
+      message="No se pudieron cargar los términos y condiciones"
+      detail="No se muestra el formulario para no guardar el texto de ejemplo encima del real."
+      onRetry={load}
+    />
   );
 
   return (

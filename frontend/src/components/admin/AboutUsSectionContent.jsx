@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { settingsApi } from "../../services/api";
 import { useSiteConfig } from "../../context/SiteConfigContext";
 import toast from "react-hot-toast";
+import LoadErrorRetry from "./LoadErrorRetry";
 
 const DEFAULT_HERO = {
   badge: "Conocenos",
@@ -58,14 +59,22 @@ export default function AboutUsSectionContent() {
 
   const [valores, setValores]             = useState(DEFAULT_VALORES);
   const [savingValores, setSavingValores] = useState(false);
+  // loadError (01/12/2026): antes un error al leer solo hacía console.error y quedaban los textos de
+  // ejemplo en el formulario; cualquier "Guardar" los escribía encima de los reales. Ahora: Reintentar.
+  const [loadError, setLoadError] = useState(false);
 
-  useEffect(() => {
+  const load = () => {
+    setLoading(true);
+    setLoadError(false);
     settingsApi.get().then((res) => {
       try { if (res.data.aboutUsHero)     setHero(JSON.parse(res.data.aboutUsHero)); }     catch {}
       try { if (res.data.aboutUsHistoria) setHistoria(JSON.parse(res.data.aboutUsHistoria)); } catch {}
       try { if (res.data.aboutUsValores)  setValores(JSON.parse(res.data.aboutUsValores)); }  catch {}
-    }).catch(console.error).finally(() => setLoading(false));
-  }, []);
+    // Antes: .catch(console.error)
+    }).catch((err) => { console.error(err); setLoadError(true); }).finally(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSaveHero = async () => {
     setSavingHero(true);
@@ -106,6 +115,14 @@ export default function AboutUsSectionContent() {
     <div className="flex justify-center py-10">
       <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600" />
     </div>
+  );
+
+  if (loadError) return (
+    <LoadErrorRetry
+      message="No se pudo cargar «Sobre nosotros»"
+      detail="No se muestra el formulario para no guardar los textos de ejemplo encima de los reales."
+      onRetry={load}
+    />
   );
 
   return (

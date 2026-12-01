@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams, Navigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
 import { customersApi, mayoristaRequestsApi, cartsApi, couponsApi } from "../../services/api";
 import { useBadges } from "../../context/BadgeContext";
+// 01/12/2026: editar manda solo lo cambiado y un error de carga se ve como error, no como "no hay"
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
+import { customerEditValues, customerEditPayload } from "../../utils/staleEdit";
 
 // Badges de estado
 const STATUS_BADGE = {
@@ -89,25 +92,43 @@ export default function AdminCustomers() {
   // Modal de edición completa (para clientes APPROVED / REJECTED)
   const [editModal, setEditModal] = useState(null); // { ...customer fields }
 
+  // Falló la lista (no es "no hay clientes", 01/12/2026)
+  const [listError, setListError] = useState(false);
+
+  // Solo vale la respuesta (o el error) del último pedido (01/12/2026): cambiando de pestaña o buscando
+  // seguido, una respuesta vieja que llegaba tarde pisaba a la nueva (y si era un error, vaciaba una
+  // lista buena). Como en AdminOrders / AdminProducts.
+  const customersSeq = useRef(0);
   const fetchCustomers = async () => {
+    const seq = ++customersSeq.current;
     setLoading(true);
+    setListError(false);
     try {
       const params = {};
       if (activeTab) params.status = activeTab;
       if (search)    params.search = search;
       const res = await customersApi.getAll(params);
+      if (seq !== customersSeq.current) return;
       setCustomers(res.data);
     } catch {
+      if (seq !== customersSeq.current) return;
       toast.error("Error al cargar clientes");
+      // Antes solo el aviso: quedaba la lista anterior (de otra pestaña o búsqueda) o "No hay clientes"
+      setCustomers([]);
+      setListError(true);
     } finally {
-      setLoading(false);
+      // Antes: setLoading(false) siempre
+      if (seq === customersSeq.current) setLoading(false);
     }
   };
 
+  // mainTab (01/12/2026): al volver a la lista desde Solicitudes mayoristas o Carritos se relee. Antes
+  // solo con [activeTab]: un mayorista recién aprobado seguía figurando como MINORISTA en la lista y,
+  // al editarle el teléfono, se guardaba otra vez como MINORISTA.
   useEffect(() => {
-    fetchCustomers();
+    if (mainTab === "") fetchCustomers();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab]);
+  }, [activeTab, mainTab]);
 
   const fetchMayoristaRequests = async () => {
     setLoadingRequests(true);
@@ -301,38 +322,70 @@ export default function AdminCustomers() {
     }
   };
 
-  // Abrir modal de edición (para APPROVED / REJECTED)
-  const openEditModal = (customer) => {
-    setEditModal({
-      id:           customer.id,
-      email:        customer.email,       // solo lectura, para mostrar al admin
-      name:         customer.name,
-      phone:        customer.phone    || "",
-      // company:      customer.company  || "",  // Eliminado: campo removido del schema
-      type:         customer.type,
-      status:       customer.status,
-      notes:        customer.notes    || "",
-      password:     "",          // nueva contraseña (vacío = no cambiar)
-      showPassword: false,       // toggle mostrar/ocultar
-    });
+  // Cliente recién leído del servidor (GET /customers/:id). null = no está (lo borraron); cualquier otro
+  // error se propaga (el modal muestra "No se pudieron leer…" con Reintentar).
+  // Antes (unas horas): se buscaba por email y, si no aparecía, por nombre, porque no había ese endpoint.
+  const fetchCustomerFresh = async (customer) => {
+    try {
+      const res = await customersApi.getById(customer.id);
+      return res.data || null;
+    } catch (err) {
+      if (err.response?.status === 404) return null;
+      throw err;
+    }
+  };
+
+  // Abrir modal de edición (para APPROVED / REJECTED).
+  // 01/12/2026: el modal se llena con el cliente RECIÉN LEÍDO, no con la fila de la lista (que se leía
+  // solo al cambiar de pestaña: un mayorista aprobado desde "Solicitudes" seguía como MINORISTA acá).
+  // loadState: "loading" | "error" | "ok"; sin "ok" no hay campos ni se puede guardar.
+  // base: lo que mostró el modal al abrirse, para mandar solo lo que se cambió (ver handleSaveEdit).
+  // Antes: setEditModal({ id, email: customer.email, ..., type: customer.type, status: customer.status, ... })
+  // openSeq (01/12/2026): cada apertura (o Reintentar) lleva su número y solo la última aplica su respuesta.
+  // Antes se comparaba m.id === customer.id: abriendo dos veces el mismo cliente con la primera lectura
+  // todavía en camino, llegaban las dos y la segunda pisaba lo que ya se había escrito (y la base).
+  const editOpenSeq = useRef(0);
+  const openEditModal = async (customer) => {
+    const seq = ++editOpenSeq.current;
+    // Sigue valiendo si el modal no se cerró ni se abrió otra vez (cerrar con ✕ deja m en null)
+    const current = (m) => m && seq === editOpenSeq.current;
+    setEditModal({ id: customer.id, label: customer.name, searchEmail: customer.email, loadState: "loading", password: "", showPassword: false });
+    let fresh;
+    try {
+      fresh = await fetchCustomerFresh(customer);
+    } catch {
+      // Antes: (m && m.id === customer.id ? ... : m), lo mismo abajo
+      setEditModal((m) => (current(m) ? { ...m, loadState: "error", loadMsg: "No se pudieron leer los datos actuales del cliente." } : m));
+      return;
+    }
+    if (seq !== editOpenSeq.current) return;
+    if (!fresh) {
+      setEditModal((m) => (current(m) ? { ...m, loadState: "error", loadMsg: "No se encontró el cliente: puede que lo hayan borrado. Recargá la lista." } : m));
+      return;
+    }
+    setCustomers((prev) => prev.map((c) => (c.id === fresh.id ? { ...c, ...fresh } : c)));
+    const values = customerEditValues(fresh);
+    setEditModal((m) => (current(m) ? {
+      ...m,
+      ...values,           // email, name, phone, type, status, notes
+      // company: fresh.company || "",  // Eliminado: campo removido del schema
+      base: values,
+      loadState: "ok",
+    } : m));
   };
 
   // Guardar edición completa
   const handleSaveEdit = async () => {
-    if (!editModal) return;
+    if (!editModal || editModal.loadState !== "ok") return;
     try {
-      const payload = {
-        email:   editModal.email,
-        name:    editModal.name,
-        phone:   editModal.phone,
-        // company: editModal.company,  // Eliminado
-        type:    editModal.type,
-        status:  editModal.status,
-        notes:   editModal.notes,
-      };
-      // Solo enviar password si el admin escribió algo
-      if (editModal.password && editModal.password.trim()) {
-        payload.password = editModal.password.trim();
+      // Solo lo que se cambió respecto de lo que mostró el modal, más la contraseña si se escribió
+      // (01/12/2026). Antes iban siempre email, nombre, teléfono, tipo, estado y notas: editar el teléfono
+      // de un mayorista recién aprobado lo volvía a pasar a MINORISTA.
+      // Antes: const payload = { email, name, phone, type, status, notes }; + password si se escribió
+      const payload = customerEditPayload(editModal.base, editModal);
+      if (Object.keys(payload).length === 0) {
+        toast("No hay cambios para guardar", { icon: "ℹ️" });
+        return;
       }
       await customersApi.update(editModal.id, payload);
       toast.success("Cliente actualizado");
@@ -514,6 +567,9 @@ export default function AdminCustomers() {
       {/* Tabla */}
       {loading ? (
         <div className="text-center py-16 text-slate-400">Cargando...</div>
+      ) : listError ? (
+        // 01/12/2026: antes un error caía en "No hay clientes en esta sección"
+        <LoadErrorRetry message="No se pudieron cargar los clientes" onRetry={fetchCustomers} />
       ) : displayedCustomers.length === 0 ? (
         <div className="text-center py-16 text-slate-400">No hay clientes en esta sección</div>
       ) : (
@@ -652,6 +708,20 @@ export default function AdminCustomers() {
           <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-lg">
             <h3 className="text-lg font-bold text-slate-800 mb-4">Editar cliente</h3>
 
+            {/* 01/12/2026: los campos aparecen recién con el cliente leído (ver openEditModal) */}
+            {editModal.loadState === "loading" && (
+              <p className="text-sm text-slate-400 mb-4">Leyendo los datos actuales de {editModal.label}…</p>
+            )}
+            {editModal.loadState === "error" && (
+              <LoadErrorRetry
+                className="mb-4"
+                message={`No se pudo abrir ${editModal.label}`}
+                detail={editModal.loadMsg}
+                onRetry={() => openEditModal({ id: editModal.id, name: editModal.label, email: editModal.searchEmail })}
+              />
+            )}
+
+            {editModal.loadState === "ok" && (
             <div className="grid grid-cols-2 gap-4 mb-4">
               {/* Email — campo principal, editable por el admin directamente */}
               <div className="col-span-2">
@@ -765,6 +835,7 @@ export default function AdminCustomers() {
                 </div>
               </div>
             </div>
+            )}
 
             <div className="flex gap-3 justify-end">
               <button
@@ -775,7 +846,8 @@ export default function AdminCustomers() {
               </button>
               <button
                 onClick={handleSaveEdit}
-                className="bg-blue-600 text-white px-5 py-2 rounded-xl text-sm font-medium hover:bg-blue-700 transition-colors"
+                disabled={editModal.loadState !== "ok"}
+                className="bg-blue-600 text-white px-5 py-2 rounded-xl text-sm font-medium hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Guardar cambios
               </button>

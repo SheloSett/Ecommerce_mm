@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import AdminLayout from "../../components/AdminLayout";
 import CategoryCard, { CARD_STYLES } from "../../components/CategoryCard";
 import IconPicker from "../../components/admin/IconPicker";
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 // Miniatura de la tarjeta de la tienda (la misma ProductCard, sin poder tocarla)
 import { ProductCardPreview } from "../../components/admin/HighlightPreview";
 import { categoriesApi, productsApi, getImageUrl } from "../../services/api";
@@ -85,11 +86,15 @@ export default function AdminCategories() {
   const [viewingCat, setViewingCat] = useState(null);
   const [catProducts, setCatProducts] = useState([]);
   const [loadingCatProducts, setLoadingCatProducts] = useState(false);
+  // Errores de carga (01/12/2026): ni la tabla ni el modal dicen "No hay…" cuando en realidad falló
+  const [catProductsError, setCatProductsError] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
   // Abre el modal y trae los productos vinculados a esa categoría (por slug).
   const openProducts = async (cat) => {
     setViewingCat(cat);
     setCatProducts([]);
+    setCatProductsError(false);
     setLoadingCatProducts(true);
     try {
       // Antes: { category: cat.slug, limit: 100 }
@@ -103,6 +108,8 @@ export default function AdminCategories() {
       const res = await productsApi.getAllAdmin({ category: cat.slug, all: true, exactCategory: true });
       setCatProducts(res.data.products || []);
     } catch {
+      // Antes: solo el toast, y el modal decía "0 productos vinculados" / "No hay productos en esta categoría"
+      setCatProductsError(true);
       toast.error("No se pudieron cargar los productos");
     } finally {
       setLoadingCatProducts(false);
@@ -111,11 +118,17 @@ export default function AdminCategories() {
 
   const fetchCategories = () => {
     setLoading(true);
+    setLoadError(false);
     categoriesApi
       // all: true → cuenta TODOS los productos vinculados (activos + inactivos), no solo los visibles
       .getAll({ all: true })
       .then((res) => setCategories(res.data))
-      .catch(console.error)
+      // Antes: .catch(console.error) — y la tabla decía "No hay categorías. ¡Crea la primera!"
+      .catch((err) => {
+        console.error(err);
+        setLoadError(true);
+        toast.error("No se pudieron cargar las categorías", { id: "categories-load" });
+      })
       .finally(() => setLoading(false));
   };
 
@@ -236,6 +249,12 @@ export default function AdminCategories() {
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto" />
                   </td>
                 </tr>
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={4} className="px-6 py-8">
+                    <LoadErrorRetry message="No se pudieron cargar las categorías" onRetry={fetchCategories} />
+                  </td>
+                </tr>
               ) : categories.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="px-6 py-12 text-center text-slate-400">
@@ -339,7 +358,7 @@ export default function AdminCategories() {
               <div className="min-w-0">
                 <h2 className="font-bold text-slate-800 truncate">Productos en “{viewingCat.name}”</h2>
                 <p className="text-xs text-slate-500">
-                  {loadingCatProducts ? "Cargando…" : `${catProducts.length} producto${catProducts.length !== 1 ? "s" : ""} vinculado${catProducts.length !== 1 ? "s" : ""}`}
+                  {loadingCatProducts ? "Cargando…" : catProductsError ? "No se pudieron cargar" : `${catProducts.length} producto${catProducts.length !== 1 ? "s" : ""} vinculado${catProducts.length !== 1 ? "s" : ""}`}
                 </p>
               </div>
               <button onClick={() => setViewingCat(null)} className="p-2 hover:bg-slate-100 rounded-lg shrink-0">✕</button>
@@ -349,6 +368,8 @@ export default function AdminCategories() {
                 <div className="py-12 flex justify-center">
                   <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
                 </div>
+              ) : catProductsError ? (
+                <LoadErrorRetry message="No se pudieron cargar los productos de esta categoría" onRetry={() => openProducts(viewingCat)} />
               ) : catProducts.length === 0 ? (
                 <p className="text-center text-slate-400 py-8 text-sm">No hay productos en esta categoría.</p>
               ) : (

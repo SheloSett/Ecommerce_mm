@@ -5,6 +5,7 @@ import { formatPrice } from "../../utils/formatPrice";
 // Aplanado recursivo del árbol de categorías para el filtro del picker de productos.
 import { flattenTree, indentedLabel } from "../../utils/categoryTree";
 import toast from "react-hot-toast";
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 // Antes: import CampaignCard, { EVENT_STYLES } from "../../components/CampaignCard";
 // EVENT_STYLES y CARD_STYLES quedan importados por si se vuelven a usar acá (hoy solo los usa la lista
 // CAMPAIGN_CARD_STYLES, que ahora viene armada desde CampaignCard.jsx).
@@ -108,6 +109,8 @@ export default function AdminOffers() {
   const [offers, setOffers]   = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving]   = useState(false);
+  // No se pudo leer la lista de campañas (01/12/2026): en vez de "No hay campañas creadas" va Reintentar
+  const [offersError, setOffersError] = useState(false);
 
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing]     = useState(null);   // null = crear, id = editar
@@ -130,6 +133,9 @@ export default function AdminOffers() {
 
   // Vista previa de precios (la calcula el backend con el mismo planificador que la aplicación real)
   const [preview, setPreview] = useState([]);
+  // previewError: el cálculo falló (no es "sin descuento"); previewKey lo sube Reintentar (01/12/2026)
+  const [previewError, setPreviewError] = useState(false);
+  const [previewKey, setPreviewKey] = useState(0);
 
   // Modal de detalle de una campaña ya guardada
   const [detail, setDetail] = useState(null);
@@ -185,9 +191,12 @@ export default function AdminOffers() {
   async function loadOffers() {
     try {
       setLoading(true);
+      setOffersError(false);
       const res = await offersApi.getAll();
       setOffers(res.data);
     } catch {
+      // Antes: solo el toast, y abajo "No hay campañas creadas" (01/12/2026)
+      setOffersError(true);
       toast.error("Error al cargar las campañas");
     } finally {
       setLoading(false);
@@ -234,9 +243,11 @@ export default function AdminOffers() {
     const value = parseFloat(form.discountValue);
     if (!selectedIds.length || isNaN(value) || value <= 0) {
       setPreview([]);
+      setPreviewError(false);
       return;
     }
     const t = setTimeout(async () => {
+      setPreviewError(false);
       try {
         const res = await offersApi.preview({
           discountType: form.discountType,
@@ -250,12 +261,15 @@ export default function AdminOffers() {
         setPreview(res.data);
       } catch {
         setPreview([]);
+        // Antes: solo setPreview([]) — arriba decía "Cargá el descuento para ver los precios" y se perdían
+        // los avisos (⚠) de los productos que no toman el descuento. Ahora se avisa que falló (01/12/2026).
+        setPreviewError(true);
       }
     }, 400);
     return () => clearTimeout(t);
     // selectedIds se compara por contenido a través de su join — evita recalcular por identidad de array
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showModal, form.discountType, form.discountValue, wholesaleDiscountPayload, form.appliesTo, selectedIds.join(","), JSON.stringify(productDiscountsPayload), editing]);
+  }, [showModal, form.discountType, form.discountValue, wholesaleDiscountPayload, form.appliesTo, selectedIds.join(","), JSON.stringify(productDiscountsPayload), editing, previewKey]);
 
   // ── Alta / edición ──────────────────────────────────────────────────────────
   function openCreate() {
@@ -264,6 +278,7 @@ export default function AdminOffers() {
     setSelected([]);
     setProductDiscounts({});
     setPreview([]);
+    setPreviewError(false);
     setPickerSearch("");
     setPickerCategory("");
     setShowModal(true);
@@ -299,6 +314,7 @@ export default function AdminOffers() {
         wholesale: i.wholesaleDiscountValue != null ? String(i.wholesaleDiscountValue) : "",
       }])));
       setPreview([]);
+      setPreviewError(false);
       setPickerSearch("");
       setPickerCategory("");
       setShowModal(true);
@@ -470,6 +486,8 @@ export default function AdminOffers() {
         {/* Tabla */}
         {loading ? (
           <div className="text-center py-16 text-slate-400">Cargando...</div>
+        ) : offersError ? (
+          <LoadErrorRetry message="No se pudieron cargar las campañas" onRetry={loadOffers} />
         ) : offers.length === 0 ? (
           <div className="card p-12 text-center text-slate-400">
             <p className="text-4xl mb-3">🏷️</p>
@@ -1043,7 +1061,13 @@ export default function AdminOffers() {
                     <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-slate-700">Seleccionados</p>
-                        {previewSummary ? (
+                        {/* Antes: {previewSummary ? ( — un error se veía como "Cargá el descuento…" */}
+                        {previewError ? (
+                          <p className="text-xs text-red-600">
+                            No se pudieron calcular los precios con descuento.{" "}
+                            <button type="button" onClick={() => setPreviewKey((k) => k + 1)} className="font-semibold underline">Reintentar</button>
+                          </p>
+                        ) : previewSummary ? (
                           <p className="text-xs text-slate-500">
                             {previewSummary.afectados} con descuento
                             {previewSummary.salteados > 0 && (

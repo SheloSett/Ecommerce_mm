@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import AdminLayout from "../../components/AdminLayout";
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import { productsApi, getImageUrl } from "../../services/api";
 import * as XLSX from "xlsx";
 import { localDay } from "../../utils/localDate";
@@ -48,16 +49,25 @@ export default function AdminFlyer() {
   // "pdf" | "excel" — indica qué acción confirmar al cerrar el modal de precio
   const [pendingAction, setPendingAction] = useState("pdf");
 
-  useEffect(() => {
+  // loadError (01/12/2026): antes el catch solo hacía console.error y la tabla decía "No se encontraron
+  // productos", como si el catálogo estuviera vacío. Ahora: "No se pudieron cargar — Reintentar".
+  const [loadError, setLoadError] = useState(false);
+
+  const loadProducts = () => {
+    setLoading(true);
+    setLoadError(false);
     // getAllAdmin en vez de getAll para incluir atributos en el Excel
     // Antes: { limit: 200 } — solo se podían elegir los 200 productos más nuevos. all=true trae el catálogo
     // completo (como la venta manual); excludePaused: lo que el admin despublicó a mano no va a un flyer.
     productsApi
       .getAllAdmin({ all: true, excludePaused: true })
       .then((res) => setProducts(res.data.products || res.data))
-      .catch(console.error)
+      // Antes: .catch(console.error)
+      .catch((err) => { console.error(err); setLoadError(true); })
       .finally(() => setLoading(false));
-  }, []);
+  };
+
+  useEffect(() => { loadProducts(); }, []);
 
   // Antes: products.filter((p) => p.name.toLowerCase().includes(search.toLowerCase())) — solo por nombre,
   // la frase entera pegada y sensible a tildes ("bateria" no encontraba "Batería"). Ver searchProducts.
@@ -411,6 +421,8 @@ export default function AdminFlyer() {
             <div className="flex justify-center py-16">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
             </div>
+          ) : loadError ? (
+            <LoadErrorRetry className="m-4" message="No se pudieron cargar los productos" onRetry={loadProducts} />
           ) : (
             <table className="w-full text-sm">
               <thead>

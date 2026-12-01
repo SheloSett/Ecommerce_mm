@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { settingsApi, productsApi, emailTestApi, customersApi } from "../../services/api";
+import LoadErrorRetry from "./LoadErrorRetry";
 
 // Emails automáticos (Admin → Emails → Automáticos): las recomendaciones a minoristas, los
 // recordatorios a mayoristas y el panel para probarlos. Antes era la sección "Campañas de email" de
@@ -32,7 +33,16 @@ export default function EmailAutomationsSection() {
   const [testEmailSelectedCustomer, setTestEmailSelectedCustomer] = useState(null); // { type: "MAYORISTA" | "MINORISTA" }
   const testEmailSearchTimeoutRef = useRef(null);
 
-  useEffect(() => {
+  // Carga de la configuración (01/12/2026). Antes un error solo avisaba con un toast y dejaba el formulario
+  // editable con los valores por defecto (7 días, 9 h, 4 productos, sin destacados, carrito apagado):
+  // "Guardar" borraba los productos destacados reales. Ahora, mientras no se leyó bien, en lugar del
+  // interruptor y del formulario va "No se pudo cargar — Reintentar". El panel de prueba sigue igual.
+  const [loadingConfig, setLoadingConfig] = useState(true);
+  const [loadError, setLoadError]         = useState(false);
+
+  const loadConfig = () => {
+    setLoadingConfig(true);
+    setLoadError(false);
     settingsApi.get()
       .then((res) => {
         setEmailFrequency(res.data.emailMinoristaFrequencyDays || "7");
@@ -47,8 +57,15 @@ export default function EmailAutomationsSection() {
           }
         } catch {}
       })
-      .catch(() => toast.error("Error al cargar la configuración de emails"));
-  }, []);
+      // Antes: .catch(() => toast.error("Error al cargar la configuración de emails"));
+      .catch(() => {
+        setLoadError(true);
+        toast.error("Error al cargar la configuración de emails", { id: "email-automations-load" });
+      })
+      .finally(() => setLoadingConfig(false));
+  };
+
+  useEffect(() => { loadConfig(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Buscar clientes para autocompletar (debounced — usa el endpoint /customers?search=)
   const handleTestEmailSearch = (value) => {
@@ -113,7 +130,8 @@ export default function EmailAutomationsSection() {
         const res = await productsApi.getAllAdmin({ search: value, limit: 100, excludePaused: true });
         const list = Array.isArray(res.data) ? res.data : (res.data?.products || []);
         setEmailSearchResults(list.filter((p) => p.active && !emailFeatured.some((f) => f.id === p.id)));
-      } catch {}
+      // Antes: catch {} — una búsqueda que fallaba se veía igual que "no hay coincidencias" (01/12/2026)
+      } catch { setEmailSearchResults([]); toast.error("No se pudo buscar productos: probá de nuevo", { id: "email-product-search" }); }
       finally { setSearchingProducts(false); }
     }, 350);
   };
@@ -168,6 +186,19 @@ export default function EmailAutomationsSection() {
 
   return (
     <div className="space-y-5">
+      {/* Ver loadError arriba: sin la configuración leída no se muestra nada que se pueda guardar */}
+      {loadingConfig ? (
+        <div className="flex justify-center py-10">
+          <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600" />
+        </div>
+      ) : loadError ? (
+        <LoadErrorRetry
+          message="No se pudo cargar la configuración de los emails automáticos"
+          detail="No se muestra el formulario para no guardar los valores por defecto (y borrar los productos destacados)."
+          onRetry={loadConfig}
+        />
+      ) : (
+      <>
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex items-start justify-between gap-4">
         <div>
           <h2 className="font-bold text-slate-800 text-base flex items-center gap-2">
@@ -330,6 +361,8 @@ export default function EmailAutomationsSection() {
           </button>
         </div>
       </div>
+      </>
+      )}
 
       {/* Info mayoristas */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">

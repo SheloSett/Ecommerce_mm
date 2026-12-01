@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { productsApi, getImageUrl } from "../../services/api";
 import { flattenTree, idsInBranch } from "../../utils/categoryTree";
+import LoadErrorRetry from "./LoadErrorRetry";
 
 // Productos que entran en un descuento por monto, agrupados por categoría (Productos → Descuento por
 // monto → "Solo algunos productos").
@@ -46,23 +47,30 @@ function TriCheck({ checked, partial, onChange, disabled, label, className = "" 
 }
 
 export default function PromoProductPicker({ categories, selected, onChange, legacyCategoryIds = [], onLegacyConverted }) {
-  const [products, setProducts] = useState(null); // null = cargando
+  const [products, setProducts] = useState(null); // null = cargando (o falló: ver loadError)
+  // Falló la lista de productos (01/12/2026). Antes se guardaba [] y se veía "0 de 0 elegidos" /
+  // "Ningún producto coincide", y en una promo de la versión anterior (por categorías) la conversión
+  // corría con la lista vacía y borraba las categorías: al guardar, la promo quedaba sin productos.
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0); // Reintentar
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(() => new Set()); // categorías abiertas
 
   useEffect(() => {
     let vivo = true;
+    setLoadError(false);
     // Todos, sin los pausados a mano (lo agotado sí: puede volver a tener stock durante la promo)
     productsApi.getAllAdmin({ all: true, excludePaused: true })
       .then((r) => { if (vivo) setProducts(r.data?.products || []); })
-      .catch(() => { if (vivo) setProducts([]); });
+      // Antes: .catch(() => { if (vivo) setProducts([]); });
+      .catch(() => { if (vivo) { setProducts(null); setLoadError(true); } });
     return () => { vivo = false; };
-  }, []);
+  }, [reloadKey]);
 
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 
   // Una promo hecha con categorías (versión anterior): sus productos quedan tildados, y desde ahí se
-  // destilda lo que no va.
+  // destilda lo que no va. Solo con la lista leída de verdad (products es null mientras carga o si falló).
   useEffect(() => {
     if (!products || legacyCategoryIds.length === 0) return;
     const branch = new Set(legacyCategoryIds.flatMap((id) => idsInBranch(categories, Number(id))));
@@ -170,7 +178,15 @@ export default function PromoProductPicker({ categories, selected, onChange, leg
 
         {/* Categorías */}
         <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
-          {products === null ? (
+          {loadError ? (
+            <div className="px-3 py-4">
+              <LoadErrorRetry
+                message="No se pudieron cargar los productos"
+                detail="Los elegidos de esta promo no se tocan: si guardás así, quedan los que ya tenía."
+                onRetry={() => setReloadKey((k) => k + 1)}
+              />
+            </div>
+          ) : products === null ? (
             <p className="px-3 py-6 text-center text-sm text-slate-400">Cargando productos…</p>
           ) : view.length === 0 ? (
             <p className="px-3 py-6 text-center text-sm text-slate-400">Ningún producto coincide</p>

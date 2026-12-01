@@ -21,6 +21,12 @@ import CostoSobrePrecioAviso from "../../components/admin/CostoSobrePrecioAviso"
 // Recuadro "Cómo se ve en la tienda" con la miniatura de la tarjeta (debajo de los tildes)
 import HighlightPreviewBox, { previewFromForm } from "../../components/admin/HighlightPreview";
 import MultiSelectDropdown from "../../components/admin/MultiSelectDropdown";
+// 01/12/2026: un pedido que falla ya no se ve como "no hay" y los guardados mandan solo lo cambiado
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
+import {
+  sameFieldValue, priceFieldsOf, mergeFreshProduct, productQuickValues, variantQuickValues,
+  quickProductPayload, quickVariantPayload, afterQuickSave,
+} from "../../utils/staleEdit";
 import * as XLSX from "xlsx";
 import { localDay } from "../../utils/localDate";
 
@@ -316,6 +322,17 @@ export default function AdminProducts() {
   const [quickEditSaving, setQuickEditSaving] = useState(new Set());
   // Variantes cargadas para quick edit { [productId]: [...variants] }
   const [quickEditVariants, setQuickEditVariants] = useState({});
+  // Lectura del producto (y sus variantes) al abrir la edición rápida: { [productId]: "loading" | "error" | "ok" }.
+  // Mientras no sea "ok" no se muestran los campos: no se puede guardar algo que no se leyó (01/12/2026).
+  const [quickEditLoad, setQuickEditLoad] = useState({});
+  // Número de lectura por producto: si se cierra y se vuelve a abrir rápido, gana la última
+  const quickLoadSeq = useRef({});
+  // Producto que se está leyendo para abrir la ficha completa (botón "Abriendo…")
+  const [editOpeningId, setEditOpeningId] = useState(null);
+  // Falló la lista de productos / la de proveedores (no es "no hay")
+  const [listError, setListError] = useState(false);
+  const [suppliersError, setSuppliersError] = useState(false);
+  const listSeq = useRef(0);
   // Valores editados de variantes { [variantId]: { stock, stockUnlimited, price, sku } }
   const [variantEditValues, setVariantEditValues] = useState({});
   // IDs de variantes guardando
@@ -336,19 +353,38 @@ export default function AdminProducts() {
 
   const fetchProducts = (searchTerm = "") => {
     setLoading(true);
+    setListError(false);
+    // Si se busca dos veces seguidas, la respuesta vieja que llega tarde no pisa a la nueva
+    const seq = ++listSeq.current;
     // all: true → el backend devuelve TODOS los productos (sin paginar). Antes: limit: 100, que truncaba
     // el listado a 100 y hacía que el capital y los tabs solo contaran esos 100.
     productsApi
       .getAllAdmin({ search: searchTerm, all: true })
-      .then((res) => setProducts(res.data.products))
-      .catch(console.error)
-      .finally(() => setLoading(false));
+      .then((res) => { if (seq === listSeq.current) setProducts(res.data.products); })
+      // Antes: .catch(console.error) — si fallaba se veía "No hay productos. ¡Crea el primero!" y el
+      // capital en $ 0, o (al buscar) la lista anterior como si fuera el resultado. Ahora: aviso y Reintentar.
+      .catch((err) => {
+        console.error(err);
+        if (seq !== listSeq.current) return;
+        setListError(true);
+        toast.error("No se pudieron cargar los productos", { id: "productos-lista" });
+      })
+      .finally(() => { if (seq === listSeq.current) setLoading(false); });
+  };
+
+  const fetchSuppliers = () => {
+    setSuppliersError(false);
+    suppliersApi.getAll().then((res) => setSuppliers(res.data))
+      // Antes: .catch(() => {}) — el filtro y la ficha mostraban "Sin proveedor" en productos que sí tienen
+      .catch(() => setSuppliersError(true));
   };
 
   useEffect(() => {
     fetchProducts(searchParams.get("search") || "");
-    categoriesApi.getAll().then((res) => setCategories(res.data));
-    suppliersApi.getAll().then((res) => setSuppliers(res.data)).catch(() => {});
+    // Antes: categoriesApi.getAll().then((res) => setCategories(res.data)); (sin catch: si fallaba no avisaba)
+    categoriesApi.getAll().then((res) => setCategories(res.data))
+      .catch(() => toast.error("No se pudieron cargar las categorías: recargá la página antes de cambiarle categorías a un producto", { id: "productos-categorias", duration: 8000 }));
+    fetchSuppliers();
   }, []);
 
   // Crea una categoría nueva desde el mini-form inline del modal de producto.
@@ -448,7 +484,30 @@ export default function AdminProducts() {
   // cumplir la regla. id (string) -> descripción de la regla.
   const [ruleCats, setRuleCats] = useState({});
 
-  const openEdit = (product) => {
+  // La ficha se abre con el producto RECIÉN LEÍDO, no con la fila del listado (01/12/2026). Antes:
+  //   const openEdit = (product) => { ...setForm({ ...con los datos de la fila... }) }
+  // Con la pantalla abierta desde antes, la fila podía tener una oferta de campaña que el cron ya había
+  // terminado o un precio que se cambió desde otra PC, y guardar cualquier cosa los volvía a escribir.
+  // Si no se puede leer, la ficha no se abre (no se puede guardar algo que no se leyó): aviso + Reintentar.
+  const openEdit = async (listProduct) => {
+    if (editOpeningId) return;
+    setEditOpeningId(listProduct.id);
+    let product;
+    try {
+      const res = await productsApi.getById(listProduct.id);
+      product = mergeFreshProduct(listProduct, res.data);
+      setProducts((prev) => prev.map((p) => (p.id === product.id ? mergeFreshProduct(p, res.data) : p)));
+    } catch (err) {
+      toast.error((t) => (
+        <span>
+          No se pudo abrir "{listProduct.name}": {err.response?.status === 404 ? "el producto ya no existe." : "no se pudieron leer sus datos actuales."}{" "}
+          <button type="button" className="font-semibold underline" onClick={() => { toast.dismiss(t.id); openEdit(listProduct); }}>Reintentar</button>
+        </span>
+      ), { id: `abrir-producto-${listProduct.id}`, duration: 8000 });
+      return;
+    } finally {
+      setEditOpeningId(null);
+    }
     setRuleCats({});
     categoriesApi.ruleMatches(product.id)
       .then((r) => setRuleCats(Object.fromEntries((r.data || []).map((c) => [c.id.toString(), c.description]))))
@@ -569,6 +628,8 @@ export default function AdminProducts() {
     e.preventDefault();
     dragDepth.current = 0;
     setDroppingFiles(false);
+    // Mientras se guarda no (01/12/2026): al terminar se vacían las fotos nuevas y se perdían sin aviso
+    if (saving) { toast.error("Esperá a que termine de guardar para agregar fotos o videos"); return; }
     const files = Array.from(e.dataTransfer.files || []);
     const otros = files.filter((f) => !f.type.startsWith("image/") && !f.type.startsWith("video/"));
     addImages(files);
@@ -635,15 +696,29 @@ export default function AdminProducts() {
     setSaving(true);
     try {
       const formData = new FormData();
+      // Precios, ofertas y costo: al crear van siempre; al editar, solo si se cambiaron respecto de lo que
+      // mostraba la ficha (01/12/2026). Antes iban siempre:
+      //   formData.append("salePrice", form.salePrice); (y lo mismo con price, cost, wholesale...)
+      // y con la ficha abierta desde antes, guardar revivía una oferta de campaña que ya había terminado
+      // (la saca el cron) o pisaba un precio cambiado desde otra PC. Sin el campo, el backend conserva el suyo.
+      const shownPrices = editingProduct ? priceFieldsOf(editingProduct) : null;
+      const appendPrice = (key, value) => {
+        if (!shownPrices || !sameFieldValue(shownPrices[key], value, true)) formData.append(key, value);
+      };
       formData.append("name", form.name.toUpperCase()); // título siempre en mayúsculas
       formData.append("description", form.description);
-      formData.append("cost", form.cost);
+      // Antes: formData.append("cost", form.cost);
+      appendPrice("cost", form.cost);
       formData.append("currency", form.currency || "ARS");
-      formData.append("price", effPrice);
+      // Antes: formData.append("price", effPrice);
+      appendPrice("price", effPrice);
       formData.append("ivaRate", form.ivaRate || "21");
-      formData.append("salePrice", form.salePrice);
-      formData.append("wholesalePrice", effWholesale);
-      formData.append("wholesaleSalePrice", form.wholesaleSalePrice);
+      // Antes: formData.append("salePrice", form.salePrice);
+      appendPrice("salePrice", form.salePrice);
+      // Antes: formData.append("wholesalePrice", effWholesale);
+      appendPrice("wholesalePrice", effWholesale);
+      // Antes: formData.append("wholesaleSalePrice", form.wholesaleSalePrice);
+      appendPrice("wholesaleSalePrice", form.wholesaleSalePrice);
       formData.append("minQuantity", form.minQuantity || "1");
       // Stock: al crear va siempre. Al editar va solo si el admin lo cambió, junto con el número que
       // mostraba el formulario (stockBase): el backend aplica la diferencia, así una venta que entró
@@ -717,6 +792,19 @@ export default function AdminProducts() {
         // (si no, volver a guardar aplicaría otra vez la misma diferencia).
         if (saved.stock !== undefined && !form.stockUnlimited) {
           setForm((f) => ({ ...f, stock: String(saved.stock) }));
+        }
+        // Precios y ofertas: la ficha pasa a mostrar lo que quedó guardado (01/12/2026). Si algo que no se
+        // tocó había cambiado por otro lado (ej. terminó la campaña y el cron sacó la oferta), se ve como
+        // quedó y se avisa; si no, el próximo guardado lo tomaría como "cambiado" y lo volvería a escribir.
+        if (res.data) {
+          const now = priceFieldsOf(saved);
+          const keys = ["price", "salePrice", "wholesalePrice", "wholesaleSalePrice", "cost"];
+          const formNow = { price: effPrice, salePrice: form.salePrice, wholesalePrice: effWholesale, wholesaleSalePrice: form.wholesaleSalePrice, cost: form.cost };
+          const movidos = keys.filter((k) => !sameFieldValue(formNow[k], now[k], true));
+          setForm((f) => ({ ...f, ...now }));
+          if (movidos.length > 0) {
+            toast("Mientras editabas cambió algún precio u oferta que no tocaste (ej. terminó una campaña): la ficha ya muestra cómo quedó.", { icon: "ℹ️", duration: 8000 });
+          }
         }
         setNewImages([]);
         setKeepImages(saved.images || []);
@@ -869,7 +957,49 @@ export default function AdminProducts() {
     }
   };
 
-  // Abrir/cerrar la sección de edición rápida e inicializar los valores del form
+  // Lee el producto y sus variantes cada vez que se abre la edición rápida (01/12/2026) y arma los
+  // valores del formulario con eso. Antes se armaban con la fila del listado (que puede ser de hace horas)
+  // y las variantes se pedían una sola vez por sesión (`!quickEditVariants[id]`), nunca se refrescaban;
+  // y si el pedido fallaba, .catch(() => {}) dejaba "Cargando variantes..." para siempre.
+  const loadQuickEdit = async (listProduct) => {
+    const id = listProduct.id;
+    const seq = (quickLoadSeq.current[id] || 0) + 1;
+    quickLoadSeq.current[id] = seq;
+    setQuickEditLoad((s) => ({ ...s, [id]: "loading" }));
+    setQuickEditVariants((prev) => { const n = { ...prev }; delete n[id]; return n; });
+    try {
+      const fresh = (await productsApi.getById(id)).data;
+      // getById trae solo las activas; el editor rápido muestra todas (como antes), así que se piden aparte
+      const hasVariants = (fresh.variants || []).length > 0 || (listProduct._count?.variants ?? 0) > 0;
+      const variants = hasVariants ? ((await variantsApi.getVariants(id)).data || []) : [];
+      if (quickLoadSeq.current[id] !== seq) return; // hubo otra lectura después
+      const row = mergeFreshProduct(listProduct, fresh);
+      setProducts((prev) => prev.map((p) => (p.id === id ? mergeFreshProduct(p, fresh) : p)));
+      setQuickEditValues((vals) => ({ ...vals, [id]: productQuickValues(row) }));
+      if (hasVariants) {
+        setQuickEditVariants((prev) => ({ ...prev, [id]: variants }));
+        // stockBase de cada variante = el stock recién leído (no el de una lectura vieja)
+        setVariantEditValues((prev) => ({ ...prev, ...Object.fromEntries(variants.map((v) => [v.id, variantQuickValues(v)])) }));
+      }
+      setQuickEditLoad((s) => ({ ...s, [id]: "ok" }));
+    } catch {
+      if (quickLoadSeq.current[id] !== seq) return;
+      setQuickEditLoad((s) => ({ ...s, [id]: "error" }));
+    }
+  };
+
+  // Abrir/cerrar la sección de edición rápida. Al abrir, siempre se vuelve a leer (ver loadQuickEdit).
+  const toggleQuickEdit = (product) => {
+    const isOpen = openQuickEdit.has(product.id);
+    setOpenQuickEdit((prev) => {
+      const next = new Set(prev);
+      if (isOpen) next.delete(product.id); else next.add(product.id);
+      return next;
+    });
+    if (!isOpen) loadQuickEdit(product);
+  };
+
+  /* Antes (se armaba con la fila del listado y las variantes se pedían una sola vez):
   const toggleQuickEdit = (product) => {
     setOpenQuickEdit((prev) => {
       const next = new Set(prev);
@@ -924,6 +1054,7 @@ export default function AdminProducts() {
       return next;
     });
   };
+  */
 
   // Actualizar un campo en el form de edición rápida para un producto específico
   const setQuickField = (productId, field, value) => {
@@ -933,10 +1064,19 @@ export default function AdminProducts() {
     }));
   };
 
-  // Guardar los cambios de la edición rápida
-  const handleQuickSave = async (product) => {
+  // Guardar los cambios de la edición rápida.
+  // quiet: desde "Guardar todo", si este no tiene cambios no se avisa nada (los avisa el botón).
+  const handleQuickSave = async (product, { quiet = false } = {}) => {
     const vals = quickEditValues[product.id];
     if (!vals) return;
+    // Sin una lectura buena del producto no se guarda (no hay campos, pero por las dudas)
+    if (quickEditLoad[product.id] !== "ok") return;
+    // Solo lo que se cambió respecto de lo que se mostró (ver utils/staleEdit.js)
+    const payload = quickProductPayload(vals);
+    if (Object.keys(payload).length === 0) {
+      if (!quiet) toast("No hay cambios para guardar", { icon: "ℹ️" });
+      return;
+    }
 
     // Validar precio oferta minorista < precio minorista
     const basePrice = Number(vals.price);
@@ -958,24 +1098,18 @@ export default function AdminProducts() {
     try {
       // El stock va solo si se cambió, con el número que se mostraba (ver stockBase en toggleQuickEdit).
       // Antes iba siempre: guardar un precio volvía el stock al de cuando se abrió la edición rápida.
-      const stockToSend = vals.stockUnlimited ? 0 : (parseInt(vals.stock, 10) || 0);
-      const stockChanged = String(stockToSend) !== String(parseInt(vals.stockBase, 10) || 0);
-      const updated = await productsApi.quickUpdate(product.id, {
-        price: vals.price,
-        salePrice: vals.salePrice || null,
-        wholesalePrice: vals.wholesalePrice || null,
-        wholesaleSalePrice: vals.wholesaleSalePrice || null,
-        minQuantity: vals.minQuantity,
-        ...(stockChanged ? { stock: stockToSend, stockBase: parseInt(vals.stockBase, 10) || 0 } : {}),
-        stockUnlimited: vals.stockUnlimited,
-        ...(vals.cost !== undefined && vals.cost !== "" ? { cost: vals.cost } : {}),
-        ...(vals.sku !== undefined && vals.sku !== "" ? { sku: vals.sku } : {}),
-      });
+      // 01/12/2026: lo mismo con precios, ofertas, costo y SKU. Antes iban siempre:
+      //   price: vals.price, salePrice: vals.salePrice || null, wholesalePrice: ..., stockUnlimited: ...
+      // y guardar el stock revivía una oferta de campaña ya terminada o pisaba un precio cambiado en otra PC.
+      const updated = await productsApi.quickUpdate(product.id, payload);
       setProducts((prev) => prev.map((p) => (p.id === product.id ? { ...p, ...updated.data, variantStockTotal: p.variantStockTotal, _count: p._count } : p)));
-      // Lo guardado pasa a ser la nueva base (si no, volver a guardar aplicaría otra vez la diferencia)
-      if (updated.data?.stock !== undefined) {
-        const saved = String(updated.data.stock);
-        setQuickEditValues((all) => ({ ...all, [product.id]: { ...all[product.id], stock: saved, stockBase: saved } }));
+      // Lo guardado pasa a ser lo mostrado y la nueva base (si no, volver a guardar aplicaría otra vez la
+      // diferencia de stock, o tomaría como "cambiado" un valor que cambió por otro lado).
+      // Antes: solo stock y stockBase = updated.data.stock
+      if (updated.data) {
+        // 01/12/2026: con `vals` (lo mandado) no se pisa lo que se escribió mientras se guardaba.
+        // Antes: afterQuickSave(all[product.id], updated.data)
+        setQuickEditValues((all) => ({ ...all, [product.id]: afterQuickSave(all[product.id], updated.data, "product", vals) }));
       }
       toast.success("Cambios guardados");
       toastStockNotice(updated.data);
@@ -991,9 +1125,15 @@ export default function AdminProducts() {
   };
 
   // Guardar una variante individual desde la edición rápida
-  const handleVariantQuickSave = async (variantId) => {
+  const handleVariantQuickSave = async (variantId, { quiet = false } = {}) => {
     const vals = variantEditValues[variantId];
     if (!vals) return;
+    // Solo lo que se cambió respecto de lo que se mostró (01/12/2026, ver staleEdit.js)
+    const changes = quickVariantPayload(vals);
+    if (Object.keys(changes).length === 0) {
+      if (!quiet) toast("No hay cambios para guardar en la variante", { icon: "ℹ️" });
+      return;
+    }
 
     // Encontrar el producto padre para validar precios contra el baseline del producto
     const parentProduct = products.find((p) =>
@@ -1027,22 +1167,11 @@ export default function AdminProducts() {
       // y el req.body quedaba vacío, por eso el stock parecía guardarse en la UI pero al refrescar
       // volvía al valor anterior. Ahora mandamos JSON directo con todos los campos relevantes.
       // El stock va solo si se cambió, con el número que se mostraba (ver stockBase del producto).
-      const stockToSend = vals.stockUnlimited ? 0 : (parseInt(vals.stock, 10) || 0);
-      const stockChanged = String(stockToSend) !== String(parseInt(vals.stockBase, 10) || 0);
-      const payload = {
-        stock: stockChanged ? stockToSend : undefined,
-        stockBase: stockChanged ? (parseInt(vals.stockBase, 10) || 0) : undefined,
-        stockUnlimited: vals.stockUnlimited,
-        // Precios mayorista/minorista (vacío → null para limpiar el campo en backend)
-        price:              vals.price              !== undefined ? (vals.price              === "" ? null : vals.price)              : undefined,
-        salePrice:          vals.salePrice          !== undefined ? (vals.salePrice          === "" ? null : vals.salePrice)          : undefined,
-        wholesalePrice:     vals.wholesalePrice     !== undefined ? (vals.wholesalePrice     === "" ? null : vals.wholesalePrice)     : undefined,
-        wholesaleSalePrice: vals.wholesaleSalePrice !== undefined ? (vals.wholesaleSalePrice === "" ? null : vals.wholesaleSalePrice) : undefined,
-        cost:               vals.cost               !== undefined ? (vals.cost               === "" ? null : vals.cost)               : undefined,
-        sku:                vals.sku ?? undefined,
-      };
-      // Limpiamos las claves undefined para que el backend reciba solo los campos que el admin tocó
-      Object.keys(payload).forEach((k) => payload[k] === undefined && delete payload[k]);
+      // 01/12/2026: precios, ofertas, costo y SKU también van solo si se cambiaron. Antes:
+      //   const payload = { stock..., stockUnlimited: vals.stockUnlimited, price: ..., salePrice: ..., cost: ..., sku: ... }
+      // mandaba siempre todos los precios de la variante (el comentario decía "solo los que el admin
+      // tocó", pero ninguno era undefined) y pisaba lo cambiado desde otra PC o revivía una oferta vencida.
+      const payload = changes;
       const res = await variantsApi.updateVariant(variantId, payload);
       // Actualizar en cache local
       setQuickEditVariants((prev) => {
@@ -1052,10 +1181,12 @@ export default function AdminProducts() {
         }
         return updated;
       });
-      // Lo guardado pasa a ser la nueva base del stock de la variante
-      if (res.data?.stock !== undefined) {
-        const saved = String(res.data.stock);
-        setVariantEditValues((prev) => ({ ...prev, [variantId]: { ...prev[variantId], stock: saved, stockBase: saved } }));
+      // Lo guardado pasa a ser lo mostrado y la nueva base de la variante
+      // Antes: solo stock y stockBase = res.data.stock
+      if (res.data) {
+        // 01/12/2026: con `vals` (lo mandado) no se pisa lo que se escribió mientras se guardaba.
+        // Antes: afterQuickSave(prev[variantId], res.data, "variant")
+        setVariantEditValues((prev) => ({ ...prev, [variantId]: afterQuickSave(prev[variantId], res.data, "variant", vals) }));
       }
       toast.success("Variante actualizada");
       toastStockNotice(res.data);
@@ -1296,7 +1427,10 @@ export default function AdminProducts() {
               <div className="flex-1">
                 <p className="text-slate-400 text-xs font-semibold uppercase tracking-widest mb-1">Capital total en stock</p>
                 <p className="text-4xl font-extrabold tracking-tight">
-                  {new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 }).format(capitalTotal)}
+                  {/* Si la lista no se pudo leer no hay capital que mostrar (antes: $ 0, 01/12/2026) */}
+                  {listError
+                    ? "—"
+                    : new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 }).format(capitalTotal)}
                 </p>
               </div>
               <div className="flex flex-col gap-1 text-sm sm:text-right">
@@ -1520,6 +1654,11 @@ export default function AdminProducts() {
               {renderSortGroup("sales")}
 
               {/* Proveedores y categorías: selección múltiple */}
+              {/* 01/12/2026: si la lista de proveedores no se pudo leer, se avisa en vez de mostrar solo
+                  "Sin proveedor asignado" como si no hubiera ninguno */}
+              {suppliersError ? (
+                <LoadErrorRetry compact message="No se pudieron cargar los proveedores" onRetry={fetchSuppliers} />
+              ) : (
               <MultiSelectDropdown
                 label="Proveedores"
                 options={supplierOptions}
@@ -1528,6 +1667,7 @@ export default function AdminProducts() {
                 placeholder="Todos"
                 searchable={supplierOptions.length > 8}
               />
+              )}
 
               <MultiSelectDropdown
                 label="Categorías"
@@ -1569,6 +1709,14 @@ export default function AdminProducts() {
           <div className="flex justify-center py-20">
             <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600" />
           </div>
+        ) : listError ? (
+          // 01/12/2026: antes un error caía en "No hay productos. ¡Crea el primero!" (o, al buscar, dejaba
+          // la lista anterior como si fuera el resultado de la búsqueda nueva)
+          <LoadErrorRetry
+            message="No se pudieron cargar los productos"
+            detail="No es que no haya: el servidor no respondió. El capital de arriba tampoco está calculado."
+            onRetry={() => fetchProducts(search)}
+          />
         ) : products.length === 0 ? (
           <div className="card py-16 text-center text-slate-400">
             No hay productos. ¡Crea el primero!
@@ -1751,20 +1899,27 @@ export default function AdminProducts() {
                       <div className="hidden sm:flex flex-col gap-1">
                         <button
                           onClick={() => openEdit(p)}
-                          className="px-4 py-2 rounded-lg bg-green-500 hover:bg-green-600 text-white text-sm font-semibold transition-colors"
+                          disabled={editOpeningId === p.id}
+                          className="px-4 py-2 rounded-lg bg-green-500 hover:bg-green-600 text-white text-sm font-semibold transition-colors disabled:opacity-60"
                         >
-                          Editar producto
+                          {/* Antes: siempre "Editar producto" (la ficha abría al toque con la fila del listado) */}
+                          {editOpeningId === p.id ? "Abriendo…" : "Editar producto"}
                         </button>
                         {/* "Guardar todo" — solo aparece cuando hay 2+ variantes y la edición rápida está abierta.
                             Guarda el producto Y todas las variantes en un único click. */}
-                        {isQuickOpen && (quickEditVariants[p.id]?.length ?? 0) >= 2 && (
+                        {isQuickOpen && quickEditLoad[p.id] === "ok" && (quickEditVariants[p.id]?.length ?? 0) >= 2 && (
                           <button
                             onClick={async () => {
                               const variants = quickEditVariants[p.id] || [];
-                              // Guarda el producto (precios, costo, etc.) + todas las variantes en paralelo
+                              // Guarda el producto (precios, costo, etc.) + todas las variantes en paralelo.
+                              // 01/12/2026: solo los que tienen cambios (antes se mandaban todos con todos
+                              // sus precios, ver handleVariantQuickSave); si ninguno cambió, se avisa.
+                              const conCambios = variants.filter((v) => variantEditValues[v.id] && Object.keys(quickVariantPayload(variantEditValues[v.id])).length > 0);
+                              const productoCambio = quickEditValues[p.id] && Object.keys(quickProductPayload(quickEditValues[p.id])).length > 0;
+                              if (!productoCambio && conCambios.length === 0) { toast("No hay cambios para guardar", { icon: "ℹ️" }); return; }
                               await Promise.all([
-                                handleQuickSave(p),
-                                ...variants.map((v) => handleVariantQuickSave(v.id)),
+                                handleQuickSave(p, { quiet: true }),
+                                ...conCambios.map((v) => handleVariantQuickSave(v.id, { quiet: true })),
                               ]);
                             }}
                             disabled={isSaving}
@@ -1859,8 +2014,25 @@ export default function AdminProducts() {
                             </tr>
                           </thead>
                           <tbody>
-                            {/* Si tiene variantes activas: una fila por variante */}
-                            {(p._count?.variants ?? 0) > 0 ? (
+                            {/* 01/12/2026: los campos se muestran recién con el producto (y sus variantes)
+                                leído al abrir. Mientras se lee, o si falló, no hay campos: no se puede
+                                guardar algo que no se leyó. Antes: "Cargando variantes..." para siempre si fallaba. */}
+                            {quickEditLoad[p.id] !== "ok" ? (
+                              <tr>
+                                <td colSpan={8} className="px-5 py-4 text-center text-sm">
+                                  {quickEditLoad[p.id] === "error" ? (
+                                    <LoadErrorRetry
+                                      compact
+                                      message={(p._count?.variants ?? 0) > 0 ? "No se pudieron cargar el producto y sus variantes" : "No se pudieron cargar los datos actuales del producto"}
+                                      onRetry={() => loadQuickEdit(p)}
+                                    />
+                                  ) : (
+                                    <span className="text-slate-400">{(p._count?.variants ?? 0) > 0 ? "Cargando variantes..." : "Cargando..."}</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ) : /* Si tiene variantes activas: una fila por variante */
+                            (p._count?.variants ?? 0) > 0 ? (
                               quickEditVariants[p.id]
                                 ? quickEditVariants[p.id].map((v) => {
                                     const vv = variantEditValues[v.id] || {};
@@ -2294,6 +2466,11 @@ export default function AdminProducts() {
             </div>
 
             <form onSubmit={handleSubmit} className="p-6 space-y-4">
+              {/* 01/12/2026: mientras se guarda, los campos quedan deshabilitados. Al terminar, la ficha toma
+                  lo que devolvió el servidor (precios, stock, fotos): lo que se escribiera en el medio se perdía
+                  sin aviso. El fieldset no tiene borde ni margen (preflight); min-w-0 para no ensanchar el modal.
+                  Cierra antes de los botones (Cancelar queda habilitado). */}
+              <fieldset disabled={saving} className="min-w-0 space-y-4">
               {/* Nombre + SKU en la misma fila */}
               <div className="grid grid-cols-[2fr_1fr] gap-3">
                 <div>
@@ -2371,6 +2548,8 @@ export default function AdminProducts() {
                 setForm={setForm}
                 suppliers={suppliers}
                 setSuppliers={setSuppliers}
+                suppliersError={suppliersError}
+                onRetrySuppliers={fetchSuppliers}
               />
 
               {/* Descripción — editor rich text */}
@@ -2913,7 +3092,8 @@ export default function AdminProducts() {
                       <div
                         key={img}
                         // draggable: arrastrar la miniatura para reordenar (desktop).
-                        draggable
+                        // No mientras se guarda (01/12/2026): el orden se pisaba con el de lo guardado. Antes: draggable
+                        draggable={!saving}
                         onDragStart={() => setDragImgIdx(idx)}
                         // preventDefault en dragOver es OBLIGATORIO para que el drop se habilite.
                         onDragOver={(e) => { e.preventDefault(); setDragOverImgIdx(idx); }}
@@ -3147,6 +3327,7 @@ export default function AdminProducts() {
                 </div>
                 </>
               )}
+              </fieldset>
 
               {/* Botones */}
               <div className="flex gap-3 pt-2">
