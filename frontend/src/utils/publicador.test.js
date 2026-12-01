@@ -1,6 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { stepOf, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, withUnit, several, mlSearchLink } from "./publicador.js";
+import { stepOf, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, withUnit, several, mlSearchLink, parseDecimal, showDecimal } from "./publicador.js";
+
+test("precios y medidas con coma o punto (centavos)", () => {
+  assert.equal(parseDecimal("29999,50"), 29999.5);
+  assert.equal(parseDecimal("29.999,50"), 29999.5);
+  assert.equal(parseDecimal("29.999"), 29999);
+  assert.equal(parseDecimal("1.234.567"), 1234567);
+  assert.equal(parseDecimal("29999.5"), 29999.5);
+  assert.equal(parseDecimal("29999."), 29999);
+  assert.equal(parseDecimal("29999,"), 29999, "a mitad de escribir los centavos");
+  assert.equal(parseDecimal("12,345"), 12.35, "hasta 2 decimales");
+  assert.equal(parseDecimal("$ 1.500"), 1500);
+  assert.equal(parseDecimal(""), 0);
+  assert.equal(parseDecimal("abc"), 0);
+  assert.equal(parseDecimal("1,2,3"), 0);
+  assert.equal(showDecimal(29999.5), "29999,5");
+  assert.equal(showDecimal(0), "");
+  assert.equal(parseDecimal(showDecimal(12.75)), 12.75);
+});
 
 test("a qué paso manda cada problema (igual que trastienda)", () => {
   assert.equal(stepOf("Falta verificar: stock real."), "revisar");

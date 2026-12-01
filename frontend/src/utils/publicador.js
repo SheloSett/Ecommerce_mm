@@ -68,6 +68,22 @@ export function withUnit(value, unit) {
   return v ? `${v} ${unit}` : "";
 }
 
+// Un número escrito a mano, como se escribe acá (01/12/2026, el dueño no podía poner centavos):
+// "29999,50" → 29999.5 · "29.999,50" → 29999.5 · "29.999" → 29999 (punto de miles) · "29999.5" → 29999.5 ·
+// "29999," (a mitad de escribir) → 29999. Lo que no se entiende, o negativo, da 0. Hasta 2 decimales.
+export function parseDecimal(text) {
+  let t = String(text ?? "").trim().replace(/[\s$]/g, "");
+  if (!t) return 0;
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "");
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : 0;
+}
+// Y al revés, para mostrarlo en la casilla: 29999.5 → "29999,5"; 0 → "".
+export function showDecimal(n) {
+  return Number(n) ? String(Number(n)).replace(".", ",") : "";
+}
+
 // Valores de una característica de varios valores ("A, B; C").
 export function several(value) {
   return String(value || "").split(/\s*[;\n]\s*|,\s+/).map((p) => p.trim()).filter(Boolean);

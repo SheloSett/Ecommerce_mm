@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom"
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
 import { pubApi, mlApi, categoriesApi } from "../../services/api";
-import { STEPS, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, withUnit, several, mlSearchLink } from "../../utils/publicador";
+import { STEPS, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, several, mlSearchLink, parseDecimal, showDecimal } from "../../utils/publicador";
 import { flattenTree, indentedLabel } from "../../utils/categoryTree";
 import { formatPrice } from "../../utils/formatPrice";
 import { shrink } from "./AdminPublicador";
@@ -34,6 +34,55 @@ const btn = "px-3 py-2 rounded-xl text-sm font-semibold disabled:opacity-50";
 function errorText(err, fallback) {
   return err?.response?.data?.error || fallback;
 }
+// Casilla de plata o de medida: guarda el texto como se escribe ("29999," mientras se tipean los centavos) y
+// manda el número. Antes se convertía en cada tecla y la coma o el punto desaparecían (el dueño, 01/12/2026).
+function DecimalInput({ value, onChange, className }) {
+  const n = Number(value) || 0;
+  const [text, setText] = useState(showDecimal(n));
+  // Si el valor cambia desde afuera (lo cargó Claude, se recargó la ficha), mostrar el nuevo.
+  useEffect(() => { if (parseDecimal(text) !== n) setText(showDecimal(n)); }, [n]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <input inputMode="decimal" value={text} className={className}
+      onChange={(e) => { const t = e.target.value.replace(/[^\d.,]/g, ""); setText(t); onChange(parseDecimal(t)); }} />
+  );
+}
+
+// Una foto en grande, con flechas (también con el teclado) y Esc para cerrar (el dueño tocaba las miniaturas y
+// no pasaba nada, 01/12/2026).
+function Lightbox({ photos, index, onClose }) {
+  const [i, setI] = useState(index);
+  const n = photos.length;
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowLeft") setI((x) => (x - 1 + n) % n);
+      if (e.key === "ArrowRight") setI((x) => (x + 1) % n);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [n, onClose]);
+  const arrow = "absolute top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white/90 text-slate-800 text-2xl font-bold shadow";
+  return (
+    <div className="fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-4" onClick={onClose}>
+      <img src={photos[i]?.url} alt="" className="max-h-[88vh] max-w-full object-contain bg-white rounded-xl" onClick={(e) => e.stopPropagation()} />
+      <div className="absolute top-3 left-4 text-white text-sm">{i + 1} de {n}{photos[i]?.label ? ` · ${photos[i].label}` : ""}</div>
+      <button type="button" onClick={onClose} className="absolute top-2 right-3 w-10 h-10 rounded-full bg-white/90 text-slate-800 text-lg font-bold" title="Cerrar">✕</button>
+      {n > 1 && (
+        <>
+          <button type="button" onClick={(e) => { e.stopPropagation(); setI((x) => (x - 1 + n) % n); }} className={`${arrow} left-3`} title="Anterior">‹</button>
+          <button type="button" onClick={(e) => { e.stopPropagation(); setI((x) => (x + 1) % n); }} className={`${arrow} right-3`} title="Siguiente">›</button>
+        </>
+      )}
+    </div>
+  );
+}
+// La placa de IGWT que va sola al final de cada publicación de Mercado Libre (frontend/public/ml).
+const TRUST_PHOTO = { url: "/ml/confianza-igwt.jpg", label: "placa de IGWT: va sola al final en Mercado Libre" };
+
+// Las características vacías no se mandan.
+function withoutEmpty(data) {
+  return { ...data, attributes: Object.fromEntries(Object.entries(data.attributes || {}).filter(([, v]) => String(v ?? "").trim())) };
+}
 const aiKey = (id) => `ia:${id}`;
 function readAi(id) {
   try { return JSON.parse(sessionStorage.getItem(aiKey(id)) || "null") || {}; } catch { return {}; }
@@ -43,7 +92,7 @@ function writeAi(id, value) {
 }
 
 // ── Paso 1: Fotos ────────────────────────────────────────────────────────────
-function StepFotos({ ficha, form, set, busy, onOrder, onRemove, onAdd, onSplit, onManual, onRead, notes, setNotes, aiAvailable }) {
+function StepFotos({ ficha, form, set, busy, reading, onOrder, onRemove, onAdd, onSplit, onManual, onRead, onZoom, notes, setNotes, aiAvailable }) {
   const skip = new Set(form.skip_photos || []);
   const variants = form.variants || [];
   const photos = ficha.photos;
@@ -79,7 +128,7 @@ function StepFotos({ ficha, form, set, busy, onOrder, onRemove, onAdd, onSplit, 
           {photos.map((p) => (
             <div key={p.id} className="rounded-xl border border-slate-200 overflow-hidden bg-white">
               <div className={`relative aspect-square ${skip.has(p.id) ? "opacity-40" : ""}`}>
-                <img src={p.url} alt="" className="w-full h-full object-contain bg-white" />
+                <img src={p.url} alt="" title="Ver en grande" onClick={() => onZoom(photos.map((x) => ({ url: x.url, label: skip.has(x.id) ? "no se publica" : "" })), photos.indexOf(p))} className="w-full h-full object-contain bg-white cursor-zoom-in" />
                 {cover?.id === p.id && <span className="absolute top-1 left-1 px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-bold">Portada</span>}
                 {skip.has(p.id) && <span className="absolute top-1 left-1 px-2 py-0.5 rounded-full bg-amber-400 text-slate-900 text-[10px] font-bold">No se publica</span>}
               </div>
@@ -115,8 +164,8 @@ function StepFotos({ ficha, form, set, busy, onOrder, onRemove, onAdd, onSplit, 
           <h3 className="font-bold text-slate-800">Colores o medidas</h3>
           <p className="text-xs text-slate-500">Si el mismo producto viene en varios colores o medidas, publicalos juntos: el comprador elige en la misma página. Subí las fotos de todos y separalas acá.</p>
           <div className="flex flex-wrap gap-2">
-            {aiAvailable && photos.length > 1 && <button type="button" disabled={busy} onClick={onSplit} className={`${btn} bg-emerald-500 text-white`}>Separar las fotos por color con Claude</button>}
-            <button type="button" disabled={busy} onClick={onManual} className={`${btn} border border-slate-300 text-slate-700`}>Armar las variantes a mano</button>
+            {aiAvailable && photos.length > 1 && <button type="button" disabled={!!busy || reading} onClick={onSplit} className={`${btn} bg-emerald-500 text-white`}>Separar las fotos por color con Claude</button>}
+            <button type="button" disabled={!!busy || reading} onClick={onManual} className={`${btn} border border-slate-300 text-slate-700`}>Armar las variantes a mano</button>
           </div>
         </div>
       ) : (
@@ -132,7 +181,7 @@ function StepFotos({ ficha, form, set, busy, onOrder, onRemove, onAdd, onSplit, 
           {inAll > 0 && <p className="text-xs text-slate-500">{inAll} foto{inAll === 1 ? "" : "s"} en «Todas»: sale{inAll === 1 ? "" : "n"} en todas las variantes (el envase, una tabla de medidas).</p>}
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => set({ variants: [...variants, { value: "", stock: 0, price: 0, photos: [] }] })} className={`${btn} border border-slate-300 text-slate-700`}>+ Agregar otra</button>
-            {aiAvailable && <button type="button" disabled={busy} onClick={onSplit} className={`${btn} border border-emerald-400 text-emerald-700`}>Volver a separar con Claude</button>}
+            {aiAvailable && <button type="button" disabled={!!busy || reading} onClick={onSplit} className={`${btn} border border-emerald-400 text-emerald-700`}>Volver a separar con Claude</button>}
           </div>
         </div>
       )}
@@ -144,9 +193,10 @@ function StepFotos({ ficha, form, set, busy, onOrder, onRemove, onAdd, onSplit, 
           <label className="block text-xs font-semibold text-slate-600">Contale qué es (opcional, ayuda mucho)
             <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000} className={`${input} mt-1 font-normal`} />
           </label>
-          <button type="button" disabled={busy || !photos.length} onClick={onRead} className={`${btn} bg-emerald-600 text-white`}>
-            {busy === "read" ? "Claude está mirando las fotos. Tarda alrededor de un minuto…" : ficha.data?.title?.startsWith("Producto ") ? "Leer las fotos con Claude" : "Volver a leer las fotos"}
+          <button type="button" disabled={!!busy || reading || !photos.length} onClick={onRead} className={`${btn} bg-emerald-600 text-white`}>
+            {reading ? "Claude está mirando las fotos. Tarda alrededor de un minuto…" : ficha.data?.title?.startsWith("Producto ") ? "Leer las fotos con Claude" : "Volver a leer las fotos"}
           </button>
+          {reading && <p className="text-xs text-slate-600">Mientras tanto podés elegir la portada, ordenar, quitar o apartar fotos («No publicarla»): cuando termine, lo suma a eso.</p>}
         </div>
       )}
     </div>
@@ -187,13 +237,16 @@ function StepDatos({ ficha, form, set, setAttr, cat, ai, similar, busy, onTitles
   const attrs = form.attributes || {};
   const visible = (cat?.attributes || []).filter((a) => a.required || attrs[a.id]);
   const optional = (cat?.attributes || []).filter((a) => !a.required && !attrs[a.id]);
-  const issues = ai.photoIssues || [];
+  // Cada aviso apunta a su foto por id (si se reordenaron, el número es el de ahora; si se quitó, no aparece).
+  const issues = (ai.photoIssues || [])
+    .map((i) => ({ ...i, n: i.id ? ficha.photos.findIndex((p) => p.id === i.id) + 1 : i.photo }))
+    .filter((i) => i.n > 0);
   return (
     <div className="space-y-4">
       {issues.length > 0 && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           <b>Fotos para revisar</b> (Mercado Libre puede sancionarlas):
-          <ul className="list-disc pl-5">{issues.map((i) => <li key={i.photo}>Foto {i.photo}: {i.reason}</li>)}</ul>
+          <ul className="list-disc pl-5">{issues.map((i) => <li key={i.id || i.photo}>Foto {i.n}: {i.reason}</li>)}</ul>
         </div>
       )}
       {similar.length > 0 && (
@@ -318,7 +371,7 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories }) {
       {ch.ml !== false && (
         <div className={card}>
           <h3 className="font-bold text-slate-800">Precio de venta en Mercado Libre</h3>
-          <input inputMode="decimal" value={form.price || ""} onChange={(e) => set({ price: Number(String(e.target.value).replace(",", ".")) || 0 })} className={`${input} max-w-xs`} />
+          <DecimalInput value={form.price} onChange={(price) => set({ price })} className={`${input} max-w-xs`} />
           {fees?.failed && <p className="text-xs text-red-600">No se pudo calcular la comisión de Mercado Libre ahora.</p>}
           {fees && !fees.failed && (
             <div className="text-sm text-slate-700 space-y-0.5">
@@ -352,7 +405,7 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories }) {
                   <input inputMode="numeric" value={v.stock || ""} onChange={(e) => setVariant(i, { stock: parseInt(e.target.value, 10) || 0 })} className={`${input} mt-1 font-normal`} />
                 </label>
                 <label className="text-xs font-semibold text-slate-600">{v.value || `Variante ${i + 1}`} · precio (vacío: el de arriba)
-                  <input inputMode="decimal" value={v.price || ""} onChange={(e) => setVariant(i, { price: Number(String(e.target.value).replace(",", ".")) || 0 })} className={`${input} mt-1 font-normal`} />
+                  <DecimalInput value={v.price} onChange={(price) => setVariant(i, { price })} className={`${input} mt-1 font-normal`} />
                 </label>
               </div>
             ))}
@@ -369,7 +422,7 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories }) {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {PKG.map(([field, label, unit]) => (
             <label key={field} className="text-xs font-semibold text-slate-600">{label} ({unit})
-              <input inputMode="decimal" value={measure(attrs[field], unit)} onChange={(e) => setAttr(field, withUnit(e.target.value, unit))} className={`${input} mt-1 font-normal`} />
+              <DecimalInput value={measure(attrs[field], unit)} onChange={(n) => setAttr(field, n > 0 ? `${n} ${unit}` : "")} className={`${input} mt-1 font-normal`} />
             </label>
           ))}
         </div>
@@ -386,16 +439,16 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories }) {
           <h3 className="font-bold text-slate-800">En la web</h3>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <label className="text-xs font-semibold text-slate-600">Costo *
-              <input inputMode="decimal" value={w.cost || ""} onChange={(e) => setWeb({ cost: Number(String(e.target.value).replace(",", ".")) || 0 })} className={`${input} mt-1 font-normal bg-white`} />
+              <DecimalInput value={w.cost} onChange={(cost) => setWeb({ cost })} className={`${input} mt-1 font-normal bg-white`} />
             </label>
             {w.visibility !== "MAYORISTA" && (
               <label className="text-xs font-semibold text-slate-600">Precio minorista *
-                <input inputMode="decimal" value={w.price || ""} onChange={(e) => setWeb({ price: Number(String(e.target.value).replace(",", ".")) || 0 })} className={`${input} mt-1 font-normal bg-white`} />
+                <DecimalInput value={w.price} onChange={(price) => setWeb({ price })} className={`${input} mt-1 font-normal bg-white`} />
               </label>
             )}
             {w.visibility !== "MINORISTA" && (
               <label className="text-xs font-semibold text-slate-600">Precio mayorista *
-                <input inputMode="decimal" value={w.wholesalePrice || ""} onChange={(e) => setWeb({ wholesalePrice: Number(String(e.target.value).replace(",", ".")) || 0 })} className={`${input} mt-1 font-normal bg-white`} />
+                <DecimalInput value={w.wholesalePrice} onChange={(wholesalePrice) => setWeb({ wholesalePrice })} className={`${input} mt-1 font-normal bg-white`} />
               </label>
             )}
             <label className="text-xs font-semibold text-slate-600">Quién lo ve
@@ -421,9 +474,13 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories }) {
 }
 
 // ── Paso 4: Revisar y publicar ───────────────────────────────────────────────
-function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, busy }) {
+function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, onZoom, busy }) {
   const skip = new Set(form.skip_photos || []);
   const shown = ficha.photos.filter((p) => !skip.has(p.id));
+  // Las fotos como van a salir: las que se publican y, si va a Mercado Libre, la placa de IGWT al final.
+  const gallery = [...shown.map((p) => ({ url: p.url })), ...(form.channels?.ml !== false && shown.length ? [TRUST_PHOTO] : [])];
+  const [sel, setSel] = useState(0);
+  const cur = Math.min(sel, Math.max(0, gallery.length - 1));
   const pending = ficha.problems.filter((p) => !p.toLowerCase().startsWith("falta verificar"));
   const byStep = problemsByStep(pending);
   const result = ficha.result;
@@ -470,8 +527,19 @@ function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, busy }) {
         <h3 className="font-bold text-slate-800">Así se va a ver</h3>
         <div className="grid sm:grid-cols-2 gap-4">
           <div>
-            {shown[0] ? <img src={shown[0].url} alt="" className="w-full aspect-square object-contain rounded-xl border border-slate-200 bg-white" /> : <div className="aspect-square rounded-xl bg-slate-100" />}
-            <div className="flex gap-1 mt-2 overflow-x-auto">{shown.slice(1).map((p) => <img key={p.id} src={p.url} alt="" className="w-12 h-12 object-cover rounded border border-slate-200" />)}</div>
+            {gallery[cur]
+              ? <button type="button" onClick={() => onZoom(gallery, cur)} className="block w-full cursor-zoom-in" title="Ver en grande">
+                  <img src={gallery[cur].url} alt="" className="w-full aspect-square object-contain rounded-xl border border-slate-200 bg-white" />
+                </button>
+              : <div className="aspect-square rounded-xl bg-slate-100" />}
+            <div className="flex gap-1.5 mt-2 overflow-x-auto pb-1">
+              {gallery.map((p, k) => (
+                <button key={p.url} type="button" title={p.label || `Foto ${k + 1}`} onMouseEnter={() => setSel(k)} onClick={() => setSel(k)}
+                  className={`shrink-0 rounded border-2 ${k === cur ? "border-blue-500" : "border-transparent"}`}>
+                  <img src={p.url} alt="" className="w-12 h-12 object-cover rounded" />
+                </button>
+              ))}
+            </div>
           </div>
           <div className="space-y-1 text-sm">
             <div className="text-xs text-slate-500">{form.attributes?.ITEM_CONDITION || "Nuevo"} · {form.stock} disponibles</div>
@@ -573,6 +641,34 @@ function PublishModal({ preview, busy, onConfirm, onClose }) {
   );
 }
 
+// Lo que salió al publicar, con los links.
+function DoneModal({ result, sku, onClose }) {
+  const items = result.items || [];
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-start sm:items-center justify-center p-3" onClick={onClose}>
+      <div className="w-full max-w-lg bg-white rounded-2xl shadow-xl p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
+        <h3 className="font-bold text-slate-800">{result.ok ? "✅ Publicado" : "⚠ Hay que revisar"}</h3>
+        {result.message && <p className="text-sm text-slate-700">{result.message}</p>}
+        {items.map((it) => (
+          <div key={it.itemId} className="rounded-xl bg-yellow-50 border border-yellow-200 p-3 text-sm">
+            <b>🤝 Mercado Libre{it.value ? ` «${it.value}»` : ""}:</b>{" "}
+            {it.permalink ? <a href={it.permalink} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline break-all">{it.permalink}</a> : it.itemId}
+            <div className="text-xs text-slate-600">{it.itemId}{it.active ? " · comparte stock con la web" : it.linked ? " · vinculada (falta activar el stock compartido)" : " · sin vincular"}</div>
+          </div>
+        ))}
+        {(result.alreadyInMl || []).map((a) => <div key={a.sku} className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm">Mercado Libre{a.value ? ` «${a.value}»` : ""}: ya estaba ({a.itemIds.join(", ")}), no se publicó otra vez.</div>)}
+        {result.productId && (
+          <div className="rounded-xl bg-blue-50 border border-blue-200 p-3 text-sm">
+            <b>🌐 La web:</b> <Link to={`/admin/productos?search=${encodeURIComponent(sku)}`} className="text-blue-700 underline">ver el producto</Link>
+          </div>
+        )}
+        {(result.warnings || []).length > 0 && <ul className="text-xs text-amber-900 list-disc pl-5">{result.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+        <div className="text-right"><button type="button" onClick={onClose} className={`${btn} bg-emerald-600 text-white`}>Listo</button></div>
+      </div>
+    </div>
+  );
+}
+
 export default function AdminPublicadorFicha() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -591,7 +687,16 @@ export default function AdminPublicadorFicha() {
   const [catOpen, setCatOpen] = useState(false);
   const [preview, setPreview] = useState(null);
   const [webCategories, setWebCategories] = useState([]);
+  // Claude leyendo las fotos: aparte de `busy`, para que mientras lee se puedan seguir ordenando, quitando,
+  // apartando o agregando fotos (pedido del dueño, 01/12/2026).
+  const [reading, setReading] = useState(false);
+  const [done, setDone] = useState(null); // lo que devolvió publicar, para la ventana con los links
+  const [zoom, setZoom] = useState(null); // { photos: [{ url, label }], index }: la foto en grande
+  const onZoom = useCallback((photos, index) => setZoom({ photos, index }), []);
+  const closeZoom = useCallback(() => setZoom(null), []);
   const autoDone = useRef(false);
+  const live = useRef({});
+  live.current = { ficha, form, step, busy };
   const aiAvailable = true;
 
   const apply = useCallback((f) => {
@@ -624,10 +729,8 @@ export default function AdminPublicadorFicha() {
   const save = async (data = form) => {
     if (!dirty && data === form) return ficha;
     if (!String(data.title || "").trim()) { toast.error("Poné un título antes de seguir."); return null; }
-    const clean = { ...data };
-    clean.attributes = Object.fromEntries(Object.entries(data.attributes || {}).filter(([, v]) => String(v ?? "").trim()));
     try {
-      const f = (await pubApi.save(id, clean, ficha.version)).data.ficha;
+      const f = (await pubApi.save(id, withoutEmpty(data), ficha.version)).data.ficha;
       apply(f);
       return f;
     } catch (err) {
@@ -638,6 +741,7 @@ export default function AdminPublicadorFicha() {
 
   const go = async (next) => {
     if (!ficha) return;
+    if (reading) { toast("Esperá a que Claude termine de leer las fotos: va a cargar los datos de la ficha."); return; }
     const locked = ["published", "partial", "uncertain", "publishing"].includes(ficha.state);
     if (!locked && dirty && !(await save())) return;
     setStep(next);
@@ -727,47 +831,68 @@ export default function AdminPublicadorFicha() {
   };
   const onManual = () => set({ variants: [{ value: "", stock: 0, price: 0, photos: [] }, { value: "", stock: 0, price: 0, photos: [] }], variant_attribute: "COLOR" });
 
-  // Leer las fotos con Claude y cargar la ficha (read de trastienda)
+  // Leer las fotos con Claude y cargar la ficha (read de trastienda). Mientras lee se pueden seguir tocando las
+  // fotos: al terminar, lo de Claude se suma a lo ÚLTIMO (la ficha y el formulario de ese momento, con lo que se
+  // ordenó, quitó o apartó), no a la ficha de cuando empezó (eso daba "otra persona guardó" y se perdía todo).
   const onRead = async (noteText = notes) => {
+    if (reading) return;
     const f = await withSaved();
     if (!f) return;
-    setBusy("read");
+    setReading(true);
     try {
       const r = (await pubApi.aiDraft(id, noteText)).data;
-      const pkg = {};
-      for (const [field] of PKG) if (r.package?.[field] && !f.data.attributes?.[field]) pkg[field] = r.package[field].value;
-      const prev = new Map((f.data.variants || []).map((v) => [v.value.toLowerCase(), v]));
-      const next = {
-        ...f.data,
-        title: r.title,
-        description: r.description,
-        category: r.category?.id || r.categories?.[0]?.id || f.data.category,
-        attributes: { ...f.data.attributes, ...r.attributes, ...pkg },
-        skip_photos: [...new Set([...(f.data.skip_photos || []), ...(r.paperPhotos || [])])],
+      const atStart = f.photos.map((p) => p.id); // "Foto 2" de Claude es la 2 de este orden
+      const merge = (fresh, base) => {
+        const alive = new Set(fresh.photos.map((p) => p.id));
+        const keep = (ids) => (ids || []).filter((x) => alive.has(x)); // las que se quitaron mientras leía, no
+        const pkg = {};
+        for (const [field] of PKG) if (r.package?.[field] && !base.attributes?.[field]) pkg[field] = r.package[field].value;
+        const prev = new Map((base.variants || []).map((v) => [v.value.toLowerCase(), v]));
+        const next = {
+          ...base,
+          title: r.title,
+          description: r.description,
+          category: r.category?.id || r.categories?.[0]?.id || base.category,
+          attributes: { ...base.attributes, ...r.attributes, ...pkg },
+          skip_photos: [...new Set([...keep(base.skip_photos), ...keep(r.paperPhotos)])],
+        };
+        if (r.variants?.length > 1) {
+          next.variants = r.variants.map((v) => ({ value: v.value, stock: prev.get(v.value.toLowerCase())?.stock || 0, price: prev.get(v.value.toLowerCase())?.price || 0, photos: keep(v.photos) }));
+          next.variant_attribute = "COLOR";
+        } else if (!base.stock && r.stock) {
+          next.stock = r.stock;
+        }
+        return next;
       };
-      if (r.variants?.length > 1) {
-        next.variants = r.variants.map((v) => ({ value: v.value, stock: prev.get(v.value.toLowerCase())?.stock || 0, price: prev.get(v.value.toLowerCase())?.price || 0, photos: v.photos }));
-        next.variant_attribute = "COLOR";
-      } else if (!f.data.stock && r.stock) {
-        next.stock = r.stock;
-      }
-      const extra = { doubts: r.doubts, photoIssues: r.photoIssues, categories: r.categories, query: r.query, paperText: r.paperText, package: r.package, stock: r.stock, confidence: r.confidence };
+      const photoIssues = (r.photoIssues || []).map((i) => ({ id: atStart[i.photo - 1], reason: i.reason })).filter((i) => i.id);
+      const extra = { doubts: r.doubts, photoIssues, categories: r.categories, query: r.query, paperText: r.paperText, package: r.package, stock: r.stock, confidence: r.confidence };
       writeAi(id, extra);
       setAi(extra);
+
+      // Si justo se está guardando un cambio de fotos, esperar a que termine (hasta 2 minutos).
+      for (let i = 0; i < 800 && live.current.busy; i++) await new Promise((ok) => setTimeout(ok, 150));
+      let saved = null;
+      for (let attempt = 0; attempt < 2 && !saved; attempt++) {
+        // 1.º: lo que hay en pantalla. 2.º (si otro guardó en el medio): la ficha recién pedida al servidor.
+        const cur = attempt === 0 ? live.current.ficha : (await pubApi.get(id)).data.ficha;
+        const base = attempt === 0 ? live.current.form : cur.data;
+        try {
+          saved = (await pubApi.save(id, withoutEmpty(merge(cur, base)), cur.version)).data.ficha;
+        } catch (err) {
+          if (err?.response?.status !== 409 || attempt === 1) { toast.error(errorText(err, "No se pudo guardar lo que leyó Claude: volvé a leer las fotos."), { duration: 8000 }); break; }
+        }
+      }
+      if (!saved) return;
+      apply(saved);
       let msg = `Ficha armada con ${r.photosRead} foto${r.photosRead === 1 ? "" : "s"}.`;
       if (r.mlError) msg += " No se pudo consultar Mercado Libre: elegí la categoría a mano.";
       if (r.doubts?.length) msg += ` Dejó ${r.doubts.length} duda${r.doubts.length === 1 ? "" : "s"} para revisar.`;
       toast.success(msg, { duration: 7000 });
-      setDirty(true);
-      setForm(next);
-      const saved = await (async () => {
-        try { const s = (await pubApi.save(id, next, f.version)).data.ficha; apply(s); return s; } catch (err) { toast.error(errorText(err, "No se pudo guardar")); return null; }
-      })();
-      if (saved) setStep(r.variants?.length > 1 ? "fotos" : "datos");
+      if (live.current.step === "fotos") setStep(r.variants?.length > 1 ? "fotos" : "datos");
     } catch (err) {
       toast.error(errorText(err, "Claude no pudo leer las fotos"), { duration: 8000 });
     } finally {
-      setBusy("");
+      setReading(false);
     }
   };
 
@@ -814,9 +939,12 @@ export default function AdminPublicadorFicha() {
       const r = (await pubApi.publish(id, ficha.version)).data;
       setPreview(null);
       if (r.ok) toast.success(r.message || "¡Publicado!", { duration: 8000 });
-      else toast.error(r.message || "No se pudo publicar todo: revisá abajo", { duration: 10000 });
+      else toast.error(r.message || "No se pudo publicar todo: revisá arriba", { duration: 10000 });
       await load();
       setStep("revisar");
+      // El resultado con los links, a la vista (el dueño publicó y "no me dio el link": estaba arriba de todo).
+      setDone(r);
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       const problems = err?.response?.data?.problems;
       toast.error(problems?.length ? problems.join(" · ") : errorText(err, "No se pudo publicar"), { duration: 10000 });
@@ -855,21 +983,23 @@ export default function AdminPublicadorFicha() {
 
         {locked && step !== "revisar" && <p className="rounded-xl bg-slate-100 p-3 text-sm text-slate-600">Esta ficha ya se publicó: se puede mirar pero no cambiar. Los cambios se hacen desde el producto en la web o en Mercado Libre.</p>}
         <fieldset disabled={locked} className="min-w-0">
-          {step === "fotos" && <StepFotos ficha={ficha} form={form} set={set} busy={busy} onOrder={onOrder} onRemove={onRemove} onAdd={onAdd} onSplit={onSplit} onManual={onManual} onRead={() => onRead()} notes={notes} setNotes={setNotes} aiAvailable={aiAvailable} />}
+          {step === "fotos" && <StepFotos ficha={ficha} form={form} set={set} busy={busy} reading={reading} onOrder={onOrder} onRemove={onRemove} onAdd={onAdd} onSplit={onSplit} onManual={onManual} onRead={() => onRead()} onZoom={onZoom} notes={notes} setNotes={setNotes} aiAvailable={aiAvailable} />}
           {step === "datos" && <StepDatos ficha={ficha} form={form} set={set} setAttr={setAttr} cat={cat} ai={ai} similar={similar} busy={busy} onTitles={onTitles} titles={titles} onCategory={() => setCatOpen(true)} />}
           {step === "precio" && <StepPrecio ficha={ficha} form={form} set={set} setAttr={setAttr} ai={ai} fees={fees} webCategories={webCategories} />}
         </fieldset>
-        {step === "revisar" && <StepRevisar ficha={ficha} form={form} cat={cat} onCheck={onCheck} onGo={go} onPublish={onPublish} busy={busy} />}
+        {step === "revisar" && <StepRevisar ficha={ficha} form={form} cat={cat} onCheck={onCheck} onGo={go} onPublish={onPublish} onZoom={onZoom} busy={busy} />}
 
         <div className="fixed bottom-0 inset-x-0 lg:left-64 bg-white/95 border-t border-slate-200 p-3 flex items-center justify-between gap-2 z-30">
-          <button type="button" disabled={idx === 0} onClick={() => go(STEPS[idx - 1].id)} className={`${btn} border border-slate-300 text-slate-700`}>‹ Atrás</button>
+          <button type="button" disabled={idx === 0 || reading} onClick={() => go(STEPS[idx - 1].id)} className={`${btn} border border-slate-300 text-slate-700`}>‹ Atrás</button>
           <span className={`text-xs font-semibold px-2 py-1 rounded-full ${ficha.state === "published" ? "bg-emerald-100 text-emerald-800" : ["partial", "uncertain"].includes(ficha.state) ? "bg-red-100 text-red-700" : !ficha.problems.length ? "bg-blue-100 text-blue-800" : "bg-amber-100 text-amber-800"}`}>{estadoText(ficha.state, ficha.problems.length)}{dirty && !locked ? " · sin guardar" : ""}</span>
           {idx < STEPS.length - 1
-            ? <button type="button" disabled={!!busy} onClick={() => go(STEPS[idx + 1].id)} className={`${btn} bg-emerald-500 text-white`}>{locked ? "Siguiente ›" : "Guardar y seguir ›"}</button>
+            ? <button type="button" disabled={!!busy || reading} onClick={() => go(STEPS[idx + 1].id)} className={`${btn} bg-emerald-500 text-white`}>{reading ? "Claude está leyendo…" : locked ? "Siguiente ›" : "Guardar y seguir ›"}</button>
             : <span />}
         </div>
       </div>
       {catOpen && <CategoryModal initialQuery={ai.query || (form.title.startsWith("Producto ") ? "" : form.title)}alternatives={ai.categories || []} current={form.category} onPick={onPickCategory} onClose={() => setCatOpen(false)} />}
+      {done && <DoneModal result={done} sku={ficha.sku} onClose={() => setDone(null)} />}
+      {zoom && <Lightbox photos={zoom.photos} index={zoom.index} onClose={closeZoom} />}
       {preview && <PublishModal preview={preview} busy={busy === "publish"} onConfirm={onConfirm} onClose={() => setPreview(null)} />}
     </AdminLayout>
   );
