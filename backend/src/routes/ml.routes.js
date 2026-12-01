@@ -29,6 +29,7 @@ router.post("/pools/:id/check",      authMiddleware, adminMiddleware, requireAny
 
 // En la página y no en Mercado Libre (los vínculos se hacen con /pools/:id/link)
 router.get("/missing",                       authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.listMissing);
+router.get("/missing/:productId",              authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.missingOne);
 router.post("/missing/ai",                   authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.startAiSearch);
 router.post("/missing/:productId/skip",      authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.skipProduct);
 router.post("/missing/:productId/dismiss",   authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.dismissMatch);

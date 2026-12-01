@@ -418,3 +418,39 @@ describe("panel", () => {
     assert.equal(bad.status, 400);
   });
 });
+
+// 01/12/2026: "Publicar en Mercado Libre" desde la ficha recién creada o el listado de productos
+describe("un solo producto (publicar desde la ficha o el listado)", () => {
+  beforeEach(reset);
+
+  test("trae sus candidatos, igual que la lista", async () => {
+    product({ id: 1, name: "Parlante Portatil", sku: "PX-200" });
+    const a = listing({ title: "Parlante Bluetooth Resistente Al Agua", sku: "px200" });
+    const r = await mlMissing.missingOne(1);
+    assert.equal(r.ok, true);
+    assert.equal(r.product.productId, 1);
+    assert.deepEqual(r.product.candidates.map((c) => c.poolId), [a]);
+  });
+
+  test("si ya está vinculado, avisa que ya está en Mercado Libre", async () => {
+    product({ id: 1, name: "Cargador 20W", stock: 5 });
+    listing({ title: "Cargador 20W Original", unit: { productId: 1 } });
+    const r = await mlMissing.missingOne(1);
+    assert.deepEqual([r.ok, r.onMl], [true, true]);
+  });
+
+  test("también los ocultos en la página (un producto solo para Mercado Libre se crea oculto)", async () => {
+    product({ id: 3, name: "Mouse Solo ML", hiddenByAdmin: true, stock: 2 });
+    const r = await mlMissing.missingOne(3);
+    assert.equal(r.ok, true);
+    assert.equal(r.product.productId, 3);
+  });
+
+  test("marcado como 'No va' aparece igual, con la marca; inválido o inexistente da error", async () => {
+    product({ id: 4, name: "Tarjeta de Regalo" });
+    db.mlProductNote.push({ productId: 4, skip: true, skipBy: "Dueño", dismissed: [] });
+    assert.equal((await mlMissing.missingOne(4)).product.skipped, true);
+    assert.equal((await mlMissing.missingOne("abc")).ok, false);
+    assert.equal((await mlMissing.missingOne(999)).status, 404);
+  });
+});

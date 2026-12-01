@@ -156,6 +156,8 @@ const peekPool     = wrap((req) => mlPools.peekPool(req.params.id));
 const listMissing  = wrap(async () => ({ ok: true, ...(await mlMissing.listMissing()), ai: mlMatchAi.aiStatus() }));
 const skipProduct  = wrap((req) => mlMissing.setSkip(req.params.productId, req.body?.skip === true, actorOf(req.user)));
 const dismissMatch = wrap((req) => mlMissing.dismiss(req.params.productId, req.body?.poolId));
+// Un solo producto: "Publicar en Mercado Libre" desde la ficha nueva o el listado (01/12/2026)
+const missingOne   = wrap((req) => mlMissing.missingOne(req.params.productId));
 
 // La búsqueda con IA corre en segundo plano (puede tardar minutos): el panel mira el avance en /missing.
 function startAiSearch(req, res) {
@@ -239,7 +241,7 @@ function webhook(req, res) {
 module.exports = {
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,
-  listMissing, skipProduct, dismissMatch, startAiSearch,
+  listMissing, missingOne, skipProduct, dismissMatch, startAiSearch,
   publishDraft, publishFees, publishCats, publishItem,
   webhook, webhookGate, handleNotification, tokenMatches,
 };

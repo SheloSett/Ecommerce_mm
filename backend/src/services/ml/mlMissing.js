@@ -136,15 +136,53 @@ function candidatesFor(product, variants, note, open, linkedKeys = new Set()) {
   return found.filter((c) => c.by !== "titulo" || byTitle.includes(c)).slice(0, MAX_CANDIDATES).map(({ rank, ...c }) => c);
 }
 
+const PRODUCT_SELECT = {
+  id: true, name: true, sku: true, description: true, images: true, active: true, visibility: true,
+  stock: true, stockUnlimited: true,
+  variants: { select: { id: true, sku: true, stock: true, stockUnlimited: true, combination: true, active: true } },
+};
+
 async function loadProducts() {
-  return prisma.product.findMany({
-    where: { hiddenByAdmin: false },
-    select: {
-      id: true, name: true, sku: true, description: true, images: true, active: true, visibility: true,
-      stock: true, stockUnlimited: true,
-      variants: { select: { id: true, sku: true, stock: true, stockUnlimited: true, combination: true, active: true } },
-    },
-  });
+  return prisma.product.findMany({ where: { hiddenByAdmin: false }, select: PRODUCT_SELECT });
+}
+
+// La fila de un producto para la lista (o null si todas sus unidades ya tienen publicación vinculada).
+function missingEntry(p, note, open, linkedKeys) {
+  const variants = (p.variants || []).filter((v) => v.active !== false);
+  const units = variants.length ? variants.map((v) => unitKey(p.id, v.id)) : [unitKey(p.id, null)];
+  const linked = units.filter((k) => linkedKeys.has(k)).length;
+  if (linked === units.length) return null;
+  const qty = variants.length ? variants.reduce((s, v) => s + (v.stock || 0), 0) : p.stock;
+  const unlimited = variants.length ? variants.some((v) => v.stockUnlimited) : !!p.stockUnlimited;
+  return {
+    productId: p.id, name: p.name, sku: p.sku || null, image: firstImage(p.images),
+    active: p.active !== false, visibility: p.visibility || "AMBOS", qty, stockUnlimited: unlimited,
+    variants: variants.map((v) => ({
+      id: v.id, name: comboText(v) || `Variante #${v.id}`, sku: v.sku || null, qty: v.stock, stockUnlimited: !!v.stockUnlimited,
+      linked: linkedKeys.has(unitKey(p.id, v.id)),
+    })),
+    linkedUnits: linked, totalUnits: units.length,
+    candidates: candidatesFor(p, variants, note, open, linkedKeys),
+    aiCheckedAt: note?.aiCheckedAt || null,
+  };
+}
+
+/**
+ * Un solo producto, para "Publicar en Mercado Libre" desde la ficha recién creada o el listado de
+ * productos (01/12/2026, pedido del dueño: crearlo una vez y publicarlo en la web y en Mercado Libre; si ya
+ * está en Mercado Libre, vincularlo en vez de publicar otro). Incluye los ocultos en la página: un producto
+ * solo para Mercado Libre se crea oculto. Devuelve { ok, product } (la misma fila de listMissing, con sus
+ * candidatos) o { ok, onMl: true } si todas sus unidades ya tienen publicación vinculada.
+ */
+async function missingOne(productId) {
+  const id = typeof productId === "number" ? productId : parseInt(productId, 10);
+  if (!Number.isInteger(id) || id <= 0) return { ok: false, error: "Producto inválido" };
+  const p = await prisma.product.findUnique({ where: { id }, select: PRODUCT_SELECT });
+  if (!p) return { ok: false, error: "No existe ese producto", status: 404 };
+  const [note, { open, linkedKeys }] = await Promise.all([prisma.mlProductNote.findFirst({ where: { productId: id } }), openPools()]);
+  const entry = missingEntry(p, note, open, linkedKeys);
+  if (!entry) return { ok: true, onMl: true, name: p.name };
+  return { ok: true, product: { ...entry, skipped: !!note?.skip } };
 }
 
 /**
@@ -157,26 +195,13 @@ async function listMissing() {
   const missing = [];
   const skipped = [];
   let onMl = 0;
+  // Antes la fila se armaba acá; ahora la arma missingEntry (la usa también missingOne).
   for (const p of products) {
-    const variants = (p.variants || []).filter((v) => v.active !== false);
-    const units = variants.length ? variants.map((v) => unitKey(p.id, v.id)) : [unitKey(p.id, null)];
-    const linked = units.filter((k) => linkedKeys.has(k)).length;
-    if (linked === units.length) { onMl++; continue; }
     const note = noteBy.get(p.id);
+    const entry = missingEntry(p, note, open, linkedKeys);
+    if (!entry) { onMl++; continue; }
     if (note?.skip) { skipped.push({ productId: p.id, name: p.name, skipBy: note.skipBy || null }); continue; }
-    const qty = variants.length ? variants.reduce((s, v) => s + (v.stock || 0), 0) : p.stock;
-    const unlimited = variants.length ? variants.some((v) => v.stockUnlimited) : !!p.stockUnlimited;
-    missing.push({
-      productId: p.id, name: p.name, sku: p.sku || null, image: firstImage(p.images),
-      active: p.active !== false, visibility: p.visibility || "AMBOS", qty, stockUnlimited: unlimited,
-      variants: variants.map((v) => ({
-        id: v.id, name: comboText(v) || `Variante #${v.id}`, sku: v.sku || null, qty: v.stock, stockUnlimited: !!v.stockUnlimited,
-        linked: linkedKeys.has(unitKey(p.id, v.id)),
-      })),
-      linkedUnits: linked, totalUnits: units.length,
-      candidates: candidatesFor(p, variants, note, open, linkedKeys),
-      aiCheckedAt: note?.aiCheckedAt || null,
-    });
+    missing.push(entry);
   }
   const stockOf = (m) => (m.stockUnlimited ? Infinity : m.qty);
   missing.sort((a, b) => (b.candidates.length > 0) - (a.candidates.length > 0) || stockOf(b) - stockOf(a) || a.name.localeCompare(b.name, "es"));
@@ -257,4 +282,4 @@ async function dismiss(productIdRaw, poolIdRaw) {
   return { ok: true };
 }
 
-module.exports = { listMissing, forAiSearch, saveAiHints, setSkip, dismiss, titleScore, tokensOf, skuMatches, guessVariant };
+module.exports = { listMissing, missingOne, forAiSearch, saveAiHints, setSkip, dismiss, titleScore, tokensOf, skuMatches, guessVariant };

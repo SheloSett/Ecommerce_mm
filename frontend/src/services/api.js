@@ -145,6 +145,7 @@ export const mlApi = {
   check:       (id) => api.post(`/ml/pools/${id}/check`),
   // En la página y no en Mercado Libre
   missing:      () => api.get("/ml/missing", { timeout: 30000 }),
+  missingOne:   (productId) => api.get(`/ml/missing/${productId}`, { timeout: 30000 }),
   missingAi:    () => api.post("/ml/missing/ai"),
   skipProduct:  (productId, skip) => api.post(`/ml/missing/${productId}/skip`, { skip }),
   dismissMatch: (productId, poolId) => api.post(`/ml/missing/${productId}/dismiss`, { poolId }),

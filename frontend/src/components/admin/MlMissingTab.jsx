@@ -71,7 +71,8 @@ function Candidate({ product, c, busy, onLink, onDismiss }) {
   );
 }
 
-function ProductCard({ p, busy, canPublish, onLink, onDismiss, onSkip, onPublish }) {
+// Exportada: la usa también MlPublishLauncher (publicar desde la ficha o el listado, 01/12/2026).
+export function ProductCard({ p, busy, canPublish, onLink, onDismiss, onSkip, onPublish }) {
   const pendingVariants = p.variants.filter((v) => !v.linked);
   return (
     <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">

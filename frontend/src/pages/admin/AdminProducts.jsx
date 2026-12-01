@@ -7,6 +7,7 @@ import toast from "react-hot-toast";
 import RichTextEditor from "../../components/RichTextEditor";
 import ProductVariantsEditor from "../../components/admin/ProductVariantsEditor";
 import StockHistoryModal from "../../components/admin/StockHistoryModal";
+import MlPublishLauncher from "../../components/admin/MlPublishLauncher";
 import TierEditor from "../../components/admin/TierEditor";
 import WarehouseSupplierFields from "../../components/admin/WarehouseSupplierFields";
 // Las categorías ya no están topeadas en dos niveles: aplanar el árbol y armar el breadcrumb
@@ -323,6 +324,8 @@ export default function AdminProducts() {
   const [openMenuId, setOpenMenuId] = useState(null);
   // Producto del que se está mirando el historial de stock (null = ventana cerrada)
   const [historyProduct, setHistoryProduct] = useState(null);
+  // Producto con la ventana "Publicar en Mercado Libre" abierta (01/12/2026)
+  const [mlProduct, setMlProduct] = useState(null);
 
   const fileInputRef = useRef();
   const videoInputRef = useRef();
@@ -1797,6 +1800,12 @@ export default function AdminProducts() {
                               📋 Historial de stock
                             </button>
                             <button
+                              onClick={() => { setMlProduct(p); setOpenMenuId(null); }}
+                              className="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-50"
+                            >
+                              🤝 Publicar en Mercado Libre
+                            </button>
+                            <button
                               onClick={() => handleDelete(p)}
                               className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50"
                             >
@@ -3166,6 +3175,7 @@ export default function AdminProducts() {
         </div>
       )}
 
+      {mlProduct && <MlPublishLauncher productId={mlProduct.id} name={mlProduct.name} onClose={() => setMlProduct(null)} />}
       {historyProduct && (
         <StockHistoryModal product={historyProduct} onClose={() => setHistoryProduct(null)} />
       )}

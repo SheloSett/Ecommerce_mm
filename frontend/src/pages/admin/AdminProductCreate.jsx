@@ -11,6 +11,7 @@ import WarehouseSupplierFields from "../../components/admin/WarehouseSupplierFie
 // Aplanado recursivo del árbol de categorías (ya no está topeado en dos niveles).
 import { flattenTree, indentedLabel } from "../../utils/categoryTree";
 import CostoSobrePrecioAviso from "../../components/admin/CostoSobrePrecioAviso";
+import MlPublishLauncher from "../../components/admin/MlPublishLauncher";
 // Recuadro "Cómo se ve en la tienda" con la miniatura de la tarjeta (debajo de los tildes)
 import HighlightPreviewBox, { previewFromForm } from "../../components/admin/HighlightPreview";
 
@@ -72,6 +73,7 @@ export default function AdminProductCreate() {
   const [newVideos, setNewVideos] = useState([]);
   const [saving, setSaving] = useState(false);
   const [savedProduct, setSavedProduct] = useState(null);
+  const [mlOpen, setMlOpen] = useState(false); // "Publicar también en Mercado Libre" (01/12/2026)
   const fileInputRef = useRef();
   const videoInputRef = useRef();
   const priceBeforeEditRef = useRef({});
@@ -349,6 +351,7 @@ export default function AdminProductCreate() {
   // Reinicia el formulario para cargar OTRO producto sin volver al listado.
   const startNewProduct = () => {
     setSavedProduct(null);
+    setMlOpen(false);
     setForm(EMPTY_FORM);
     setNewImages([]);
     setAiImages([]);
@@ -393,6 +396,19 @@ export default function AdminProductCreate() {
               </button>
             </div>
           </div>
+          {/* Publicar también en Mercado Libre (01/12/2026, pedido del dueño: crearlo una vez y que salga en
+              la web y en Mercado Libre). Primero se fija si ya está publicado allá: si está, se vincula. */}
+          <div className="mb-4 rounded-2xl border border-yellow-300 bg-yellow-50 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="text-sm text-slate-700">
+              <b>🤝 ¿Lo publicamos también en Mercado Libre?</b>
+              <span className="block text-xs text-slate-500 mt-0.5">Si tiene colores, cargalos primero acá abajo: en Mercado Libre va una publicación por color. Si ya está publicado allá, se vincula en vez de publicar otro.</span>
+            </div>
+            <button type="button" onClick={() => setMlOpen(true)}
+              className="px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-slate-900 text-sm font-semibold whitespace-nowrap">
+              Publicar en Mercado Libre
+            </button>
+          </div>
+          {mlOpen && <MlPublishLauncher productId={savedProduct.id} name={savedProduct.name} onClose={() => setMlOpen(false)} />}
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
             <ProductVariantsEditor productId={savedProduct.id} basePrice={savedProduct.price} baseWholesalePrice={savedProduct.wholesalePrice} baseCurrency={savedProduct.currency || "ARS"} productImages={savedProduct.images || []} productVideos={savedProduct.videos || []} suppliers={suppliers} />
           </div>
