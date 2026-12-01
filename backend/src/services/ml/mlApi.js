@@ -229,6 +229,12 @@ function createItem(token, body, opts = {}) {
   return call({ method: "POST", path: "/items", token, json: body, timeoutMs: 30000, ...opts });
 }
 
+// La descripción de una publicación (texto plano), para crear el producto en la web (01/12/2026).
+function getDescription(token, itemId, opts = {}) {
+  if (!isId("item", itemId)) return Promise.resolve(bad("Publicación inválida"));
+  return call({ path: `/items/${itemId}/description`, token, ...opts });
+}
+
 function setDescription(token, itemId, text, opts = {}) {
   if (!isId("item", itemId)) return Promise.resolve(bad("Publicación inválida"));
   return call({ method: "POST", path: `/items/${itemId}/description`, token, json: { plain_text: String(text) }, ...opts });
@@ -251,5 +257,5 @@ function authorizationUrl({ appId, redirectUri, state, codeChallenge }) {
 module.exports = {
   API_BASE, AUTH_URL, PATTERNS, isId, classify, reasonOf,
   call, getMe, getItem, searchItemIds, putItemQuantity, oauthToken, authorizationUrl,
-  domainDiscovery, getCategory, getCategoryAttributes, listingPrices, searchBySku, validateItem, createItem, setDescription,
+  domainDiscovery, getCategory, getCategoryAttributes, listingPrices, searchBySku, validateItem, createItem, setDescription, getDescription,
 };

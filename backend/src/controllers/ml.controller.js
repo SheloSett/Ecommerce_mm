@@ -14,6 +14,7 @@ const mlWorker = require("../services/ml/mlWorker");
 // Observar o Apagado. Ver también el control del modo en mlSync.writeIfNeeded.
 const { withLock } = require("../services/ml/mlSync");
 const mlMissing = require("../services/ml/mlMissing");
+const mlToWeb = require("../services/ml/mlToWeb"); // En Mercado Libre y no en la página (01/12/2026)
 const mlMatchAi = require("../services/ml/mlMatchAi");
 const mlPublish = require("../services/ml/mlPublish");
 
@@ -158,6 +159,22 @@ const skipProduct  = wrap((req) => mlMissing.setSkip(req.params.productId, req.b
 const dismissMatch = wrap((req) => mlMissing.dismiss(req.params.productId, req.body?.poolId));
 // Un solo producto: "Publicar en Mercado Libre" desde la ficha nueva o el listado (01/12/2026)
 const missingOne   = wrap((req) => mlMissing.missingOne(req.params.productId));
+// En Mercado Libre y no en la página: el borrador del producto para la web (01/12/2026)
+const webDraft     = wrap((req) => mlToWeb.webDraft(req.params.id));
+// Una foto de Mercado Libre para el panel (el navegador no la puede bajar: mlstatic.com no manda CORS)
+async function mlImage(req, res) {
+  try {
+    const r = await mlToWeb.mlImage(req.query.url);
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+    res.set("Content-Type", r.contentType);
+    res.set("Cache-Control", "private, max-age=300");
+    res.set("X-Content-Type-Options", "nosniff");
+    return res.send(r.buffer);
+  } catch (err) {
+    console.error("ml image:", err.message);
+    return res.status(500).json({ error: "No se pudo bajar la foto" });
+  }
+}
 
 // La búsqueda con IA corre en segundo plano (puede tardar minutos): el panel mira el avance en /missing.
 function startAiSearch(req, res) {
@@ -241,7 +258,7 @@ function webhook(req, res) {
 module.exports = {
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,
-  listMissing, missingOne, skipProduct, dismissMatch, startAiSearch,
+  listMissing, missingOne, webDraft, mlImage, skipProduct, dismissMatch, startAiSearch,
   publishDraft, publishFees, publishCats, publishItem,
   webhook, webhookGate, handleNotification, tokenMatches,
 };

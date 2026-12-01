@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
 import MlMissingTab from "../../components/admin/MlMissingTab";
+import MlCreateWebModal from "../../components/admin/MlCreateWebModal";
 import { mlApi } from "../../services/api";
 import { poolStatus, numbersMatch, cycleKind, parseStockNumber, since, accountStatus } from "../../utils/mlTexts";
 import { movementDate } from "../../utils/stockMovements";
@@ -421,6 +422,12 @@ export default function AdminMercadoLibre() {
                     <button type="button" onClick={() => setModal({ type: "link", pool: p })}
                       className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700">Vincular</button>
                   )}
+                  {/* En Mercado Libre y no en la página: crearlo en la web con los datos de la publicación (01/12/2026) */}
+                  {!p.productId && p.listings.length > 0 && (
+                    <button type="button" onClick={() => setModal({ type: "createWeb", pool: p })}
+                      title="No está en la web: crearlo con los datos de esta publicación"
+                      className="px-3 py-1.5 rounded-lg border border-blue-300 text-blue-700 text-xs font-semibold hover:bg-blue-50">🌐 Crear en la web</button>
+                  )}
                   {p.productId && !p.active && p.status === "OK" && (
                     <button type="button" onClick={() => setModal({ type: "activate", pool: p })}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Activar</button>
@@ -464,6 +471,7 @@ export default function AdminMercadoLibre() {
       </div>
 
       {modal?.type === "link" && <LinkModal pool={modal.pool} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />}
+      {modal?.type === "createWeb" && <MlCreateWebModal pool={modal.pool} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />}
       {(modal?.type === "activate" || modal?.type === "resolve") && (
         <NumberModal pool={modal.pool} mode={modal.type} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />
       )}

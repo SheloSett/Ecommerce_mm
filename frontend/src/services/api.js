@@ -146,6 +146,9 @@ export const mlApi = {
   // En la página y no en Mercado Libre
   missing:      () => api.get("/ml/missing", { timeout: 30000 }),
   missingOne:   (productId) => api.get(`/ml/missing/${productId}`, { timeout: 30000 }),
+  // En Mercado Libre y no en la página (01/12/2026)
+  webDraft:     (poolId) => api.get(`/ml/pools/${poolId}/web-draft`, { timeout: 30000 }),
+  imageBlob:    (url) => api.get("/ml/image", { params: { url }, responseType: "blob", timeout: 30000 }),
   missingAi:    () => api.post("/ml/missing/ai"),
   skipProduct:  (productId, skip) => api.post(`/ml/missing/${productId}/skip`, { skip }),
   dismissMatch: (productId, poolId) => api.post(`/ml/missing/${productId}/dismiss`, { poolId }),

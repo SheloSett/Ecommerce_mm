@@ -109,6 +109,8 @@ class FakeMl {
       seller_custom_field: item.sku,
     };
     if (item.variations) json.variations = item.variations.map((v) => ({ ...v }));
+    // Opcionales (01/12/2026, "Crear en la web" desde Mercado Libre)
+    for (const k of ["price", "currency_id", "pictures", "condition"]) if (item[k] !== undefined) json[k] = item[k];
     return json;
   }
 
@@ -213,6 +215,10 @@ class FakeMl {
       this.addItem(id, { up, title: payload.family_name, sku });
       this.created.push({ id, body: payload });
       return response(201, { ...this.itemJson(id), family_name: payload.family_name });
+    }
+    if (method === "GET" && (m = u.pathname.match(/^\/items\/(MLA\d+)\/description$/))) {
+      if (!this.descriptions.has(m[1])) return response(404, { message: "description not found" });
+      return response(200, { plain_text: this.descriptions.get(m[1]) });
     }
     if (method === "POST" && (m = u.pathname.match(/^\/items\/(MLA\d+)\/description$/))) {
       if (!this.items.has(m[1])) return response(404, { message: "item not found" });
