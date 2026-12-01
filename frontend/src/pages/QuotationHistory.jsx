@@ -90,11 +90,42 @@ export default function QuotationHistory() {
 
   const EDITABLE = ["PENDING", "QUOTE_APPROVED"];
 
-  const startEdit = (quote) => {
+  // Cotización que se está abriendo para modificar (se pide fresca al servidor)
+  const [openingEditId, setOpeningEditId] = useState(null);
+
+  // Antes: startEdit(quote) armaba la edición con la lista cargada al entrar a la página. Al guardar se manda
+  // la lista completa y el servidor borra las líneas que no vienen: si mientras tanto la tienda le había
+  // agregado una línea, se borraba sin que nadie lo viera (01/12/2026). Ahora se pide esa cotización al
+  // servidor justo antes de editarla, y se guarda su updatedAt para que el servidor avise (409) si cambió.
+  const startEdit = async (listQuote) => {
+    if (openingEditId) return;
+    setOpeningEditId(listQuote.id);
+    let quote;
+    try {
+      quote = (await ordersApi.getMyQuoteById(listQuote.id)).data;
+    } catch (err) {
+      toast.error(err.response?.status === 404
+        ? "No encontramos esa cotización. Actualizá la página."
+        : "No pudimos traer la cotización para modificarla. Probá de nuevo.");
+      return;
+    } finally {
+      setOpeningEditId(null);
+    }
+    // La lista también queda con lo fresco (precios, estado, líneas que agregó la tienda)
+    setQuotes((prev) => prev.map((q) => (q.id === quote.id ? quote : q)));
+    if (!EDITABLE.includes(quote.status)) {
+      setExpandedId(quote.id);
+      toast.error("Esta cotización cambió de estado y ya no se puede modificar.");
+      return;
+    }
     setExpandedId(quote.id);
     setEditing({
       quoteId: quote.id,
       wasApproved: quote.status === "QUOTE_APPROVED",
+      // Las líneas que el cliente vio al empezar a editar: van al guardar como baseItemIds. Si la tienda
+      // agregó otra mientras tanto, el servidor responde 409 en vez de borrarla.
+      // Antes: baseUpdatedAt: quote.updatedAt — daba 409 también cuando el admin solo abría la cotización.
+      baseItemIds: (quote.items || []).map((i) => i.id).filter((id) => id != null),
       items: (quote.items || []).map((i, idx) => ({
         key:       `old-${i.id ?? idx}`,
         id:        i.id,
@@ -190,16 +221,29 @@ export default function QuotationHistory() {
 
     setSaving(true);
     try {
+      // Antes sin el tercer parámetro: ver startEdit
       await ordersApi.updateMyQuoteItems(
         editing.quoteId,
-        editing.items.map((i) => (i.isNew ? { productId: i.productId, quantity: i.quantity } : { id: i.id, quantity: i.quantity }))
+        editing.items.map((i) => (i.isNew ? { productId: i.productId, quantity: i.quantity } : { id: i.id, quantity: i.quantity })),
+        editing.baseItemIds
       );
       toast.success("Listo: tu cotización volvió a revisión");
       cancelEdit();
       loadQuotes();
       fetchNotifications();
     } catch (err) {
-      toast.error(err.response?.data?.error || "No se pudo modificar la cotización");
+      if (err.response?.status === 409) {
+        // La cotización cambió desde que la abrió (01/12/2026): no se guardó nada. Se cierra la edición y
+        // se vuelve a cargar, para que vea cómo quedó antes de volver a modificarla.
+        // El motivo del servidor (cambió, o se canceló mientras la editabas); si no viene, el genérico
+        toast.error(err.response?.data?.error || "La cotización cambió, revisala de nuevo", { duration: 8000 });
+        const quoteId = editing.quoteId;
+        cancelEdit();
+        setExpandedId(quoteId);
+        loadQuotes();
+      } else {
+        toast.error(err.response?.data?.error || "No se pudo modificar la cotización");
+      }
     } finally {
       setSaving(false);
     }
@@ -218,14 +262,23 @@ export default function QuotationHistory() {
     // a cualquier cliente desde el panel. El backend ya devuelve solo las del cliente logueado.
   }, [customer, loadingCustomer, navigate]);
 
+  // Falló la carga de la lista (01/12/2026). Antes solo un toast, y abajo se leía "Aún no enviaste ninguna
+  // cotización" como si no tuviera ninguna.
+  const [loadError, setLoadError] = useState(false);
   const loadQuotes = () => {
     if (loadingCustomer || !customer) return;
     ordersApi
       .getMyCotizaciones()
-      .then((res) => setQuotes(res.data))
-      .catch(() => toast.error("No se pudo cargar las cotizaciones"))
+      // Antes: .then((res) => setQuotes(res.data)) — una respuesta que no es lista también es un error
+      .then((res) => {
+        if (!Array.isArray(res.data)) throw new Error("Respuesta inesperada");
+        setQuotes(res.data);
+        setLoadError(false);
+      })
+      .catch(() => { setLoadError(true); toast.error("No se pudo cargar las cotizaciones"); })
       .finally(() => setLoading(false));
   };
+  const retryLoad = () => { setLoading(true); setLoadError(false); loadQuotes(); };
 
   useEffect(() => {
     loadQuotes();
@@ -297,8 +350,29 @@ export default function QuotationHistory() {
             </div>
           )}
 
-          {/* Empty */}
-          {!loading && quotes.length === 0 && (
+          {/* No se pudo cargar (01/12/2026): no es lo mismo que no tener cotizaciones */}
+          {!loading && loadError && quotes.length === 0 && (
+            <div className="text-center py-20">
+              <span className="material-symbols-outlined text-6xl text-[#bdcaba] mb-4 block">cloud_off</span>
+              <p className="text-[#565e74] text-lg mb-4">No pudimos cargar tus cotizaciones</p>
+              <button
+                onClick={retryLoad}
+                className="px-6 py-2.5 bg-[#00873a] text-white font-semibold rounded-[10px] hover:opacity-90 transition-all"
+              >
+                Reintentar
+              </button>
+            </div>
+          )}
+          {!loading && loadError && quotes.length > 0 && (
+            <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+              <span className="material-symbols-outlined text-[20px]">cloud_off</span>
+              <span className="flex-1">No pudimos actualizar tus cotizaciones: puede que alguna haya cambiado.</span>
+              <button onClick={retryLoad} className="font-semibold underline underline-offset-4">Reintentar</button>
+            </div>
+          )}
+
+          {/* Empty — Antes: {!loading && quotes.length === 0 && ( */}
+          {!loading && !loadError && quotes.length === 0 && (
             <div className="text-center py-20">
               <span className="material-symbols-outlined text-6xl text-[#bdcaba] mb-4 block">
                 request_quote
@@ -517,10 +591,12 @@ export default function QuotationHistory() {
                         {puedeEditar && (
                           <button
                             onClick={() => startEdit(quote)}
-                            className="flex items-center justify-center gap-2 px-6 py-3 border-2 border-[#00873a] text-[#006b2c] font-semibold rounded-lg hover:bg-[#00873a]/5 transition-all"
+                            // Mientras se trae la cotización fresca (ver startEdit), sin doble clic
+                            disabled={openingEditId != null}
+                            className="flex items-center justify-center gap-2 px-6 py-3 border-2 border-[#00873a] text-[#006b2c] font-semibold rounded-lg hover:bg-[#00873a]/5 transition-all disabled:opacity-60 disabled:cursor-wait"
                           >
                             <span className="material-symbols-outlined text-[20px]">edit</span>
-                            Modificar
+                            {openingEditId === quote.id ? "Abriendo..." : "Modificar"}
                           </button>
                         )}
 

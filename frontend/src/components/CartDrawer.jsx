@@ -7,14 +7,19 @@ import { formatPrice } from "../utils/formatPrice";
 // Fotos de producto al tamaño justo y con carga diferida (ver components/ProductImage.jsx)
 import ProductImage from "./ProductImage";
 // Descuento por monto (Black Friday): el descuento y el "Sumá $X y llevás 10% off"
-import { useCartPromos } from "../hooks/useCartPromos";
+// Antes: import { useCartPromos } — ahora con el estado, para avisar si no se pudieron leer (01/12/2026)
+import { useCartPromosState } from "../hooks/useCartPromos";
 import { cartPromoSummary, promoLinesFromCart } from "../utils/cartPromo";
 import CartPromoNotice from "./CartPromoNotice";
+// Tope de cantidad de cada línea (ver utils/cartLineStock.js)
+import { quantityCap, cappedQuantity, atQuantityCap } from "../utils/cartLineStock";
 
 // Drawer lateral del carrito de compras
 export default function CartDrawer({ open, onClose }) {
-  const { items, totalPrice, removeItem, updateQuantity } = useCart();
-  const { customer } = useCustomerAuth();
+  // Antes: const { items, totalPrice, removeItem, updateQuantity } = useCart();
+  // loaded/loadError/reload (01/12/2026): un carrito que no se pudo cargar no se muestra como "vacío"
+  const { items, totalPrice, removeItem, updateQuantity, loaded, loadError, reload } = useCart();
+  const { customer, loadingCustomer } = useCustomerAuth();
   const { mayoristaMinimoCompra } = useSiteConfig();
   const isMayorista = customer?.type === "MAYORISTA";
   // Totales por moneda — mismo criterio que Cart.jsx y el Checkout: totalPrice suma pesos y dólares
@@ -33,8 +38,12 @@ export default function CartDrawer({ open, onClose }) {
   // Descuento por monto: se mide con los pesos, igual que el servidor (ver utils/cartPromo.js)
   // Antes: cartPromoSummary(useCartPromos(), totalArs, ...). Ahora con las líneas: una promo de algunos
   // productos mide solo esos (ver utils/cartPromo.js).
-  const promoInfo = cartPromoSummary(useCartPromos(), promoLinesFromCart(items), isMayorista ? "MAYORISTA" : "MINORISTA");
+  // Antes: cartPromoSummary(useCartPromos(), ...). Si no se pudieron leer las promos, se avisa (promosError).
+  const { promos, error: promosError, reload: reloadPromos } = useCartPromosState();
+  const promoInfo = cartPromoSummary(promos, promoLinesFromCart(items), isMayorista ? "MAYORISTA" : "MINORISTA");
   const navigate = useNavigate();
+  // Todavía no llegó el carrito de esta sesión: "cargando", no "vacío" (01/12/2026)
+  const cartPending = loadingCustomer || !loaded;
 
   const handleCheckout = () => {
     onClose();
@@ -79,7 +88,36 @@ export default function CartDrawer({ open, onClose }) {
 
         {/* ── Lista de items ── */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
-          {items.length === 0 ? (
+          {/* Hay productos pero el último pedido del carrito falló: puede estar desactualizado (01/12/2026) */}
+          {items.length > 0 && loadError && (
+            <p className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              <span className="material-symbols-outlined text-[16px]">cloud_off</span>
+              <span>
+                No pudimos actualizar tu carrito.{" "}
+                <button onClick={reload} className="font-semibold underline underline-offset-2">Reintentar</button>
+              </span>
+            </p>
+          )}
+          {/* Antes: {items.length === 0 ? ( ...vacío ) : ( ...lista )} — un carrito que todavía no llegó o que
+              no se pudo cargar se mostraba como "Tu carrito está vacío" (01/12/2026) */}
+          {items.length === 0 && cartPending ? (
+            <div className="flex justify-center items-center h-full py-20" aria-busy="true">
+              <div className="w-8 h-8 border-4 border-[#00873a] border-t-transparent rounded-full animate-spin" />
+            </div>
+          ) : items.length === 0 && loadError ? (
+            <div className="flex flex-col items-center justify-center h-full py-20 text-center text-[#565e74]">
+              <span className="material-symbols-outlined text-[64px] text-[#bdcaba] mb-4">cloud_off</span>
+              <p className="text-base font-semibold text-[#0b1c30] mb-1">No pudimos cargar tu carrito</p>
+              <p className="text-sm text-[#565e74] mb-6">Revisá tu conexión y probá de nuevo.</p>
+              <button
+                onClick={reload}
+                className="flex items-center gap-2 px-5 py-2.5 bg-[#00873a] text-white font-semibold rounded-[10px] hover:opacity-90 transition-all text-sm"
+              >
+                <span className="material-symbols-outlined text-[18px]">refresh</span>
+                Reintentar
+              </button>
+            </div>
+          ) : items.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full py-20 text-[#565e74]">
               <span className="material-symbols-outlined text-[64px] text-[#bdcaba] mb-4">
                 shopping_cart
@@ -155,13 +193,15 @@ export default function CartDrawer({ open, onClose }) {
                       <input
                         type="number"
                         min={1}
-                        max={!isMayorista && item.stock !== -1 ? item.stock : undefined}
+                        // Tope de la línea (ver utils/cartLineStock.js). Antes: max/Math.min con item.stock, que
+                        // en una variante era el stock del padre (0): escribir una cantidad mandaba 0 y el
+                        // servidor borraba la línea (01/12/2026).
+                        // Antes: max={!isMayorista && item.stock !== -1 ? item.stock : undefined}
+                        max={quantityCap(item, isMayorista) ?? undefined}
                         value={item.quantity}
                         onChange={(e) => {
-                          const val = parseInt(e.target.value, 10);
-                          if (isNaN(val) || val < 1) return;
-                          const maxQty = !isMayorista && item.stock !== -1 ? item.stock : Infinity;
-                          updateQuantity(item.cartItemId, Math.min(val, maxQty));
+                          const qty = cappedQuantity(e.target.value, item, isMayorista);
+                          if (qty != null && qty !== item.quantity) updateQuantity(item.cartItemId, qty);
                         }}
                         className="w-10 text-center text-sm font-bold text-[#0b1c30] border border-[#bdcaba]/50 rounded-lg py-0.5 bg-[#f8f9ff] focus:outline-none focus:ring-2 focus:ring-[#00873a]/30"
                       />
@@ -169,7 +209,8 @@ export default function CartDrawer({ open, onClose }) {
                         onClick={() => updateQuantity(item.cartItemId, item.quantity + 1)}
                         // Mayoristas no tienen límite de stock — pueden pedir más del disponible (cotización)
                         // disabled={item.stock !== -1 && item.quantity >= item.stock}  // BUGFIX: limitaba a mayoristas
-                        disabled={!isMayorista && item.stock !== -1 && item.quantity >= item.stock}
+                        // Antes: disabled={!isMayorista && item.stock !== -1 && item.quantity >= item.stock}
+                        disabled={atQuantityCap(item, isMayorista)}
                         className="w-7 h-7 rounded-full bg-[#dce9ff] hover:bg-[#bdcaba]/50 flex items-center justify-center text-sm font-bold text-[#0b1c30] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                       >
                         +
@@ -216,6 +257,16 @@ export default function CartDrawer({ open, onClose }) {
 
             {/* Descuento por monto: cuánto falta para el próximo escalón */}
             <CartPromoNotice summary={promoInfo} />
+            {/* No se pudieron leer las promos: el total puede no tener el descuento (01/12/2026) */}
+            {promosError && (
+              <p className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                <span className="material-symbols-outlined text-[16px]">sell</span>
+                <span>
+                  No pudimos verificar las promociones vigentes.{" "}
+                  <button onClick={reloadPromos} className="font-semibold underline underline-offset-2">Reintentar</button>
+                </span>
+              </p>
+            )}
 
             {/* Total — Antes: siempre formatPrice(totalPrice), que en un carrito mixto mostraba
                 la suma de pesos y dólares con símbolo de pesos. */}

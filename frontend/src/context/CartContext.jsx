@@ -5,6 +5,7 @@ import { cartsApi } from "../services/api";
 import { storageGet } from "../utils/storage";
 import toast from "react-hot-toast";
 import { guestKey, readGuestCart, writeGuestCart, addGuestLine, setGuestQuantity, removeGuestLine, setGuestPrice, restoreGuestLine } from "../utils/guestCart";
+import { cartLineStock } from "../utils/cartLineStock";
 
 // Rutas donde sí queremos real-time (SSE): el cliente está mirando o editando el carrito,
 // así que si el admin lo modifica/limpia debe verse al instante. En el resto de la app
@@ -24,7 +25,10 @@ const mapItem = (dbItem) => ({
   quantity:     dbItem.quantity,
   image:        dbItem.image,
   images:       dbItem.image ? [dbItem.image] : [],
-  stock:        dbItem.product?.stock ?? -1,
+  // Antes: stock: dbItem.product?.stock ?? -1 — sin mirar stockUnlimited y, en una línea con variante, el
+  // stock del padre (casi siempre 0): el carrito topeaba la cantidad a 0 y la línea se borraba (01/12/2026).
+  // Ahora -1 = sin tope (ilimitado o desconocido) y la variante usa su propio stock (ver utils/cartLineStock.js).
+  stock:        cartLineStock(dbItem),
   // ivaRate: alícuota del producto (10.5 o 21%). Default 21 si no viene del backend.
   ivaRate:      dbItem.product?.ivaRate ?? 21,
   // currency: moneda efectiva del ítem (variante > producto). GET /me ya la resuelve y la manda
@@ -51,7 +55,24 @@ const itemsOf = (data) => (Array.isArray(data?.items) ? data.items.map(mapItem) 
 export function CartProvider({ children }) {
   const { customer } = useCustomerAuth();
   const [items, setItems]     = useState([]);
-  const [loading, setLoading] = useState(false);
+  // Antes: const [loading, setLoading] = useState(false); y cada operación lo apagaba en su finally: con dos
+  // operaciones a la vez, la primera en terminar lo apagaba aunque la otra siguiera. Ahora cuenta las que
+  // están en curso y se apaga cuando terminó la última (01/12/2026).
+  const [loading, setLoadingFlag] = useState(false);
+  const pendingOps = useRef(0);
+  const setLoading = (on) => {
+    pendingOps.current = Math.max(0, pendingOps.current + (on ? 1 : -1));
+    setLoadingFlag(pendingOps.current > 0);
+  };
+  // loaded: ya llegó una respuesta (buena o mala) del carrito de esta sesión. loadError: el último pedido del
+  // carrito falló. Antes un pedido fallido dejaba el carrito en [] y el checkout y el carrito mostraban "Tu
+  // carrito está vacío" (01/12/2026): ahora queda lo que había y las pantallas avisan "No pudimos cargar tu
+  // carrito — Reintentar".
+  // loadedKey: de qué sesión es la última respuesta ("guest" o el id del cliente). Así, en el render en que
+  // recién se restauró la sesión, la respuesta del carrito sin cuenta no cuenta como "ya cargó".
+  const [loadedKey, setLoadedKey] = useState(null);
+  const [loadError, setLoadError] = useState(false);
+  const loaded = loadedKey === (customer?.id ?? "guest");
 
   // Calcula el precio efectivo según el tipo de cliente:
   // - MAYORISTA: usa wholesaleSalePrice si existe y < wholesalePrice, sino wholesalePrice, sino price
@@ -75,22 +96,29 @@ export function CartProvider({ children }) {
   // Fetch del carrito desde el backend (fuente de verdad)
   const fetchCart = useCallback(async () => {
     const seq = ++fetchSeq.current;
+    const setLoaded = () => setLoadedKey(customer?.id ?? "guest");
     // Sin cuenta: el carrito vive en el navegador (utils/guestCart.js) y el servidor le pone nombre, foto,
     // precio de hoy y disponibilidad. Antes: sin cuenta no había carrito (setItems([])).
     if (!customer) {
       const lines = readGuestCart();
-      if (lines.length === 0) { setItems([]); return; }
+      if (lines.length === 0) { setItems([]); setLoadError(false); setLoaded(); return; }
       try {
         const res = await cartsApi.guest(lines);
-        if (seq === fetchSeq.current) setItems(itemsOf(res.data));
-      } catch { /* sin conexión: queda lo que se estaba mostrando */ }
+        if (seq === fetchSeq.current) { setItems(itemsOf(res.data)); setLoadError(false); setLoaded(); }
+      } catch {
+        // Sin conexión: queda lo que se estaba mostrando, pero se avisa (antes no se marcaba nada y, en la
+        // primera carga, el carrito se veía vacío)
+        if (seq === fetchSeq.current) { setLoadError(true); setLoaded(); }
+      }
       return;
     }
     try {
       const res = await cartsApi.getMe();
-      if (seq === fetchSeq.current) setItems(itemsOf(res.data));
+      if (seq === fetchSeq.current) { setItems(itemsOf(res.data)); setLoadError(false); setLoaded(); }
     } catch {
-      if (seq === fetchSeq.current) setItems([]);
+      // Antes: if (seq === fetchSeq.current) setItems([]); — un error de red vaciaba el carrito en pantalla
+      // ("Tu carrito está vacío" en el checkout) y "Repetir pedido" guardaba ese [] como carrito anterior.
+      if (seq === fetchSeq.current) { setLoadError(true); setLoaded(); }
     }
   }, [customer?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -135,6 +163,8 @@ export function CartProvider({ children }) {
     // la cuenta con sus precios; al entrar, el del navegador)
     fetchSeq.current++;
     setItems([]);
+    setLoadedKey(null);   // hasta que llegue el carrito nuevo, las pantallas muestran "cargando" y no "vacío"
+    setLoadError(false);
     (async () => {
       if (customer) await mergeGuestCart();
       if (!cancelled) fetchCart();
@@ -154,6 +184,16 @@ export function CartProvider({ children }) {
       window.removeEventListener("focus", onFocus);
     };
   }, [customer?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // El tipo de cliente se refresca desde el servidor (CustomerAuthContext, 01/12/2026): si cambió en esta
+  // misma sesión (el admin lo pasó a mayorista o a minorista), el carrito se vuelve a pedir para que traiga
+  // los precios del tipo nuevo, sin esperar los 30 s del polling.
+  const prevType = useRef(customer?.type);
+  useEffect(() => {
+    const before = prevType.current;
+    prevType.current = customer?.type;
+    if (customer && before && customer.type && before !== customer.type) fetchCart();
+  }, [customer?.type]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Guarda el carrito sin cuenta y lo vuelve a pedir al servidor (cambio de cantidad o sacar una línea).
   // key: la línea que se tocó; el precio que responda el servidor queda como su "precio al agregar".
@@ -244,6 +284,10 @@ export function CartProvider({ children }) {
       }
       return;
     }
+    // Con cuenta: cada cambio lleva su número (como el carrito sin cuenta, más arriba). Antes estas tres
+    // operaciones no lo cambiaban y un refresco lento que ya estaba viajando (al volver a la pestaña, el
+    // polling) llegaba después y pisaba el cambio recién hecho con el carrito de antes (01/12/2026).
+    const seq = ++fetchSeq.current;
     setLoading(true);
     try {
       const res = await cartsApi.addItem({
@@ -255,7 +299,9 @@ export function CartProvider({ children }) {
         variantId:    variantId    || null,
         variantLabel: variantLabel || null,
       });
-      setItems(res.data.items.map(mapItem));
+      // Antes: setItems(res.data.items.map(mapItem)); — sin el control del número, y si la respuesta no
+      // traía items tiraba y el cliente veía "No se pudo agregar" aunque se hubiera agregado.
+      if (seq === fetchSeq.current) { setItems(itemsOf(res.data)); markLoaded(); }
     } catch (err) {
       console.error("Error al agregar item:", err);
       throw err;
@@ -264,15 +310,25 @@ export function CartProvider({ children }) {
     }
   };
 
+  // Después de un cambio que falló (con cuenta) se vuelve a pedir el carrito, para que la pantalla muestre
+  // lo que de verdad quedó en el servidor (y no lo que el cliente creyó cambiar).
+  const failedChange = (err, fallback) => {
+    toast.error(err.response?.data?.error || fallback);
+    fetchCart();
+  };
+
   // Actualiza la cantidad de un item — usa cartItemId (ID del registro en BD)
   const updateQuantity = async (cartItemId, quantity) => {
     if (!customer) return changeGuestCart(setGuestQuantity(readGuestCart(), cartItemId, quantity), cartItemId);
+    const seq = ++fetchSeq.current; // ver addItem
     setLoading(true);
     try {
       const res = await cartsApi.updateMyItem(cartItemId, quantity);
-      setItems(itemsOf(res.data));
+      if (seq === fetchSeq.current) { setItems(itemsOf(res.data)); markLoaded(); }
     } catch (err) {
+      // Antes solo console.error: la cantidad no cambiaba y el cliente no sabía por qué (01/12/2026)
       console.error("Error al actualizar cantidad:", err);
+      failedChange(err, "No se pudo cambiar la cantidad. Probá de nuevo.");
     } finally {
       setLoading(false);
     }
@@ -281,12 +337,15 @@ export function CartProvider({ children }) {
   // Elimina un item del carrito — usa cartItemId (ID del registro en BD)
   const removeItem = async (cartItemId) => {
     if (!customer) return changeGuestCart(removeGuestLine(readGuestCart(), cartItemId), cartItemId);
+    const seq = ++fetchSeq.current; // ver addItem
     setLoading(true);
     try {
       const res = await cartsApi.removeMyItem(cartItemId);
-      setItems(itemsOf(res.data));
+      if (seq === fetchSeq.current) { setItems(itemsOf(res.data)); markLoaded(); }
     } catch (err) {
+      // Antes solo console.error: el producto seguía en el carrito sin ningún aviso (01/12/2026)
       console.error("Error al eliminar item:", err);
+      failedChange(err, "No se pudo sacar el producto del carrito. Probá de nuevo.");
     } finally {
       setLoading(false);
     }
@@ -303,7 +362,19 @@ export function CartProvider({ children }) {
   const repeatOrder = async (orderItems) => {
     if (!customer) return;
     setLoading(true);
-    const previousItems = items; // el carrito de antes, por si no entra nada del pedido
+    // Antes: const previousItems = items; — lo que había en pantalla. Si el último pedido del carrito había
+    // fallado, eso era [] (o algo viejo): se vaciaba el carrito del servidor y después no había qué
+    // devolverle. Ahora se lee el carrito del servidor antes de tocar nada, y si no se puede leer no se
+    // vacía (01/12/2026).
+    let previousItems;
+    try {
+      previousItems = itemsOf((await cartsApi.getMe()).data);
+    } catch (err) {
+      setLoading(false);
+      console.error("Repetir pedido: no se pudo leer el carrito actual:", err);
+      toast.error("No pudimos leer tu carrito actual, así que no lo tocamos. Probá de nuevo en un momento.");
+      throw err;
+    }
     const skipped = [];          // nombres de lo que no se pudo agregar
     let added = 0;
     try {
@@ -381,28 +452,39 @@ export function CartProvider({ children }) {
   };
 
   // Limpia el carrito completo — usado después del pago en Checkout/PaymentResult
+  // Un cambio o vaciado que salió bien también deja el carrito "cargado" (01/12/2026): como descartan la
+  // respuesta de un pedido que ya estaba viajando, sin esto la pantalla podía quedar en "cargando" para
+  // siempre (ej. volver de Mercado Pago y vaciarse antes de que llegara la primera carga).
+  const markLoaded = () => { setLoadedKey(customer?.id ?? "guest"); setLoadError(false); };
+
   const clearCart = async () => {
     if (!customer) {
       // Sin cuenta: el carrito es el del navegador
       fetchSeq.current++;
       writeGuestCart([]);
       setItems([]);
+      markLoaded();
       return;
     }
+    fetchSeq.current++; // un refresco que ya estaba viajando no vuelve a traer lo que se acaba de comprar
     try {
       await cartsApi.clearMyCart();
     } catch {
       // Falla silenciosa — el estado local se limpia de todas formas
     }
     setItems([]);
+    markLoaded();
   };
 
   const totalItems = items.reduce((sum, i) => sum + i.quantity, 0);
   const totalPrice = items.reduce((sum, i) => sum + i.price * i.quantity, 0);
 
+  // loaded / loadError / reload (01/12/2026): para que el carrito y el checkout distingan "vacío" de "no se
+  // pudo cargar" y ofrezcan Reintentar. Antes: value={{ items, loading, totalItems, totalPrice, addItem,
+  // removeItem, updateQuantity, clearCart, repeatOrder }}
   return (
     <CartContext.Provider
-      value={{ items, loading, totalItems, totalPrice, addItem, removeItem, updateQuantity, clearCart, repeatOrder }}
+      value={{ items, loading, loaded, loadError, reload: fetchCart, totalItems, totalPrice, addItem, removeItem, updateQuantity, clearCart, repeatOrder }}
     >
       {children}
     </CartContext.Provider>

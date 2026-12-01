@@ -61,8 +61,12 @@ api.interceptors.request.use((config) => {
 api.interceptors.request.use(emailNormalizerInterceptor);
 
 // Instancia separada que usa el token de CUSTOMER (no el de admin)
+// timeout (01/12/2026): esta instancia no tenía, y si el servidor no respondía la pantalla quedaba
+// "Verificando el pago…" (PaymentResult) o cargando para siempre. Mismos 12 s que `api`; los pedidos que
+// pueden tardar más lo amplían en su llamada (ordersApi.create).
 const customerAuthApi = axios.create({
   baseURL: `${API_URL}/api`,
+  timeout: 12000,
 });
 customerAuthApi.interceptors.request.use((config) => {
   const token = storageGet("customer_token");
@@ -253,7 +257,10 @@ export const ordersApi = {
   // Con el token del CLIENTE: el servidor saca de ahí quién compra y a qué precio (ya no confía en el
   // customerId del body). Si la sesión venció responde 401 y customerAuthApi lo manda al login.
   // Antes: create: (data) => api.post("/orders", data),
-  create: (data) => customerAuthApi.post("/orders", data),
+  // timeout 30 s (01/12/2026): customerAuthApi ahora corta a los 12 s, y crear el pedido (stock, promo,
+  // cupón) puede tardar más con el servidor cargado; cortarlo antes dejaría al cliente sin saber si se creó.
+  // Antes: create: (data) => customerAuthApi.post("/orders", data),
+  create: (data) => customerAuthApi.post("/orders", data, { timeout: 30000 }),
   // Admin: registrar una venta manual (presencial, teléfono, etc.)
   createManual: (data) => api.post("/orders/admin/manual", data),
   // Admin: foto opcional de un producto libre de la venta manual → { url }
@@ -306,7 +313,11 @@ export const ordersApi = {
   // El cliente modifica su propia cotización: manda la lista completa de líneas como queda.
   // Cada línea es { id, quantity } si ya estaba, o { productId, quantity } si la agrega.
   // El precio de lo que agrega lo calcula el backend (nunca se manda desde acá).
-  updateMyQuoteItems: (id, items) => customerAuthApi.put(`/orders/my-quotes/${id}/items`, { items }),
+  // baseItemIds (01/12/2026): los ids de las líneas que el cliente vio al empezar a editar. Si la tienda agregó
+  // otra desde entonces, el servidor responde 409 en vez de borrar lo que el cliente no mandó.
+  // Antes: updateMyQuoteItems: (id, items) => customerAuthApi.put(`/orders/my-quotes/${id}/items`, { items }),
+  updateMyQuoteItems: (id, items, baseItemIds) =>
+    customerAuthApi.put(`/orders/my-quotes/${id}/items`, { items, ...(Array.isArray(baseItemIds) ? { baseItemIds } : {}) }),
   // Cliente MAYORISTA: confirmar pago manual (efectivo o transferencia) — envía emails
   confirmCotizacionPayment: (orderId, paymentMethod) =>
     customerAuthApi.post(`/orders/${orderId}/confirm-payment`, { paymentMethod }),
@@ -338,6 +349,8 @@ export const customersApi = {
   register: (data) => api.post("/customers/register", data),
   login: (data) => api.post("/customers/login", data),
   getAll: (params) => api.get("/customers", { params }),
+  // Admin: un cliente recién leído, para "Editar cliente" (01/12/2026)
+  getById: (id) => api.get(`/customers/${id}`),
   // Admin: crear cliente directamente (queda APPROVED)
   createAdmin: (data) => api.post("/customers/admin/create", data),
   updateStatus: (id, status, notes) => api.patch(`/customers/${id}/status`, { status, notes }),

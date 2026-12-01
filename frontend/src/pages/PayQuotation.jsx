@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { useCustomerAuth } from "../context/CustomerAuthContext";
 import { ordersApi, paymentsApi, getImageUrl } from "../services/api";
@@ -10,6 +10,8 @@ import { formatPrice as formatPriceWithCurrency } from "../utils/formatPrice";
 // Antes: import { getOrderTotals } from "../utils/orderTotals";
 import { getOrderTotals, promoLabel } from "../utils/orderTotals";
 import { withReturnTo } from "../utils/returnTo";
+// Si la cotización cambió entre lo que se ve y lo que tiene el servidor (antes de pagar, 01/12/2026)
+import { quoteChanged } from "../utils/quoteChanged";
 
 function formatPrice(price) {
   return formatPriceWithCurrency(price, "ARS");
@@ -80,12 +82,42 @@ export default function PayQuotation() {
     // vendedor. El backend valida que la cotización sea suya.
   }, [customer, loadingCustomer, navigate]);
 
+  // No se pudo cargar por un error que no es 404 (01/12/2026). Antes cualquier error decía "Cotización no
+  // encontrada" y lo mandaba a la lista.
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0); // Reintentar
+
   useEffect(() => {
     if (loadingCustomer || !customer) return;
+    let cancelled = false;
+    setLoading(true);
+    setLoadError(false);
     ordersApi.getMyQuoteById(id)
-      .then((res) => setQuote(res.data))
-      .catch(() => { toast.error("Cotización no encontrada"); navigate("/cotizaciones"); })
-      .finally(() => setLoading(false));
+      .then((res) => { if (!cancelled) setQuote(res.data); })
+      // Antes: .catch(() => { toast.error("Cotización no encontrada"); navigate("/cotizaciones"); })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err.response?.status === 404) { toast.error("Cotización no encontrada"); navigate("/cotizaciones"); }
+        else setLoadError(true);
+      })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [id, customer?.id, loadingCustomer, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Al volver a la pestaña se trae de nuevo (01/12/2026): la tienda pudo haberla modificado mientras tanto.
+  // Antes se cargaba una sola vez al entrar. Si falla, queda lo que había (antes de pagar se vuelve a pedir).
+  const busyRef = useRef(false); // pagando o ya pagada: no se toca lo que está en pantalla
+  busyRef.current = paying || success != null;
+  useEffect(() => {
+    if (loadingCustomer || !customer) return;
+    const onVisible = () => {
+      if (document.visibilityState !== "visible" || busyRef.current) return;
+      ordersApi.getMyQuoteById(id)
+        .then((res) => { if (!busyRef.current) setQuote(res.data); })
+        .catch(() => { /* queda lo que había */ });
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [id, customer?.id, loadingCustomer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const totalAPagar = quote?.total ?? 0;
@@ -116,15 +148,36 @@ export default function PayQuotation() {
   // const handleApplyCoupon = async () => { ... };
 
   const handlePay = async () => {
-    if (!quote) return;
+    if (!quote || paying) return;
     setPaying(true);
     try {
+      // Antes de pagar, la cotización se pide de nuevo (01/12/2026). Antes se pagaba con la que se cargó al
+      // entrar: si la tienda la había cambiado, el botón decía un total y se cobraba otro. Si cambió algo de
+      // lo que se cobra, se muestra la nueva y no se paga hasta que el cliente vuelva a tocar el botón.
+      let fresh;
+      try {
+        fresh = (await ordersApi.getMyQuoteById(quote.id)).data;
+      } catch {
+        toast.error("No pudimos verificar la cotización antes de pagar. Probá de nuevo en un momento.");
+        return;
+      }
+      if (quoteChanged(quote, fresh)) {
+        setQuote(fresh);
+        toast.error("La cotización cambió: revisá el detalle y el total antes de pagar.", { duration: 8000 });
+        return;
+      }
+      setQuote(fresh);
       if (paymentMethod === "MERCADOPAGO") {
         const res = await paymentsApi.createCotizacionPreference(quote.id);
         const url = import.meta.env.DEV ? res.data.sandboxInitPoint : res.data.initPoint;
         window.location.href = url;
       } else {
         await ordersApi.confirmCotizacionPayment(quote.id, paymentMethod);
+        // La pantalla de "¡Listo!" sale de lo que respondió el servidor después de confirmar (antes, de la
+        // cotización cargada al entrar). Si no responde, queda la que se acaba de verificar.
+        try {
+          setQuote((await ordersApi.getMyQuoteById(quote.id)).data);
+        } catch { /* queda `fresh` */ }
         setSuccess(paymentMethod);
       }
     } catch (err) {
@@ -145,6 +198,29 @@ export default function PayQuotation() {
         <div className="ds-page min-h-screen bg-[#f8f9ff] flex items-center justify-center">
           {/* Antes: border-green-500 */}
           <div className="w-8 h-8 border-4 border-[#00873a] border-t-transparent rounded-full animate-spin" />
+        </div>
+      </>
+    );
+  }
+
+  // No se pudo cargar (no es un 404): Reintentar (01/12/2026). Antes la mandaba a la lista con "no encontrada".
+  if (!quote && loadError) {
+    return (
+      <>
+        <Navbar />
+        <div className="ds-page min-h-screen bg-[#f8f9ff] flex flex-col items-center justify-center gap-4 px-6 text-center">
+          <span className="material-symbols-outlined text-[64px] text-[#bdcaba]">cloud_off</span>
+          <p className="text-lg font-semibold text-[#0b1c30]">No pudimos cargar la cotización</p>
+          <p className="text-sm text-[#565e74]">Revisá tu conexión y probá de nuevo.</p>
+          <button
+            onClick={() => setReloadKey((n) => n + 1)}
+            className="px-6 py-2.5 bg-[#00873a] text-white font-semibold rounded-xl hover:brightness-110 transition-all"
+          >
+            Reintentar
+          </button>
+          <button onClick={() => navigate("/cotizaciones")} className="text-sm text-[#006b2c] hover:underline font-medium">
+            Ver mis cotizaciones
+          </button>
         </div>
       </>
     );
