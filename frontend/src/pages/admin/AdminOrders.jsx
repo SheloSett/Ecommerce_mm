@@ -398,14 +398,13 @@ export default function AdminOrders() {
     setProductSearch((p) => ({ ...p, [idx]: "" }));
     // Si el producto tiene variantes activas, cargarlas al caché (mismo mecanismo que el
     // panel de asignación de cotizaciones) para mostrar el selector de variante en la línea.
-    if ((product._count?.variants ?? 0) > 0 && variantOptionsCache[product.id] === undefined) {
-      setVariantOptionsCache((prev) => ({ ...prev, [product.id]: null })); // null = cargando
-      productsApi.getById(product.id).then((res) => {
-        const variants = (res.data.variants || []).filter((v) => v.active);
-        setVariantOptionsCache((prev) => ({ ...prev, [product.id]: variants }));
-      }).catch(() => {
-        setVariantOptionsCache((prev) => ({ ...prev, [product.id]: [] }));
-      });
+    // Antes solo si el caché estaba vacío (undefined) y un error se guardaba como [] ("no tiene"): si la
+    // carga fallaba una vez, el selector no aparecía nunca más hasta recargar la página. Ahora también
+    // se vuelve a pedir si falló ("error") o si el caché dice que no tiene pero el catálogo dice que sí.
+    const cached = variantOptionsCache[product.id];
+    const hasVariants = (product._count?.variants ?? 0) > 0;
+    if (hasVariants && (cached === undefined || cached === "error" || (Array.isArray(cached) && cached.length === 0))) {
+      loadProductVariants(product.id, product.name);
     }
   };
 
@@ -601,6 +600,21 @@ export default function AdminOrders() {
       toast.error(`Esperá que carguen las variantes de "${loadingVariants.productName}"`);
       return;
     }
+    // Variantes que no cargaron (falló el pedido) o que nunca se pidieron aunque el catálogo diga que el
+    // producto tiene: no se sabe cuál elegir. Antes pasaba y el servidor respondía "Elegí la variante"
+    // sin selector en pantalla (01/12/2026). Se vuelven a pedir y aparece el selector.
+    const sinCargar = manualForm.items.find((it) => {
+      if (it.isCustom || !it.productId || it.variantId) return false;
+      const cached = variantOptionsCache[it.productId];
+      if (cached === "error") return true;
+      const prod = allProducts.find((p) => p.id === it.productId);
+      return (prod?._count?.variants ?? 0) > 0 && (cached === undefined || (Array.isArray(cached) && cached.length === 0));
+    });
+    if (sinCargar) {
+      loadProductVariants(sinCargar.productId, sinCargar.productName);
+      toast.error(`Cargando las variantes de "${sinCargar.productName}": elegí una en la línea y volvé a guardar`);
+      return;
+    }
 
     // Costo por ítem: si el admin lo modificó respecto al de la base, preguntar si quiere
     // actualizar también el costo del producto/variante en la base de datos (cartel por ítem).
@@ -711,7 +725,17 @@ export default function AdminOrders() {
       resetManualForm();
       fetchOrders();
     } catch (err) {
-      toast.error(err.response?.data?.error || "Error al guardar la venta");
+      const msg = err.response?.data?.error || "Error al guardar la venta";
+      toast.error(msg);
+      // El servidor sabe que el producto tiene variantes y la pantalla no (ej. se le agregaron después de
+      // abrir esta ventana): se piden las de las líneas sin variante para que aparezca el selector.
+      if (msg.startsWith("Elegí la variante de")) {
+        for (const it of manualForm.items) {
+          if (it.isCustom || !it.productId || it.variantId) continue;
+          const cached = variantOptionsCache[it.productId];
+          if (!(Array.isArray(cached) && cached.length > 0)) loadProductVariants(it.productId, it.productName);
+        }
+      }
     } finally {
       setSavingManual(false);
     }
@@ -781,6 +805,37 @@ export default function AdminOrders() {
 
   // Al expandir una cotización PENDING, auto-cargar variantes de cada item sin variantId asignada.
   // Esto permite saber de antemano cuáles items necesitan asignación y deshabilitar el botón Aprobar.
+  // Variantes activas de un producto al caché (venta a mano y cotizaciones). Valores del caché:
+  // undefined = nunca se pidió, null = cargando, [] = no tiene, [...] = las variantes, "error" = falló.
+  // Antes un error se guardaba como [] ("no tiene variantes") y quedaba así hasta recargar la página:
+  // en la venta a mano desaparecía el selector, la pantalla dejaba guardar sin variante y el servidor
+  // respondía "Elegí la variante de…" sin que hubiera dónde elegirla (01/12/2026, un pedido de Polanco,
+  // probablemente con el servidor reiniciándose por un deploy).
+  const loadProductVariants = (productId, productName) => {
+    setVariantOptionsCache((prev) => ({ ...prev, [productId]: null })); // null = cargando
+    return productsApi.getById(productId).then((res) => {
+      const variants = (res.data.variants || []).filter((v) => v.active);
+      setVariantOptionsCache((prev) => ({ ...prev, [productId]: variants }));
+      return variants;
+    }).catch(() => {
+      setVariantOptionsCache((prev) => ({ ...prev, [productId]: "error" }));
+      // id: un solo aviso por producto aunque fallen varias líneas a la vez (ej. servidor reiniciándose)
+      toast.error(`No se pudieron cargar las variantes de "${productName || "un producto"}". Tocá «Reintentar» en la línea.`, { id: `variantes-${productId}` });
+      return null;
+    });
+  };
+
+  // Cotización expandida: carga las variantes de una línea sin variante y abre su panel de asignación
+  const loadQuoteItemVariants = (item) => {
+    loadProductVariants(item.productId, item.product?.name).then((variants) => {
+      if (variants && variants.length > 0) {
+        // Auto-abrir el panel y pre-inicializar asignación
+        setVariantPanelOpen((prev) => ({ ...prev, [item.id]: true }));
+        setVariantAssignments((prev) => prev[item.id] ? prev : { ...prev, [item.id]: [{ variantId: "", quantity: item.quantity }] });
+      }
+    });
+  };
+
   useEffect(() => {
     if (expandedOrders.size === 0) return;
     for (const order of orders) {
@@ -792,18 +847,8 @@ export default function AdminOrders() {
         // if (variantOptionsCache[item.productId] !== undefined) continue; // comentado: caché podría ser stale
         // Marcar como cargando (null) para no lanzar requests duplicados mientras se expande
         if (variantOptionsCache[item.productId] === null) continue; // ya hay un fetch en curso
-        setVariantOptionsCache((prev) => ({ ...prev, [item.productId]: null }));
-        productsApi.getById(item.productId).then((res) => {
-          const variants = (res.data.variants || []).filter((v) => v.active);
-          setVariantOptionsCache((prev) => ({ ...prev, [item.productId]: variants }));
-          if (variants.length > 0) {
-            // Auto-abrir el panel y pre-inicializar asignación
-            setVariantPanelOpen((prev) => ({ ...prev, [item.id]: true }));
-            setVariantAssignments((prev) => prev[item.id] ? prev : { ...prev, [item.id]: [{ variantId: "", quantity: item.quantity }] });
-          }
-        }).catch(() => {
-          setVariantOptionsCache((prev) => ({ ...prev, [item.productId]: [] }));
-        });
+        // Antes: el fetch iba acá y un error dejaba [] en el caché (ver loadProductVariants)
+        loadQuoteItemVariants(item);
       }
     }
   }, [expandedOrders, orders]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1113,6 +1158,9 @@ export default function AdminOrders() {
     } catch {
       toast.error("No se pudieron cargar las variantes");
       setVariantPanelOpen((prev) => ({ ...prev, [item.id]: false }));
+      // Antes el caché quedaba en null ("cargando") para siempre: Aprobar seguía bloqueado y al
+      // expandir no se volvía a pedir. "error" = el botón «Asignar variante» vuelve a intentar.
+      setVariantOptionsCache((prev) => ({ ...prev, [item.productId]: "error" }));
     }
   };
 
@@ -1835,6 +1883,13 @@ ${pagesHtml}
                                   </p>
                                   {(() => {
                                     const variants = variantOptionsCache[item.productId];
+                                    // Falló la carga: no es "sin variantes" (antes se confundían y se aprobaba sin asignar)
+                                    if (variants === "error") return (
+                                      <p className="text-xs text-red-600">
+                                        No se pudieron cargar las variantes.{" "}
+                                        <button type="button" onClick={() => loadQuoteItemVariants(item)} className="font-semibold underline">Reintentar</button>
+                                      </p>
+                                    );
                                     if (!variants) return <p className="text-xs text-slate-400">Cargando variantes...</p>;
                                     if (variants.length === 0) return <p className="text-xs text-slate-500 italic">Este producto no tiene variantes — no requiere asignación.</p>;
                                     const rows = variantAssignments[item.id] || [];
@@ -3110,6 +3165,15 @@ ${pagesHtml}
                           const variants = variantOptionsCache[item.productId];
                           if (variants === null) {
                             return <p className="text-xs text-slate-400">Cargando variantes...</p>;
+                          }
+                          // Falló la carga (no es "sin variantes"): avisar y dejar reintentar ahí mismo
+                          if (variants === "error") {
+                            return (
+                              <p className="text-xs text-red-600">
+                                No se pudieron cargar las variantes de este producto.{" "}
+                                <button type="button" onClick={() => loadProductVariants(item.productId, item.productName)} className="font-semibold underline">Reintentar</button>
+                              </p>
+                            );
                           }
                           if (!Array.isArray(variants) || variants.length === 0) return null;
                           return (
