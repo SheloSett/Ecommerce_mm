@@ -512,6 +512,8 @@ funciona -> preguntar si esta bien que deje sumar mas del stock disponible... el
 
 247- "Cómo se ve en la tienda" en la ficha del producto y miniatura en Categorías (01/12/2026): el dueño: "explicá por qué no se muestra si se pisa, en su ficha del producto, para que el admin no se agarre la cabeza" y "¿hay una miniatura de cómo se ve la card según la categoría?". En la ficha (crear y editar), debajo de los tildes, un recuadro con la tarjeta real de la tienda en chico (armada con lo que hay en el formulario) y el porqué: qué tarjeta gana, si viene del tilde o de una categoría, qué queda de iconito, si no tiene stock, y dónde no se distingue a propósito (secciones del inicio, filtro En oferta). En Admin → Categorías, debajo de "Tarjeta de sus productos", la miniatura con un producto real de la categoría. ProductCard tiene un modo preview (sin carrito, favoritos ni sesión, no clickeable). utils/productHighlight.js: highlightSources y explainHighlight, con tests. Solo pantalla, sin migración. ✅
 
+248- Mercado Libre: la placa de IGWT al final de cada publicación (01/12/2026): pedido del dueño ("que suba automáticamente esta foto al final de la publicación"). La placa de confianza ("te trae lo mejor / ¡IMPORTADORES DIRECTOS! / Desde 2005 vendiendo tecnología / Factura A y B, Retiro en persona, Posventa, Stock propio", la misma que arma el publicador con gen_fotos.py confianza) quedó en frontend/public/ml/confianza-igwt.jpg y "Publicar en Mercado Libre" la agrega siempre como última foto (FRONTEND_URL + /ml/confianza-igwt.jpg; en una copia sin https no se agrega). Por eso el producto lleva hasta 9 fotos (antes 10). En la ventana de publicar se ve al final, marcada "siempre al final". Tests en mlPublish.test.js. Sin migración. ✅
+
 ##
 
 

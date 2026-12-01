@@ -23,6 +23,18 @@ const CLOSING = `Producto nuevo. Hacemos facturas A y B.
 
 const TITLE_LIMIT = 60;
 const LISTING_PHOTOS = 10;
+// La placa de confianza de IGWT ("te trae lo mejor / ¡IMPORTADORES DIRECTOS! / Desde 2005...") va siempre
+// como ÚLTIMA foto de cada publicación (pedido del dueño, 01/12/2026). Es la misma que arma el publicador
+// (gen_fotos.py confianza). La sirve la web: frontend/public/ml/confianza-igwt.jpg. Así quedan
+// PRODUCT_PHOTOS lugares para las fotos del producto.
+const TRUST_PHOTO_PATH = "/ml/confianza-igwt.jpg";
+const PRODUCT_PHOTOS = LISTING_PHOTOS - 1;
+// Dirección pública de la placa, o null si la web no tiene una dirección https (Mercado Libre la tiene que
+// poder bajar: en una copia local no se agrega).
+function trustPhotoUrl(env = process.env) {
+  const base = String(env.FRONTEND_URL || "").trim().replace(/\/+$/, "");
+  return /^https:\/\/[^\s/]+$/.test(base) ? `${base}${TRUST_PHOTO_PATH}` : null;
+}
 const VARIANT_LIMIT = 20;
 const R36_MIN_PRICE = 119990;
 const PACKAGE = ["SELLER_PACKAGE_LENGTH", "SELLER_PACKAGE_WIDTH", "SELLER_PACKAGE_HEIGHT", "SELLER_PACKAGE_WEIGHT"];
@@ -129,7 +141,8 @@ function publishProblems(data) {
   if (!(Number.isFinite(data.price) && data.price >= 1)) problems.push("Falta el precio.");
   const photos = Array.isArray(data.photos) ? data.photos : [];
   if (!photos.length) problems.push("Falta al menos una foto.");
-  if (photos.length > LISTING_PHOTOS) problems.push(`Mercado Libre admite ${LISTING_PHOTOS} fotos por publicación y hay ${photos.length}.`);
+  // Antes: hasta LISTING_PHOTOS. Ahora uno menos: el último lugar es de la placa de IGWT.
+  if (photos.length > PRODUCT_PHOTOS) problems.push(`Mercado Libre admite ${LISTING_PHOTOS} fotos y la última es la de IGWT: elegí hasta ${PRODUCT_PHOTOS} del producto (hay ${photos.length}).`);
 
   const units = Array.isArray(data.units) ? data.units : [];
   if (!units.length) problems.push("No hay nada para publicar: todas las variantes están sin stock o ya están en Mercado Libre.");
@@ -205,6 +218,6 @@ function rejection(r) {
 }
 
 module.exports = {
-  HEADER, FOOTER, CLOSING, TITLE_LIMIT, LISTING_PHOTOS, VARIANT_LIMIT, PACKAGE, MARGIN, OWN_ATTRIBUTES,
+  HEADER, FOOTER, CLOSING, TITLE_LIMIT, LISTING_PHOTOS, PRODUCT_PHOTOS, TRUST_PHOTO_PATH, trustPhotoUrl, VARIANT_LIMIT, PACKAGE, MARGIN, OWN_ATTRIBUTES,
   descriptionWith, packageFromProduct, skuCode, listingParts, itemBody, jpgUrl, publishProblems, translate, rejection,
 };

@@ -276,10 +276,13 @@ async function draft(productIdRaw, { categoryId = null } = {}, rawCtx = {}) {
       })),
       photos: photos.map((p, i) => {
         const issue = issues.get(i + 1) || null; // la IA numera las que miró, en el mismo orden
-        const pick = !issue && selected < rules.LISTING_PHOTOS;
+        // Antes: selected < rules.LISTING_PHOTOS. Uno menos: el último lugar es de la placa de IGWT.
+        const pick = !issue && selected < rules.PRODUCT_PHOTOS;
         if (pick) selected++;
         return { url: p.url, selected: pick, issue };
       }),
+      // La placa de IGWT que va al final de cada publicación (null en una copia sin dirección https)
+      trustPhoto: rules.trustPhotoUrl(),
       doubts: [...doubts, ...(drafted?.doubts || [])].slice(0, 25),
       productType: drafted?.productType || null,
       ai: !!drafted,
@@ -436,7 +439,10 @@ async function publishOne(productId, payload, actor, rawCtx) {
   }
 
   const parts = rules.listingParts({ sku: product.sku, attributes: p.attributes, units: chosen, variantAttribute: p.variantAttribute || "COLOR" });
-  const bodies = parts.map((part) => rules.itemBody({ title: p.title, category: p.category, price: p.price, qty: part.qty, pictures, attributes: part.attributes }));
+  // Las fotos del producto y, al final, la placa de IGWT (01/12/2026). Antes: solo pictures.
+  const trust = rules.trustPhotoUrl();
+  const withTrust = trust ? [...pictures, trust] : pictures;
+  const bodies = parts.map((part) => rules.itemBody({ title: p.title, category: p.category, price: p.price, qty: part.qty, pictures: withTrust, attributes: part.attributes }));
   const named = (part) => (part.value ? ` «${part.value}»` : "");
 
   // ¿Ya hay en la cuenta una publicación con ese SKU que no esté vinculada con otro producto? Entonces

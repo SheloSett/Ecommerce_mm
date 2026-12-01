@@ -9,7 +9,9 @@ import { PACKAGE_FIELDS, measureNumber, parsePrice, publishPayload, feeText } fr
 // backend/src/services/ml/mlPublish.js.
 
 const TITLE_LIMIT = 60;
-const PHOTO_LIMIT = 10;
+// Antes: 10. Mercado Libre admite 10 y la última es siempre la placa de IGWT (01/12/2026, ver
+// mlPublishRules.PRODUCT_PHOTOS): quedan 9 para el producto.
+const PHOTO_LIMIT = 9;
 
 function errorText(err, fallback) {
   return err?.response?.data?.error || fallback;
@@ -271,6 +273,13 @@ export default function MlPublishModal({ product, onClose, onDone }) {
                       {p.issue && <span className="absolute bottom-0 inset-x-0 bg-amber-500 text-white text-[10px] leading-tight px-1">revisar</span>}
                     </button>
                   ))}
+                  {/* La placa de IGWT: va siempre al final, no se saca */}
+                  {draft.trustPhoto && (
+                    <div className="relative rounded-lg overflow-hidden border-2 border-emerald-500 aspect-square" title="Va siempre al final de la publicación">
+                      <img src={draft.trustPhoto} alt="Placa de IGWT Store" className="w-full h-full object-cover" />
+                      <span className="absolute bottom-0 inset-x-0 bg-emerald-600 text-white text-[10px] leading-tight px-1">siempre al final</span>
+                    </div>
+                  )}
                 </div>
                 {form.photos.map((p, i) => (p.issue ? (
                   <div key={p.url} className="text-xs text-amber-700">Foto {i + 1}: {p.issue}{p.selected ? "" : " (quedó afuera)"}</div>

@@ -381,6 +381,32 @@ describe("publicar", () => {
     assert.match(r.error, /No se sabe si la publicación se creó.*Revisá en Mercado Libre/);
   });
 
+  // 01/12/2026: la placa de IGWT va siempre como última foto (pedido del dueño)
+  test("la placa de IGWT va al final de cada publicación (con la dirección https de la web)", async () => {
+    const before = process.env.FRONTEND_URL;
+    process.env.FRONTEND_URL = "https://igwtstore.com.ar/";
+    try {
+      product();
+      const d = await draftOf();
+      assert.equal(d.trustPhoto, "https://igwtstore.com.ar/ml/confianza-igwt.jpg");
+      const r = await mlPublish.publish(1, payloadFrom(d), "Ana", ctx());
+      assert.equal(r.ok, true, r.error);
+      const pics = ml.created[0].body.pictures.map((x) => x.source);
+      assert.equal(pics[pics.length - 1], "https://igwtstore.com.ar/ml/confianza-igwt.jpg");
+      assert.equal(pics.length, payloadFrom(d).photos.length + 1);
+    } finally {
+      if (before === undefined) delete process.env.FRONTEND_URL; else process.env.FRONTEND_URL = before;
+    }
+  });
+
+  test("con la placa, el producto puede llevar hasta 9 fotos", () => {
+    const base = { title: "X", category: "MLA1055", price: 1000, units: [{ value: null, qty: 1 }], checks: { facts: true, photos: true, package: true } };
+    const fotos = (n) => Array.from({ length: n }, (_, i) => `https://x.test/${i}.jpg`);
+    assert.ok(!rules.publishProblems({ ...base, photos: fotos(9) }).some((p) => /fotos/.test(p)));
+    assert.ok(rules.publishProblems({ ...base, photos: fotos(10) }).some((p) => /hasta 9/.test(p)));
+    assert.equal(rules.trustPhotoUrl({ FRONTEND_URL: "http://localhost:3000" }), null, "sin https no se agrega");
+  });
+
   // Revisión del 30/11/2026: un 401 o 403 al crear es un "no" seguro, no un "no se sabe".
   test("401 al crear (token vencido en el medio): renueva una vez, reintenta y publica", async () => {
     product();
