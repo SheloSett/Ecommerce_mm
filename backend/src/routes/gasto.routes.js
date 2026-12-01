@@ -5,7 +5,8 @@ const router = express.Router();
 // (token válido) → cualquier cliente logueado podía listar/crear/borrar gastos del negocio.
 const { authMiddleware, adminMiddleware, requireAnyPermission } = require("../middleware/auth.middleware");
 // Todo cambio de stock pasa por services/stock.service.js (ver ahí el porqué).
-const { adjustStock, actorOf, REASONS } = require("../services/stock.service");
+// transaction: el gasto del RMA y su descuento de stock van juntos (ver POST /)
+const { adjustStock, actorOf, REASONS, transaction: stockTransaction } = require("../services/stock.service");
 
 const prisma = require("../lib/prisma"); // cliente único (ver lib/prisma.js)
 
@@ -76,39 +77,42 @@ router.post("/", authMiddleware, adminMiddleware, requireAnyPermission("caja"), 
       }
     }
 
-    const gasto = await prisma.gasto.create({
-      data: {
-        amount:      parseFloat(amount),
-        description,
-        type,
-        currency:    ["ARS", "USD"].includes(currency) ? currency : "ARS",
-        subtype:     validSubtype,
-        productId:   parsedProductId,
-        variantId:   parsedVariantId,
-        date:        date ? new Date(date) : new Date(),
-      },
-    });
+    // El gasto y el descuento del stock del RMA, en UNA transacción: o quedan los dos o ninguno
+    // (01/12/2026). Antes el gasto se guardaba primero y, si el descuento fallaba (un candado de una
+    // compra, la tabla de movimientos), solo quedaba en el log y se respondía 201: la unidad fallada
+    // seguía a la venta en la web y en Mercado Libre. Ahora un error vuelve atrás los dos y el panel lo
+    // dice (y el reintento no duplica el RMA, porque el primero no quedó guardado).
+    const gasto = await stockTransaction(async (tx) => {
+      const created = await tx.gasto.create({
+        data: {
+          amount:      parseFloat(amount),
+          description,
+          type,
+          currency:    ["ARS", "USD"].includes(currency) ? currency : "ARS",
+          subtype:     validSubtype,
+          productId:   parsedProductId,
+          variantId:   parsedVariantId,
+          date:        date ? new Date(date) : new Date(),
+        },
+      });
 
-    // Descontar stock al registrar un RMA (producto y variante ya validados arriba): de la variante si vino,
-    // si no del producto. Pasa por el servicio de stock: nunca baja de 0, respeta el ilimitado, despublica
-    // si no queda nada para vender y queda en el historial con el número de este gasto.
-    if (validSubtype === "RMA" && quantity > 0 && rmaProduct) {
-      const qty = parseInt(quantity) || 1;
-      // El gasto ya quedó guardado: si esto falla no se responde error (un reintento registraría el RMA dos
-      // veces). Queda en el log para corregir el stock a mano.
-      try {
+      // Descontar stock al registrar un RMA (producto y variante ya validados arriba): de la variante si
+      // vino, si no del producto. Pasa por el servicio de stock: nunca baja de 0, respeta el ilimitado,
+      // despublica si no queda nada para vender y queda en el historial con el número de este gasto.
+      if (validSubtype === "RMA" && quantity > 0 && rmaProduct) {
+        const qty = parseInt(quantity) || 1;
         await adjustStock({
           productId: rmaProduct.id,
           ...(rmaVariant ? { variantId: rmaVariant.id } : {}),
           delta:  -qty,
           reason: REASONS.RMA,
-          ref:    { type: "gasto", id: gasto.id },
+          ref:    { type: "gasto", id: created.id },
           actor:  actorOf(req.user),
+          tx,
         });
-      } catch (err) {
-        console.error("RMA: falló el descuento del stock del gasto", gasto.id, err);
       }
-    }
+      return created;
+    });
 
     res.status(201).json(gasto);
   } catch (err) {

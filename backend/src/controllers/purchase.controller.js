@@ -1,4 +1,5 @@
 const prisma = require("../lib/prisma"); // cliente único (ver lib/prisma.js)
+const { reportError } = require("../services/errorAlerts.service");
 // Helper reutilizado para limpiar imágenes al auto-borrar productos creados por una compra.
 // syncProductVisibility: después de una compra se republica lo que volvió a tener stock (ver syncPurchaseProducts).
 const { deleteProductImages, syncProductVisibility } = require("./product.controller");
@@ -239,7 +240,8 @@ async function syncPurchaseProducts(items) {
     try {
       await syncProductVisibility(productId);
     } catch (err) {
-      console.error(`[compras] no se pudo sincronizar la visibilidad del producto ${productId}:`, err.message);
+      // Antes solo console.error: un producto repuesto podía seguir oculto sin que nadie se enterara
+      reportError("Stock", `Compra: no se pudo publicar el producto ${productId} después de reponerlo`, "Revisá si se ve en la tienda. " + err.message);
     }
   }
 }

@@ -33,7 +33,7 @@ class FakePrismaClient {
   constructor() {
     this.product = {
       findUnique: async ({ where }) => clone(db.products[where.id]) || null,
-      update: async ({ where, data }) => clone(Object.assign(db.products[where.id], data)),
+      update: async ({ where, data }) => { if (db.failStock) throw new Error("timeout del candado"); return clone(Object.assign(db.products[where.id], data)); },
     };
     this.productVariant = {
       findUnique: async ({ where }) => clone(db.variants[where.id]) || null,
@@ -45,6 +45,13 @@ class FakePrismaClient {
     };
     // El RMA descuenta por services/stock.service.js: transacción, historial y variantes del producto
     // (para decidir si se despublica).
+    // Transacción con vuelta atrás, como la base real (01/12/2026): si el descuento falla, el gasto no queda
+    const txClient = this;
+    this.$transaction = async (arg) => {
+      if (typeof arg !== "function") return Promise.all(arg);
+      const snap = clone(db);
+      try { return await arg(txClient); } catch (e) { db = snap; throw e; }
+    };
     withStockSupport(this, {
       movements:  () => db.movements,
       variantsOf: (pid) => Object.values(db.variants).filter((v) => v.productId === pid),
@@ -128,5 +135,14 @@ describe("RMA de Caja", () => {
     assert.equal(db.gastos[0].productId, null);
     assert.equal(db.variants[31].stock, 8);
     assert.deepEqual(db.movements, []);
+  });
+
+  // 01/12/2026: antes el gasto quedaba guardado, el descuento fallaba en silencio y se respondía 201
+  test("si falla el descuento del stock, el RMA no queda guardado y el panel recibe el error", async () => {
+    db.failStock = true;
+    const res = await rma({ productId: 1, quantity: 1 });
+    assert.notEqual(res.code, 201);
+    assert.equal(db.gastos.length, 0);
+    assert.equal(db.products[1].stock, 5);
   });
 });

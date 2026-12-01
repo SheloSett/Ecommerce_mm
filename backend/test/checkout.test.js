@@ -114,9 +114,11 @@ class FakePrismaClient {
       findUnique: async ({ where, include }) => {
         const o = db.orders[where.id];
         const out = o ? { ...clone(o), items: itemsWithProduct(o), coupon: o.couponId ? clone(db.coupons[o.couponId]) || null : null } : null;
-        // Para el test de la carrera con el panel: justo después de que applyMpApproval lee el pedido, el
-        // panel lo marca abonado (se queda con el descuento del stock).
-        if (o && include?.items?.include?.product && db.panelClaimsRightAfterRead) {
+        // Para el test de la carrera con el panel: justo después de que la aprobación del pago lee el pedido,
+        // el panel lo marca abonado (se queda con el descuento del stock).
+        // Antes: include?.items?.include?.product (la lectura de applyMpApproval); approveMpPayment lee
+        // con include: { items: true } (01/12/2026).
+        if (o && include?.items && db.panelClaimsRightAfterRead) {
           db.panelClaimsRightAfterRead = false;
           o.stockDeducted = true;
         }
@@ -435,6 +437,9 @@ describe("aviso de pago: el monto tiene que coincidir con el pedido", () => {
     await getOrderPaymentStatus({ params: { orderId: String(id) }, query: {}, headers: {} }, fakeRes());
     assert.equal(db.orders[id].status, "APPROVED");
     assert.equal(db.couponUsages.length, 1);
+    // Los emails salen después de responder (01/12/2026: la pantalla de resultado ya no los espera,
+    // porque con el PDF podían tardar más de lo que espera el navegador): se espera a que salgan.
+    for (let i = 0; i < 50 && emailsSent.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
     assert.ok(emailsSent.includes("sendOrderNotificationToAdmin"), "email al admin");
     assert.ok(emailsSent.includes("sendOrderConfirmationToCustomer"), "email al cliente");
   });
@@ -587,11 +592,16 @@ describe("checkout: descuento por monto de compra", () => {
     assert.equal(mp.preferences[0].items.reduce((s, i) => s + i.unit_price * i.quantity, 0), 1800000);
   });
 
-  test("si la tabla de promos falla, la venta sale igual sin el descuento", async () => {
+  // Antes: "si la tabla de promos falla, la venta sale igual sin el descuento" (201 por el total completo,
+  // aunque el carrito hubiera mostrado la promo). Desde el 01/12/2026 se responde 503 "probá de nuevo" y
+  // no se crea el pedido: un error de lectura no es "no hay promo".
+  test("si la tabla de promos falla, no se crea el pedido y se pide reintentar", async () => {
     db.cartPromos = null; // .filter de null → error en la consulta
+    const antes = Object.keys(db.orders).length;
     const res = await placeOrder({ items: [{ productId: 1, quantity: 1 }] });
-    assert.equal(res.code, 201);
-    assert.equal(db.orders[res.body.id].total, 2000000);
+    assert.equal(res.code, 503);
+    assert.match(res.body.error, /promociones/);
+    assert.equal(Object.keys(db.orders).length, antes);
   });
 });
 

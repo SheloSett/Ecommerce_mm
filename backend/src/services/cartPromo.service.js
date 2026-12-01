@@ -7,6 +7,7 @@
 const prisma = require("../lib/prisma"); // cliente único (ver lib/prisma.js)
 const { promoAppliesTo, promoForCustomer, bestPromoForItems, promoSnapshot } = require("../utils/cartPromo");
 const { loadFlatCategories, collectDescendantIds } = require("../utils/categoryTree");
+const { reportError } = require("./errorAlerts.service");
 
 // Qué productos entran en una promo (24/11/2026): los elegidos sueltos más los de las categorías elegidas
 // y sus subcategorías. Devuelve { ids, label }: ids = lista de ids de producto, o null si la promo es para
@@ -40,10 +41,21 @@ async function resolveScope(promo, flat) {
 
 // Promos prendidas y dentro de su rango de fechas, cada una con eligibleProductIds (null = todos) y
 // scopeLabel.
-// Si la consulta falla, se sigue SIN promo: un problema con la promo nunca puede frenar una venta. El
-// total lo calcula siempre el servidor, así que el cliente paga lo que dice su pedido (sin el descuento),
-// no lo que había visto en el carrito. Queda el error en el log. Por lo mismo, una promo cuyos productos
-// no se pudieron resolver se deja afuera: nunca se descuenta de más.
+// Si no se pueden leer las promos (o las categorías que necesitan), tira PromosUnavailableError: el que
+// llama responde "probá de nuevo" en vez de seguir como si no hubiera promo (01/12/2026).
+// Antes: se seguía SIN promo ("un problema con la promo nunca puede frenar una venta"): el pedido y el
+// pago de Mercado Pago salían por el total completo aunque el carrito hubiera mostrado el descuento, sin
+// ningún aviso; y en el panel decía "no llega al monto de ninguna promo vigente", que no era verdad.
+// Una promo puntual cuyos productos no se pudieron resolver se sigue dejando afuera (nunca se descuenta
+// de más, y un dato roto de una promo no frena todas las ventas), pero ahora avisa por email.
+class PromosUnavailableError extends Error {
+  constructor(cause) {
+    super("No pudimos calcular las promociones vigentes. Probá de nuevo en un momento.");
+    this.code = "PROMOS_UNAVAILABLE";
+    this.cause = cause;
+  }
+}
+
 async function livePromos(now = new Date()) {
   let promos;
   try {
@@ -53,15 +65,16 @@ async function livePromos(now = new Date()) {
     });
   } catch (err) {
     console.error("[promo] no se pudieron leer las promos vigentes:", err.message);
-    return [];
+    // Antes: return [];
+    throw new PromosUnavailableError(err);
   }
   const scoped = promos.some((p) => (p.categoryIds || []).length || (p.productIds || []).length);
   let flat = [];
   if (scoped) {
     try { flat = await loadFlatCategories(prisma); } catch (err) {
       console.error("[promo] no se pudieron leer las categorías:", err.message);
-      return promos.filter((p) => !(p.categoryIds || []).length && !(p.productIds || []).length)
-        .map((p) => ({ ...p, eligibleProductIds: null, scopeLabel: null }));
+      // Antes: seguía solo con las promos de todo el catálogo (las de categorías o productos, afuera)
+      throw new PromosUnavailableError(err);
     }
   }
   const out = [];
@@ -71,6 +84,7 @@ async function livePromos(now = new Date()) {
       out.push({ ...p, eligibleProductIds: ids, scopeLabel: label });
     } catch (err) {
       console.error(`[promo] no se pudieron resolver los productos de la promo ${p.id}:`, err.message);
+      reportError("Promos", `La promo "${p.name || p.id}" quedó afuera: no se pudieron resolver sus productos`, err.message);
     }
   }
   return out;
@@ -90,4 +104,4 @@ async function promoForOrder({ customerType, items, now = new Date() }) {
   return best ? { id: best.promo.id, rule: promoSnapshot(best.promo) } : null;
 }
 
-module.exports = { livePromos, promoForOrder, resolveScope };
+module.exports = { livePromos, promoForOrder, resolveScope, PromosUnavailableError };

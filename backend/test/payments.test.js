@@ -52,7 +52,12 @@ class FakePrismaClient {
       findUnique: async () => ({ stockUnlimited: true }), // sin stock que descontar
       update: async () => ({}),
     };
-    this.productVariant = { findUnique: async () => null, update: async () => ({}), count: async () => 0 };
+    // count: lo usa el descuento de stock; db.failStock simula que esa transacción se cae (candado de una
+    // compra grande, reinicio por deploy)
+    this.productVariant = {
+      findUnique: async () => null, update: async () => ({}),
+      count: async () => { if (db.failStock) throw new Error("Transaction already closed (timeout)"); return 0; },
+    };
     this.couponUsage = { findFirst: async () => null, create: async () => ({}) };
     this.cart = {
       findUnique: async ({ where }) => clone(db.carts[where.customerId]) || null,
@@ -61,6 +66,13 @@ class FakePrismaClient {
       },
     };
     // El stock pasa por services/stock.service.js (en estos tests todo es ilimitado: no se mueve nada)
+    // Transacción con vuelta atrás, como la base real: si algo adentro falla, no queda nada a medias.
+    const txClient = this;
+    this.$transaction = async (arg) => {
+      if (typeof arg !== "function") return Promise.all(arg);
+      const snap = clone(db);
+      try { return await arg(txClient); } catch (e) { db = snap; throw e; }
+    };
     withStockSupport(this);
     this.cartItem = {
       deleteMany: async ({ where }) => {
@@ -87,6 +99,7 @@ stub(require.resolve("mercadopago", { paths: [root] }), { MercadoPagoConfig: cla
 stub(path.join(root, "src/services/email.service.js"), {
   sendOrderNotificationToAdmin: async () => {},
   sendOrderConfirmationToCustomer: async () => {},
+  sendErrorAlert: async () => {}, // reportError (el webhook avisa cuando falla)
 });
 
 const { handleWebhook, getOrderPaymentStatus } = require("../src/controllers/payment.controller");
@@ -143,6 +156,28 @@ describe("webhook de MercadoPago", () => {
     await handleWebhook(webhookReq(222), fakeRes());
     assert.equal(db.orders[10].status, "APPROVED");
     assert.equal(db.orders[10].mpPaymentId, "111");
+  });
+
+  // 01/12/2026: antes el pedido quedaba APPROVED con el stock sin descontar para siempre (se aprobaba en
+  // un paso y el stock iba en otro), y el webhook respondía 200 igual, así que MP no reintentaba.
+  test("si falla el descuento de stock, el pedido NO queda abonado y MP reintenta", async () => {
+    mp.payments[111] = { id: 111, status: "approved", external_reference: "10", transaction_amount: 1000, currency_id: "ARS" };
+    db.failStock = true;
+    const res = fakeRes();
+    await handleWebhook(webhookReq(111), res);
+    assert.equal(res.code, 500, "MP tiene que reintentar");
+    assert.equal(db.orders[10].status, "PENDING");
+    assert.equal(db.orders[10].stockDeducted, false);
+    assert.deepEqual(cartProducts(), [1, 2], "el carrito no se toca");
+
+    // El reintento de MP, ya sin la falla, aprueba normalmente
+    db.failStock = false;
+    const res2 = fakeRes();
+    await handleWebhook(webhookReq(111), res2);
+    assert.equal(res2.code, 200);
+    assert.equal(db.orders[10].status, "APPROVED");
+    assert.equal(db.orders[10].stockDeducted, true);
+    assert.deepEqual(cartProducts(), [2]);
   });
 
   test("pago rechazado de un pedido pendiente: queda rechazado y el carrito no se toca", async () => {

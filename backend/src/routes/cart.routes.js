@@ -181,6 +181,14 @@ async function enrichCarts(carts) {
           ivaRate:        product.ivaRate,
           currency:       product.currency,
         },
+        // Stock de la variante de la línea (01/12/2026). Sin esto el carrito usaba el stock del producto
+        // padre (que con variantes es 0): el "+" quedaba deshabilitado y escribir una cantidad la llevaba a
+        // 0 y borraba la línea.
+        variant: variant && {
+          stock:          variant.stock,
+          stockUnlimited: variant.stockUnlimited,
+          active:         variant.active,
+        },
       };
     });
 
@@ -394,6 +402,12 @@ async function buildGuestCart(rawItems) {
         active:         product.active,
         ivaRate:        product.ivaRate,
         currency:       product.currency,
+      },
+      // Stock de la variante (01/12/2026), igual que el carrito con cuenta: para el tope de cantidad
+      variant: variant && {
+        stock:          variant.stock,
+        stockUnlimited: variant.stockUnlimited,
+        active:         variant.active,
       },
     }];
   });

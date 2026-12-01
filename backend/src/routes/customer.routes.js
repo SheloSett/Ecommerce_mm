@@ -8,6 +8,7 @@ const {
   register,
   customerLogin,
   getAll,
+  getById, // un cliente recién leído para "Editar cliente" (01/12/2026)
   updateStatus,
   updateType,
   updateCustomer,
@@ -122,6 +123,9 @@ router.get("/", authMiddleware, adminMiddleware, requireAnyPermission("clientes"
 router.get("/email-change-requests",                     authMiddleware, adminMiddleware, requireAnyPermission("emails", "clientes"), getAllEmailChangeRequests);
 router.patch("/email-change-requests/:id/approve",       authMiddleware, adminMiddleware, requireAnyPermission("emails", "clientes"), approveEmailChangeRequest);
 router.patch("/email-change-requests/:id/reject",        authMiddleware, adminMiddleware, requireAnyPermission("emails", "clientes"), rejectEmailChangeRequest);
+// Un cliente recién leído, para "Editar cliente" del panel (01/12/2026). Va después de /me y de
+// /email-change-requests, que también son GET y no tienen que caer acá.
+router.get("/:id", authMiddleware, adminMiddleware, requireAnyPermission("clientes"), getById);
 router.patch("/:id/seen", authMiddleware, adminMiddleware, requireAnyPermission("clientes"), markCustomerSeen);
 router.patch("/:id/status", authMiddleware, adminMiddleware, requireAnyPermission("clientes"), updateStatus);
 router.patch("/:id/type", authMiddleware, adminMiddleware, requireAnyPermission("clientes"), updateType);

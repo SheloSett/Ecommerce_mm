@@ -28,6 +28,7 @@ const ALLOWED = {
   ],
   [path.join("routes", "cart.routes.js")]: [
     "stock:          product.stock,",   // respuesta del carrito (lo que hay para mostrar), no una escritura
+    "stock:          variant.stock,",   // ídem, el de la variante de la línea (01/12/2026)
   ],
 };
 // Llamadas al propio servicio: sus argumentos (stock: n) no son escrituras.

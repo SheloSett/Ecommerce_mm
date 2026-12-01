@@ -336,11 +336,34 @@ async function notifyOrderStatusWhatsapp(order, change) {
 // Lección de Shiraf: si el teléfono de la eSIM se apaga, la sesión queda "close" y no vuelve sola. Se
 // reinicia la instancia (alcanza si la sesión sigue viva); si sigue cerrada, UN email a la tienda para
 // que la vuelvan a vincular (como mucho uno cada 12 horas).
+// "No se pudo saber" (null: Evolution lento o con error) NO es "desconectado" (01/12/2026). Antes se
+// reiniciaba igual: cada 10 minutos se cortaba una sesión que estaba abierta (y los envíos en curso),
+// con el riesgo de que WhatsApp la desvincule, que ya pasó una vez. Ahora con null no se toca nada, y
+// si no se puede consultar 3 veces seguidas (30 min) se avisa por email que Evolution no responde.
 let lastDownAlert = 0;
+let lastUnknownAlert = 0; // aparte: el aviso de "no responde" no puede tapar el de "desconectado"
+let unknownInARow = 0;
 async function whatsappWatchdog({ sendAlert } = {}) {
   if (!whatsappConfigured()) return null;
   let state = await whatsappState();
-  if (state === "open") return state;
+  if (state === "open") { unknownInARow = 0; return state; }
+  if (state === null) {
+    unknownInARow += 1;
+    if (unknownInARow >= 3 && Date.now() - lastUnknownAlert > 12 * 3600_000) {
+      lastUnknownAlert = Date.now();
+      console.error("[WHATSAPP] Evolution no responde hace 30 minutos: no se sabe si la eSIM está conectada");
+      sendAlert?.(
+        "WhatsApp de avisos: el servidor de WhatsApp no responde",
+        "Hace 30 minutos que no se puede consultar el estado del WhatsApp de avisos (Evolution no responde).\n\n" +
+        "No se reinició nada, para no cortar una sesión que puede estar bien. Si los avisos no llegan,\n" +
+        "revisá el contenedor de Evolution en el servidor.\n\n" +
+        "Mientras tanto los avisos siguen saliendo por email.",
+      );
+    }
+    return state;
+  }
+  unknownInARow = 0;
+  // Antes: if (state === "open") return state; y con cualquier otro estado (también null) se reiniciaba
   await restartWhatsapp();
   await new Promise((r) => setTimeout(r, 15_000));
   state = await whatsappState();

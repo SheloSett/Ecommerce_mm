@@ -65,6 +65,7 @@ describe("carrito sin cuenta", () => {
       id: "g-1-0", productId: 1, variantId: null, variantLabel: null, name: "Cable USB", image: "cable.jpg", quantity: 2,
       price: 900, previousPrice: null, priceChanged: false, outOfStock: false, currency: "ARS",
       product: { stock: 10, stockUnlimited: false, active: true, ivaRate: 21, currency: "ARS" },
+      variant: null, // sin variante; con variante trae su stock (01/12/2026)
     }]);
   });
 
@@ -89,6 +90,9 @@ describe("carrito sin cuenta", () => {
     assert.deepEqual([roja.id, roja.variantId, roja.variantLabel, roja.price, roja.outOfStock], ["g-2-21", 21, "Color: Rojo / Modelo: A15", 5200, false]);
     const azul = await only({ productId: 2, variantId: 22, quantity: 1 });
     assert.deepEqual([azul.price, azul.outOfStock], [5000, true]); // sin stock
+    // El stock de la variante viaja para el tope de cantidad del carrito (01/12/2026)
+    assert.equal(roja.variant.stockUnlimited, false);
+    assert.equal(azul.variant.stock, 0);
   });
 
   test("lo que no se puede comprar queda marcado: sin stock, pausado, solo mayoristas, variante de otro producto o inactiva", async () => {

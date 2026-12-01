@@ -50,6 +50,20 @@ const { computeOrderTotals } = require("../utils/orderTotals");
 const { resolveOrderShipping } = require("../services/shipping.service");
 // Descuento por monto de compra (Black Friday): qué promo vigente le toca a un pedido
 const { promoForOrder } = require("../services/cartPromo.service");
+const { reportError } = require("../services/errorAlerts.service");
+
+// promoForOrder, pero si no se pudieron leer las promos responde 503 "probá de nuevo" y devuelve
+// { sent: true } (el que llama corta ahí). Antes un error de lectura se tomaba como "no hay promo": el
+// pedido salía sin el descuento que el cliente vio en el carrito (01/12/2026, ver cartPromo.service).
+async function promoOr503(res, args) {
+  try {
+    return { promo: await promoForOrder(args) };
+  } catch (err) {
+    if (err?.code !== "PROMOS_UNAVAILABLE") throw err;
+    res.status(503).json({ error: err.message });
+    return { sent: true };
+  }
+}
 
 // Datos del proveedor que viajan en los pedidos del panel (producto y variante). La orden de compra
 // imprime la calle y el teléfono junto al nombre. Antes solo iban id y nombre, y para que la
@@ -158,26 +172,25 @@ const ORDER_WITH_ITEMS_INCLUDE = {
 // existe un registro para esa orden, no crea otro (protege ante webhooks repetidos de MP o doble
 // cambio de estado). Se llama desde updateOrderStatus y desde el webhook cuando la orden pasa a
 // APPROVED. Antes el uso se registraba al crear la orden, y un pago fallido/abandonado lo consumia.
-async function recordCouponUsageOnApproval(orderId) {
-  try {
-    const order = await prisma.order.findUnique({
-      where:  { id: orderId },
-      select: { couponId: true, customerEmail: true },
-    });
-    if (!order?.couponId) return; // la orden no usó cupón
-    const already = await prisma.couponUsage.findFirst({ where: { orderId } });
-    if (already) return; // ya registrado (webhook/estado repetido)
-    await prisma.couponUsage.create({
-      data: {
-        couponId:      order.couponId,
-        orderId,
-        customerEmail: (order.customerEmail || "").toLowerCase(),
-      },
-    });
-  } catch (e) {
-    // No bloquear la aprobación de la orden por un error al registrar el uso del cupón.
-    console.error("recordCouponUsageOnApproval error:", e.message);
-  }
+// client: la transacción del cambio de estado (01/12/2026). Antes iba aparte y con el error tragado
+// ("no bloquear la aprobación"): si fallaba, el pedido quedaba aprobado con descuento y el uso no se
+// contaba nunca, así que un cupón de un solo uso se podía volver a usar. Ahora, si falla, no se aprueba.
+async function recordCouponUsageOnApproval(orderId, client = prisma) {
+  const order = await client.order.findUnique({
+    where:  { id: orderId },
+    select: { couponId: true, customerEmail: true },
+  });
+  if (!order?.couponId) return; // la orden no usó cupón
+  const already = await client.couponUsage.findFirst({ where: { orderId } });
+  if (already) return; // ya registrado (webhook/estado repetido)
+  await client.couponUsage.create({
+    data: {
+      couponId:      order.couponId,
+      orderId,
+      customerEmail: (order.customerEmail || "").toLowerCase(),
+    },
+  });
+  // Antes todo iba en try { ... } catch (e) { console.error("recordCouponUsageOnApproval error:", e.message); }
 }
 
 // GET /api/orders - Listar órdenes (solo admin)
@@ -711,7 +724,10 @@ async function createOrderInner(req, res) {
     // Descuento por monto (ej. Black Friday): la promo vigente para este tipo de cliente que más
     // descuento da con este carrito. Como los precios, la decide SIEMPRE el servidor: el navegador solo
     // la muestra. null si no hay promo o el carrito no llega al primer escalón.
-    const promoAplicada = await promoForOrder({ customerType: isMayorista ? "MAYORISTA" : "MINORISTA", items: orderItems });
+    // Antes: const promoAplicada = await promoForOrder({ ... }); — un error de lectura era "sin promo"
+    const promoCheckout = await promoOr503(res, { customerType: isMayorista ? "MAYORISTA" : "MINORISTA", items: orderItems });
+    if (promoCheckout.sent) return;
+    const promoAplicada = promoCheckout.promo;
 
     const totales = computeOrderTotals({
       items:  orderItems,
@@ -954,6 +970,11 @@ async function updateOrderStatus(req, res) {
 
       const order = await tx.order.update({ where: { id: existing.id }, data: updateData });
 
+      // Uso del cupón: en la misma transacción que la aprobación (ver recordCouponUsageOnApproval)
+      if (status === "APPROVED" && existing.status !== "APPROVED") {
+        await recordCouponUsageOnApproval(existing.id, tx);
+      }
+
       const touched  = new Set(); // productos a publicar o despublicar al final
       const deducted = [];        // productos sin variantes descontados: para el reparto entre otros pedidos
 
@@ -1111,7 +1132,7 @@ async function updateOrderStatus(req, res) {
     // Registrar el uso del cupón ahora que la orden está aprobada (pago confirmado).
     // Antes se registraba al crear la orden y un pago fallido igual lo consumía. Idempotente.
     if (status === "APPROVED" && existing.status !== "APPROVED") {
-      await recordCouponUsageOnApproval(existing.id);
+      // Antes: await recordCouponUsageOnApproval(existing.id); — ahora va dentro de la transacción de arriba
       // Si el admin aprueba a mano (ej. un pago de MercadoPago cuyo aviso no llegó), lo comprado
       // también sale del carrito del cliente. Ver utils/cartCleanup.js.
       await removeOrderedItemsFromCart(prisma, existing.id);
@@ -2413,6 +2434,19 @@ async function updateMyQuoteItems(req, res) {
       return res.status(400).json({ error: "Esta cotización ya no se puede modificar. Escribinos y la vemos juntos." });
     }
 
+    // baseItemIds: las líneas que el cliente vio al empezar a editar (01/12/2026). Las líneas que no vienen
+    // se borran, así que si la tienda agregó una mientras tanto, guardar con la copia vieja la borraba sin
+    // que el cliente la hubiera visto. Si hay una línea que no estaba en su copia: 409 y la pantalla la
+    // recarga. (No se compara updatedAt: cambia también cuando el admin solo abre la cotización.)
+    // Sin baseItemIds (una pestaña con la versión anterior de la tienda) se sigue como antes.
+    const { baseItemIds } = req.body;
+    if (Array.isArray(baseItemIds)) {
+      const vistas = new Set(baseItemIds.map((v) => parseInt(v)));
+      if (order.items.some((i) => !vistas.has(i.id))) {
+        return res.status(409).json({ error: "La cotización cambió mientras la editabas. Revisala de nuevo antes de guardar." });
+      }
+    }
+
     const isMayorista = order.customerType === "MAYORISTA";
     const tipoCliente = isMayorista ? "MAYORISTA" : "MINORISTA";
     const actuales    = new Map(order.items.map((i) => [i.id, i]));
@@ -2624,7 +2658,11 @@ async function updateMyQuoteItems(req, res) {
     }
 
     for (const pid of productIds) {
-      try { await syncProductVisibility(pid); } catch (_) { /* no bloquear por esto */ }
+      // Antes: catch (_) { /* no bloquear por esto */ } — sin aviso, un producto podía quedar oculto con
+      // stock (o publicado sin stock) hasta el próximo cambio de stock. Sigue sin frenar, pero avisa.
+      try { await syncProductVisibility(pid); } catch (err) {
+        reportError("Stock", `No se pudo publicar u ocultar el producto ${pid} según su stock`, "Revisá si se ve bien en la tienda. " + err.message);
+      }
     }
 
     // ── 6. La cotización vuelve a revisión ──
@@ -3259,7 +3297,10 @@ async function createManualOrder(req, res) {
     // ninguna vigente (terminó mientras armaba la venta), se avisa en vez de registrar la venta sin ella.
     let promoManual = null;
     if (applyPromo === true) {
-      promoManual = await promoForOrder({ customerType: customerType === "MAYORISTA" ? "MAYORISTA" : "MINORISTA", items: orderItems });
+      // Antes: promoManual = await promoForOrder({ ... }); — si fallaba la lectura decía "no llega al monto"
+      const pr = await promoOr503(res, { customerType: customerType === "MAYORISTA" ? "MAYORISTA" : "MINORISTA", items: orderItems });
+      if (pr.sent) return;
+      promoManual = pr.promo;
       if (!promoManual) {
         return res.status(400).json({ error: "La venta no llega al monto de ninguna promo vigente. Destildá \"Aplicar promo\" para registrarla igual." });
       }
@@ -3427,7 +3468,10 @@ async function createManualOrder(req, res) {
     // filter(Boolean): descarta los ítems libres (productId null) que no corresponden a ningún producto.
     const affectedIds = [...new Set(orderItems.map((i) => i.productId).filter(Boolean))];
     for (const pid of affectedIds) {
-      try { await syncProductVisibility(pid); } catch (_) { /* no bloquear la venta por esto */ }
+      // Antes: catch (_) { /* no bloquear la venta por esto */ } — sin aviso (ver el de arriba)
+      try { await syncProductVisibility(pid); } catch (err) {
+        reportError("Stock", `No se pudo publicar u ocultar el producto ${pid} según su stock`, "Revisá si se ve bien en la tienda. " + err.message);
+      }
     }
 
     // Reconstruir el "product" de los ítems libres desde su productName, así la respuesta ya
@@ -3755,7 +3799,10 @@ async function modifyOrder(req, res) {
         }),
         ...preparedNew.map((p) => ({ productId: p.pid, price: p.price, quantity: p.qty, currency: effectiveCurrency({ product: p.product }) })),
       ];
-      overridePromo = await promoForOrder({ customerType: order.customerType, items: lineasFinales });
+      // Antes: overridePromo = await promoForOrder({ ... }); — si fallaba la lectura decía "no llega al monto"
+      const pr = await promoOr503(res, { customerType: order.customerType, items: lineasFinales });
+      if (pr.sent) return;
+      overridePromo = pr.promo;
       if (!overridePromo) {
         return res.status(400).json({ error: "El pedido no llega al monto de ninguna promo vigente. Destildá \"Aplicar promo\" para guardarlo igual." });
       }
