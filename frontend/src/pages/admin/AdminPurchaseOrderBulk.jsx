@@ -41,7 +41,11 @@ const itemSupplier = (item) => item.supplier ?? item.variant?.supplier ?? item.p
 // tiene ninguno cargado. Antes no se mostraban y la dirección se escribía dentro del nombre.
 const supplierContact = (g) => [g.street && `📍 ${g.street}`, g.phone && `📞 ${g.phone}`].filter(Boolean).join(" · ");
 // Clave para consolidar el mismo producto/variante entre varias órdenes.
-const mergeKey = (item) => `${item.productId}::${item.variantId ?? "base"}::${itemCostCurrency(item)}`;
+// Productos libres (o borrados, productId null): cada línea va sola. Antes todos daban la misma clave
+// ("null::base::ARS") y quedaban juntos en una fila con el nombre del primero (01/12/2026).
+const mergeKey = (item) => item.productId == null
+  ? `free::${item.id}`
+  : `${item.productId}::${item.variantId ?? "base"}::${itemCostCurrency(item)}`;
 
 // "Orden de compra combinada": toma varias órdenes (?ids=1,2,3), junta sus productos AGRUPADOS por
 // proveedor y SUMANDO cantidades del mismo producto entre ventas, para comprarle a cada proveedor

@@ -1180,6 +1180,25 @@ function costoMaestroEnMoneda(product, expectedCurrency) {
   return product.cost ?? 0;
 }
 
+// Costo propio de las variantes de las líneas que no tienen costo guardado: variantId -> cost (null =
+// usa el del producto). Una sola consulta. Lo usan las ganancias del Dashboard y de Métricas: antes
+// caían directo al costo del producto padre, mientras el detalle del pedido y la orden de compra usaban
+// el de la variante, y una variante más cara que el padre mostraba más ganancia que la real (01/12/2026).
+async function costosDeVariantes(items) {
+  const ids = [...new Set(items.filter((i) => i.cost == null && i.variantId).map((i) => i.variantId))];
+  if (ids.length === 0) return new Map();
+  const variants = await prisma.productVariant.findMany({ where: { id: { in: ids } }, select: { id: true, cost: true } });
+  return new Map(variants.map((v) => [v.id, v.cost]));
+}
+
+// Como costoMaestroEnMoneda, pero con el costo de la variante primero. La variante no tiene moneda
+// propia: su costo está en la moneda del producto, así que vale el mismo control de moneda.
+function costoCatalogoEnMoneda(item, expectedCurrency, variantCosts) {
+  if (!item.product) return 0;
+  if ((item.product.currency || "ARS") !== expectedCurrency) return 0;
+  return (item.variantId ? variantCosts.get(item.variantId) : null) ?? item.product.cost ?? 0;
+}
+
 // GET /api/orders/stats - Estadísticas para el dashboard (admin)
 // Soporta filtro por fecha: ?dateFrom=YYYY-MM-DD&dateTo=YYYY-MM-DD
 async function getStats(req, res) {
@@ -1261,6 +1280,7 @@ async function getStats(req, res) {
     // bien guardada en Order.total (los viejos siguen reconstruyéndose desde las líneas).
     const revenue = (totalRevenue._sum.total || 0) + mixedArsRevenue + (mixedNewRevenue._sum.total || 0);
     // Costo total = suma de (cantidad × costo unitario) por cada item
+    const variantCosts = await costosDeVariantes(approvedItems);
     const totalCost = approvedItems.reduce((sum, item) => {
       // Antes: solo item.product?.cost (costo MAESTRO), ignorando el costo guardado en la orden.
       // return sum + item.quantity * (item.product?.cost || 0);
@@ -1270,7 +1290,8 @@ async function getStats(req, res) {
       // en USD con una variante en pesos deja líneas ARS cuyo costo maestro está en dólares → ese
       // número se sumaba tal cual a un total en pesos.
       // const unitCost = item.cost ?? item.product?.cost ?? 0;
-      const unitCost = item.cost ?? costoMaestroEnMoneda(item.product, "ARS");
+      // Antes: item.cost ?? costoMaestroEnMoneda(item.product, "ARS") — ignoraba el costo de la variante
+      const unitCost = item.cost ?? costoCatalogoEnMoneda(item, "ARS", variantCosts);
       return sum + item.quantity * unitCost;
     }, 0);
     // IVA facturado en pesos. NO es ingreso de la tienda: se le cobra al cliente y se le gira a
@@ -1352,8 +1373,10 @@ async function getStatsUsd(req, res) {
     //   const unitCost = item.cost ?? item.product?.cost ?? 0;
     //   return sum + item.quantity * unitCost;
     // }, 0);
+    const variantCosts = await costosDeVariantes(usdItems);
     const totalCost = usdItems.reduce((sum, item) => {
-      const unitCost = item.cost ?? costoMaestroEnMoneda(item.product, "USD");
+      // Antes: item.cost ?? costoMaestroEnMoneda(item.product, "USD") — ignoraba el costo de la variante
+      const unitCost = item.cost ?? costoCatalogoEnMoneda(item, "USD", variantCosts);
       return sum + item.quantity * unitCost;
     }, 0);
 
@@ -1536,11 +1559,12 @@ async function saveOriginalAndMarkModified(orderId, order) {
       items: preItems.map((i) => ({
         id:        i.id,
         productId: i.productId,
-        name:      i.product?.name || "",
+        // productName/productImage: los productos libres no tienen producto (01/12/2026)
+        name:      i.product?.name || i.productName || "",
         price:     i.price,
         currency:  i.currency,
         quantity:  i.quantity,
-        image:     i.product?.images?.[0] || null,
+        image:     i.product?.images?.[0] || i.productImage || null,
       })),
       total:          order.total,
       ivaAmount:      order.ivaAmount      || 0,
@@ -1663,6 +1687,39 @@ async function updateOrderItem(req, res) {
   } catch (err) {
     console.error("updateOrderItem error:", err);
     res.status(500).json({ error: "Error al actualizar el item" });
+  }
+}
+
+// PATCH /api/orders/:orderId/items/:itemId/supplier - Admin: proveedor de UNA línea para este pedido
+// (OrderItem.supplierId; null = vuelve al de la variante o al del producto). Lo usa el selector de
+// proveedor de Cotizaciones cuando la línea ya tenía uno elegido en "Modificar pedido". Aparte de
+// updateOrderItem a propósito: es un dato interno de la compra, así que no recalcula totales, no marca
+// el pedido como modificado ni cambia lo que ve el cliente (01/12/2026).
+async function updateOrderItemSupplier(req, res) {
+  try {
+    const orderId = parseInt(req.params.orderId);
+    const itemId  = parseInt(req.params.itemId);
+    if (isNaN(orderId) || isNaN(itemId)) return res.status(400).json({ error: "Pedido o línea inválidos" });
+    const raw = req.body?.supplierId;
+    const supplierId = raw === "" || raw === null || raw === undefined ? null : parseInt(raw, 10);
+    if (supplierId !== null && isNaN(supplierId)) return res.status(400).json({ error: "Proveedor inválido" });
+
+    const item = await prisma.orderItem.findFirst({ where: { id: itemId, orderId } });
+    if (!item) return res.status(404).json({ error: "Item no encontrado" });
+    if (!item.productId) return res.status(400).json({ error: "Los productos libres no tienen proveedor" });
+    if (supplierId !== null && !(await prisma.supplier.findUnique({ where: { id: supplierId }, select: { id: true } }))) {
+      return res.status(400).json({ error: "El proveedor elegido ya no existe" });
+    }
+
+    const updated = await prisma.orderItem.update({
+      where:  { id: itemId },
+      data:   { supplierId },
+      select: { id: true, supplierId: true, supplier: { select: SUPPLIER_SELECT } },
+    });
+    res.json(updated);
+  } catch (err) {
+    console.error("updateOrderItemSupplier error:", err);
+    res.status(500).json({ error: "Error al cambiar el proveedor" });
   }
 }
 
@@ -2831,6 +2888,7 @@ async function getMetrics(req, res) {
       .slice(0, 10);
 
     // ── Top 10 productos más vendidos (por cantidad) ─────────────────────────
+    const variantCosts = await costosDeVariantes(items);
     const productSalesMap = {};
     for (const item of items) {
       // Si el producto fue borrado (productId null), agrupamos por el snapshot para no fusionar todos
@@ -2852,7 +2910,8 @@ async function getMetrics(req, res) {
       // Antes: el costo de la ganancia usaba solo item.product?.cost (costo maestro).
       // profit += item.price * item.quantity - (item.product?.cost || 0) * item.quantity;
       // Ahora: usa el costo guardado en la orden (item.cost) y solo cae al del producto si es null.
-      const unitCost = item.cost ?? item.product?.cost ?? 0;
+      // Y si es null, el de la variante antes que el del producto (01/12/2026).
+      const unitCost = item.cost ?? (item.variantId ? variantCosts.get(item.variantId) : null) ?? item.product?.cost ?? 0;
       productSalesMap[pid].profit += item.price * item.quantity - unitCost * item.quantity;
     }
     const allProducts = Object.values(productSalesMap);
@@ -3552,7 +3611,8 @@ async function modifyOrder(req, res) {
       return res.status(400).json({ error: "La lista de items no puede estar vacía" });
     }
 
-    // productId -> nuevo costo, para propagar al producto al final (solo si applyCostToProduct).
+    // "productId:variantId" -> { productId, variantId, cost }: costos que cambiaron, para propagar al
+    // producto o a la variante al final (solo si applyCostToProduct).
     const costToPropagate = new Map();
     // "productId:variantId" -> { productId, variantId, supplierId } (solo si applySupplierToProduct).
     const supplierToPropagate = new Map();
@@ -3574,10 +3634,23 @@ async function modifyOrder(req, res) {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
       include: {
-        items: { include: { product: { select: { id: true, name: true, images: true } } } },
+        // cost: para saber si el costo de una línea cambió de verdad (ver costoAntes, más abajo)
+        items: { include: { product: { select: { id: true, name: true, images: true, cost: true } } } },
       },
     });
     if (!order) return res.status(404).json({ error: "Orden no encontrada" });
+
+    // Costo propio de las variantes de las líneas existentes (null = usa el del producto).
+    const lineVariantIds = [...new Set(order.items.map((i) => i.variantId).filter(Boolean))];
+    const lineVariantCost = new Map(
+      lineVariantIds.length
+        ? (await prisma.productVariant.findMany({ where: { id: { in: lineVariantIds } }, select: { id: true, cost: true } }))
+            .map((v) => [v.id, v.cost])
+        : []
+    );
+    // Costo que mostraba la línea antes de este cambio: el guardado en la línea, si no el de la
+    // variante, si no el del producto (el mismo que el panel pone de entrada en "Costo $").
+    const costoAntes = (i) => i.cost ?? (i.variantId ? lineVariantCost.get(i.variantId) : null) ?? i.product?.cost ?? null;
 
     // ajustaStock: el stock se mueve solo si hay stock descontado a nombre de esta orden (mismo criterio
     // que updateOrderItem, deleteOrderItem y addItemToOrder). Antes "Modificar pedido" lo movía siempre:
@@ -3591,18 +3664,23 @@ async function modifyOrder(req, res) {
     const originalSnapshot = order.originalSnapshot
       ? order.originalSnapshot
       : {
+          // currency, shippingCost y el nombre/foto de los productos libres faltaban acá (sí estaban en
+          // saveOriginalAndMarkModified): "Ver pedido original" mostraba los dólares como pesos, no
+          // mostraba el envío aunque el total lo incluía, y los libres salían sin nombre (01/12/2026).
           items: order.items.map((i) => ({
             id:        i.id,
             productId: i.productId,
-            name:      i.product?.name || "",
+            name:      i.product?.name || i.productName || "",
             price:     i.price,
+            currency:  i.currency,
             quantity:  i.quantity,
-            image:     i.product?.images?.[0] || null,
+            image:     i.product?.images?.[0] || i.productImage || null,
           })),
           total:          order.total,
           ivaAmount:      order.ivaAmount      || 0,
           couponDiscount: order.couponDiscount || 0,
           promoDiscount:  order.promoDiscount  || 0, // descuento por monto del pedido original
+          shippingCost:   order.shippingCost   || 0,
         };
 
     // Separar items entrantes: los que tienen itemId (existentes) vs los nuevos
@@ -3730,9 +3808,15 @@ async function modifyOrder(req, res) {
         data:  { quantity: newQty, price: newPrice, listPrice: listNext, ...(costUpdate !== undefined ? { cost: costUpdate } : {}), ...(imgUpdate !== undefined ? { productImage: imgUpdate } : {}), ...(supplierUpdate !== undefined ? { supplierId: supplierUpdate } : {}) },
       });
 
-      // Si el admin confirmó propagar al producto y este item tiene un costo numérico, anotarlo.
-      if (applyCostToProduct && typeof costUpdate === "number" && !isNaN(costUpdate)) {
-        costToPropagate.set(existingItem.productId, costUpdate);
+      // Si el admin confirmó propagar al producto, anotar el costo de esta línea SOLO si cambió.
+      // Antes: se anotaba el de todas las líneas con costo, y el panel manda siempre el costo de todas:
+      // al cambiar el costo de una, el costo viejo guardado en otra pisaba el costo de su producto.
+      // Va a la variante si la línea es de una variante (como la venta a mano), si no al producto.
+      if (applyCostToProduct && existingItem.productId && typeof costUpdate === "number" && !isNaN(costUpdate)
+          && costUpdate !== costoAntes(existingItem)) {
+        costToPropagate.set(`${existingItem.productId}:${existingItem.variantId ?? ""}`, {
+          productId: existingItem.productId, variantId: existingItem.variantId ?? null, cost: costUpdate,
+        });
       }
       // Ídem proveedor: solo si cambió respecto del que tenía la línea.
       if (applySupplierToProduct && typeof supplierUpdate === "number" && supplierUpdate !== existingItem.supplierId) {
@@ -3783,9 +3867,12 @@ async function modifyOrder(req, res) {
         },
       });
 
-      // Propagar al producto si corresponde (mismo criterio que los items existentes).
-      if (applyCostToProduct && newItemCost !== null && !isNaN(newItemCost)) {
-        costToPropagate.set(pid, newItemCost);
+      // Propagar si corresponde (mismo criterio que los items existentes): solo si el costo escrito es
+      // distinto del que trae el catálogo, y a la variante si la línea es de una variante.
+      // Antes: costToPropagate.set(pid, newItemCost) — el costo de una variante pisaba el del padre.
+      const catalogCost = (variant ? variant.cost : null) ?? product.cost ?? null;
+      if (applyCostToProduct && newItemCost !== null && !isNaN(newItemCost) && newItemCost !== catalogCost) {
+        costToPropagate.set(`${pid}:${newItemVariantId ?? ""}`, { productId: pid, variantId: newItemVariantId, cost: newItemCost });
       }
     }
 
@@ -3794,15 +3881,43 @@ async function modifyOrder(req, res) {
     //  1. Congelamos el costo VIEJO en las órdenes ANTERIORES (items de ese producto con cost null,
     //     de OTRAS órdenes) para que NO cambien al mover el costo maestro.
     //  2. Actualizamos el costo maestro del producto → lo heredan los PRÓXIMOS pedidos.
-    for (const [pid, newCost] of costToPropagate) {
+    // Va a donde está el costo que hoy usa esa línea, como el proveedor (más abajo): si la variante tiene
+    // costo propio, a la VARIANTE, congelando solo en las líneas de esa variante; si usa el del producto
+    // (o ya no existe), al PRODUCTO, como dice el cartel. Antes iba siempre al producto y se congelaba en
+    // las líneas de todas sus variantes, aunque las que tienen costo propio no lo usaban (01/12/2026).
+    for (const { productId: pid, variantId, cost: newCost } of costToPropagate.values()) {
       const prod = await prisma.product.findUnique({ where: { id: pid }, select: { cost: true } });
       if (!prod) continue;
+
+      const variant = variantId
+        ? await prisma.productVariant.findUnique({ where: { id: variantId }, select: { cost: true } })
+        : null;
+      if (variant && variant.cost != null) {
+        if (variant.cost === newCost) continue; // no hubo cambio real de costo
+        // Lo que mostraban las líneas de esta variante sin costo guardado
+        const oldCost = variant.cost;
+        await prisma.orderItem.updateMany({
+          where: { variantId, cost: null, orderId: { not: orderId } },
+          data:  { cost: oldCost ?? 0 },
+        });
+        await prisma.productVariant.update({ where: { id: variantId }, data: { cost: newCost } });
+        continue;
+      }
+
       const oldCost = prod.cost;
       if (oldCost === newCost) continue; // no hubo cambio real de costo
 
-      // Congelar el costo efectivo viejo en las órdenes anteriores (oldCost; si era null, 0 = lo que mostraban)
+      // Congelar el costo efectivo viejo en las órdenes anteriores (oldCost; si era null, 0 = lo que
+      // mostraban), solo en las líneas que usaban el costo del producto: sin variante, o de una
+      // variante sin costo propio.
+      const conCostoPropio = (await prisma.productVariant.findMany({
+        where: { productId: pid, cost: { not: null } }, select: { id: true },
+      })).map((v) => v.id);
       await prisma.orderItem.updateMany({
-        where: { productId: pid, cost: null, orderId: { not: orderId } },
+        where: {
+          productId: pid, cost: null, orderId: { not: orderId },
+          ...(conCostoPropio.length ? { OR: [{ variantId: null }, { variantId: { notIn: conCostoPropio } }] } : {}),
+        },
         data:  { cost: oldCost ?? 0 },
       });
 
@@ -3921,7 +4036,7 @@ module.exports = {
   uploadManualItemImage,
   getOrders, getOrder, createOrder, updateOrderStatus, updateOrderFields, getStats, getStatsUsd, getMetrics, deleteOrder,
   getMyOrders, getMyOrderById, getMyCotizaciones, getMyQuoteById, updateMyQuoteItems,
-  updateOrderItem, deleteOrderItem, addItemToOrder, modifyOrder,
+  updateOrderItem, updateOrderItemSupplier, deleteOrderItem, addItemToOrder, modifyOrder,
   publishCotizacion, approveCotizacion, cancelByCustomer, confirmCotizacionPayment,
   applyCouponToOrder, createManualOrder, getBadgeCounts, markOrderSeen,
   // buildSnapshot se exporta para scripts/republicar-snapshots-cotizaciones.js, que arregla las

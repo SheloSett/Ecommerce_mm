@@ -92,17 +92,39 @@ function parseRange(query) {
 
 // ─── Finanzas por orden ───────────────────────────────────────────────────────
 
+// variantId: para tomar el costo (y el proveedor) de la variante, ver conVariantes (01/12/2026).
 const ORDER_ITEM_SELECT = {
-  id: true, productId: true, quantity: true, price: true, cost: true, currency: true,
+  id: true, productId: true, variantId: true, quantity: true, price: true, cost: true, currency: true,
   product: { select: { id: true, name: true, images: true, cost: true, currency: true } },
 };
+
+// Le agrega a cada línea con variante el costo y el proveedor propios de esa variante (variantCost,
+// variantSupplier; null = usa los del producto). Una sola consulta. Antes las ganancias de Analíticas
+// usaban el costo del producto padre aunque la variante tuviera uno propio, mientras el detalle del
+// pedido y la orden de compra usaban el de la variante.
+async function conVariantes(items) {
+  const ids = [...new Set(items.filter((i) => i.variantId).map((i) => i.variantId))];
+  if (ids.length === 0) return items;
+  const variants = await prisma.productVariant.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, cost: true, supplier: { select: { id: true, name: true } } },
+  });
+  const byId = new Map(variants.map((v) => [v.id, v]));
+  for (const it of items) {
+    const v = it.variantId ? byId.get(it.variantId) : null;
+    if (v) { it.variantCost = v.cost; it.variantSupplier = v.supplier; }
+  }
+  return items;
+}
 
 function unitCostArs(item) {
   if (item.cost !== null && item.cost !== undefined) return item.cost;
   const p = item.product;
   if (!p) return 0;
   if ((p.currency || "ARS") !== "ARS") return 0;
-  return p.cost ?? 0;
+  // La variante no tiene moneda propia: su costo está en la moneda del producto (mismo control).
+  // Antes: return p.cost ?? 0;
+  return item.variantCost ?? p.cost ?? 0;
 }
 
 // Facturación, IVA, costo y ganancia en pesos + facturación en dólares de UNA orden aprobada.
@@ -135,8 +157,8 @@ function orderFinancials(order) {
   };
 }
 
-function approvedOrdersIn(from, to, extraInclude = {}) {
-  return prisma.order.findMany({
+async function approvedOrdersIn(from, to, extraInclude = {}) {
+  const orders = await prisma.order.findMany({
     where: { status: "APPROVED", createdAt: { gte: from, lte: to } },
     select: {
       id: true, customerId: true, customerName: true, customerEmail: true, customerType: true,
@@ -146,6 +168,8 @@ function approvedOrdersIn(from, to, extraInclude = {}) {
       items: { select: { ...ORDER_ITEM_SELECT, ...extraInclude } },
     },
   });
+  await conVariantes(orders.flatMap((o) => o.items));
+  return orders;
 }
 
 function summarize(orders) {
@@ -249,6 +273,8 @@ async function getOrigen(req, res) {
   try {
     const { from, to } = parseRange(req.query);
     const orders = await approvedOrdersIn(from, to, {
+      // supplier: el proveedor elegido para la línea en "Modificar pedido" (ver bySupplier)
+      supplier: { select: { id: true, name: true } },
       product: {
         select: {
           id: true, name: true, cost: true, currency: true,
@@ -334,7 +360,9 @@ async function getOrigen(req, res) {
         return { key: `cat-${cat.id}`, label: cat.parent ? `${cat.parent.name} › ${cat.name}` : cat.name };
       }),
       bySupplier: groupItems((it) => {
-        const sup = it.product?.supplier;
+        // El mismo proveedor que la orden de compra: el de la línea, si no el de la variante, si no el
+        // del producto. Antes: solo it.product?.supplier (01/12/2026).
+        const sup = it.supplier ?? it.variantSupplier ?? it.product?.supplier;
         if (!sup) return { key: "sin-proveedor", label: it.product ? "Sin proveedor asignado" : "Producto eliminado" };
         return { key: `sup-${sup.id}`, label: sup.name };
       }),
@@ -730,8 +758,9 @@ async function getOfertas(req, res) {
       const prevFrom = new Date(ofr.startsAt.getTime() - len);
       const items = await prisma.orderItem.findMany({
         where: { productId: { in: productIds }, order: { status: "APPROVED", createdAt: { gte: prevFrom, lte: winTo } } },
-        select: { quantity: true, price: true, cost: true, currency: true, product: { select: { cost: true, currency: true } }, order: { select: { id: true, createdAt: true } } },
+        select: { quantity: true, price: true, cost: true, currency: true, variantId: true, product: { select: { cost: true, currency: true } }, order: { select: { id: true, createdAt: true } } },
       });
+      await conVariantes(items); // costo de la variante en la ganancia (ver unitCostArs)
       const sum = (list) => {
         const acc = { unidades: 0, ventasArs: 0, gananciaArs: 0, ventasUsd: 0, ordenes: new Set() };
         for (const it of list) {

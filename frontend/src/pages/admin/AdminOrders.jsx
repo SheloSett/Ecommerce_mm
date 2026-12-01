@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import PrintPricesModal from "../../components/admin/PrintPricesModal";
-import { ordersApi, productsApi, customersApi, suppliersApi, getImageUrl } from "../../services/api";
+import { ordersApi, productsApi, customersApi, suppliersApi, variantsApi, getImageUrl } from "../../services/api";
 import { useBadges } from "../../context/BadgeContext";
 import toast from "react-hot-toast";
 import { formatPrice as formatPriceWithCurrency } from "../../utils/formatPrice";
@@ -14,7 +14,7 @@ import { formatDeliveryDate } from "../../utils/shipping";
 import { priceParts, activeOfferName } from "../../utils/productPrice";
 import { photoSizeCss, photoSizeControlsHtml, PHOTO_SIZE_KEYS } from "../../utils/printPhotoSize";
 import { locationCss, locationControlsHtml, LOCATION_KEYS } from "../../utils/printLocation";
-import { sortOrderItems, loadOrderItemSort } from "../../utils/orderItemSort";
+import { sortOrderItems, loadOrderItemSort, itemSupplier } from "../../utils/orderItemSort";
 // Descuento por monto (Black Friday): casilla "Aplicar promo" de la venta manual
 import { useCartPromos } from "../../hooks/useCartPromos";
 import { cartPromoSummary } from "../../utils/cartPromo";
@@ -117,7 +117,7 @@ export default function AdminOrders() {
   const [updatingProductPrice, setUpdatingProductPrice] = useState(false);
   // ── Vista de cotizaciones: proveedor por ítem + agregar producto ─────────────
   const [suppliers, setSuppliers] = useState([]);           // lista para el select de proveedor
-  const [savingSupplier, setSavingSupplier] = useState(null); // productId en guardado
+  const [savingSupplier, setSavingSupplier] = useState(null); // id de la línea en guardado (antes: productId)
   // addProductSel: { [orderId]: { product, search, quantity } } — buscador de "agregar producto"
   const [addProductSel, setAddProductSel] = useState({});
   const [addingProduct, setAddingProduct] = useState(null);   // orderId en guardado
@@ -131,9 +131,11 @@ export default function AdminOrders() {
 
   // Criterio del orden INICIAL: por proveedor (los sin proveedor al final) y, dentro del mismo
   // proveedor, alfabético por nombre de producto. Es el mismo que usaba el render antes.
+  // Proveedor: el mismo que usa la orden de compra (línea → variante → producto). Antes: solo el del
+  // producto (a.product?.supplier?.name).
   const compareBySupplier = (a, b) => {
-    const sa = a.product?.supplier?.name || "";
-    const sb = b.product?.supplier?.name || "";
+    const sa = itemSupplier(a)?.name || "";
+    const sb = itemSupplier(b)?.name || "";
     if (!sa && sb) return 1;   // sin proveedor va al final
     if (sa && !sb) return -1;
     if (sa !== sb) return sa.localeCompare(sb);
@@ -332,7 +334,9 @@ export default function AdminOrders() {
   }, [searchParams, isCotizaciones]);
 
   const addManualItem = () =>
-    setManualForm((p) => ({ ...p, items: [...p.items, { productId: "", productName: "", productImage: "", price: "", quantity: 1, variantId: "", variantLabel: "", cost: "", isCustom: false }] }));
+    // desc: "" como la fila inicial. Antes faltaba: el cuadro de descuento quedaba sin valor propio y,
+    // al borrar la línea de arriba, la que subía mostraba el % de la borrada sin aplicarlo (01/12/2026).
+    setManualForm((p) => ({ ...p, items: [...p.items, { productId: "", productName: "", productImage: "", price: "", quantity: 1, variantId: "", variantLabel: "", cost: "", desc: "", isCustom: false }] }));
 
   const removeManualItem = (idx) =>
     setManualForm((p) => ({ ...p, items: p.items.filter((_, i) => i !== idx) }));
@@ -1014,22 +1018,59 @@ export default function AdminOrders() {
   };
 
   // ── Proveedor por ítem (vista de cotizaciones) ───────────────────────────────
-  // Cambia el proveedor del PRODUCTO (es el que usa la orden de compra para agrupar).
-  const handleChangeItemSupplier = async (orderId, productId, supplierId) => {
-    setSavingSupplier(productId);
+  // De dónde sale el proveedor que usa la orden de compra para esta línea: el elegido para este pedido
+  // en "Modificar pedido" ("linea"), el propio de la variante ("variante") o el del producto.
+  const supplierSource = (item) => (item.supplierId != null ? "linea" : item.variant?.supplier ? "variante" : "producto");
+
+  // Cambia el proveedor en el mismo lugar de donde sale (01/12/2026). Antes cambiaba siempre el del
+  // PRODUCTO: si la línea o la variante tenían uno propio, la orden de compra seguía con ese y el
+  // cambio parecía no hacer nada. Antes: (orderId, productId, supplierId) → productsApi.quickUpdate.
+  const handleChangeItemSupplier = async (orderId, item, supplierId) => {
+    const productId = item.productId;
+    const source = supplierSource(item);
+    const value = supplierId === "" ? null : supplierId;
+    setSavingSupplier(item.id);
     try {
-      await productsApi.quickUpdate(productId, { supplierId: supplierId === "" ? null : supplierId });
       const sup = suppliers.find((s) => String(s.id) === String(supplierId)) || null;
+      const supObj = sup ? { id: sup.id, name: sup.name, street: sup.street, phone: sup.phone } : null;
+      if (source === "linea") {
+        // Solo esta línea de este pedido ("" = vuelve al de la variante o al del producto)
+        await ordersApi.updateItemSupplier(orderId, item.id, value);
+        setOrders((prev) => prev.map((o) => (o.id !== orderId ? o : {
+          ...o,
+          items: (o.items || []).map((it) => (it.id === item.id ? { ...it, supplierId: sup?.id ?? null, supplier: supObj } : it)),
+        })));
+        toast.success(sup ? `Proveedor de este pedido: ${sup.name}` : "Vuelve al proveedor de siempre");
+        return;
+      }
+      if (source === "variante") {
+        // La variante, en todos los pedidos ("" = vuelve al del producto)
+        await variantsApi.updateVariant(item.variantId, { supplierId: value });
+        setOrders((prev) => prev.map((o) => ({
+          ...o,
+          items: (o.items || []).map((it) => (it.variantId === item.variantId && it.variant
+            ? { ...it, variant: { ...it.variant, supplier: supObj } }
+            : it)),
+        })));
+        toast.success(sup ? `Proveedor de la variante: ${sup.name}` : "La variante usa el proveedor del producto");
+        return;
+      }
+      await productsApi.quickUpdate(productId, { supplierId: value });
       // Actualizar en memoria todos los ítems (de cualquier orden) que usen ese producto
       setOrders((prev) => prev.map((o) => ({
         ...o,
         items: (o.items || []).map((it) => it.productId === productId
-          ? { ...it, product: { ...it.product, supplierId: sup?.id ?? null, supplier: sup ? { id: sup.id, name: sup.name } : null } }
+          ? { ...it, product: { ...it.product, supplierId: sup?.id ?? null, supplier: supObj } }
           : it),
       })));
       toast.success(sup ? `Proveedor: ${sup.name}` : "Proveedor quitado");
-    } catch {
-      toast.error("No se pudo cambiar el proveedor");
+    } catch (err) {
+      // El proveedor de una variante se cambia con el permiso de Productos: sin él, el servidor responde
+      // 403 y conviene decir por qué. Antes: siempre "No se pudo cambiar el proveedor".
+      const permiso = err.response?.status === 403 && source === "variante";
+      toast.error(permiso
+        ? "Para cambiar el proveedor de una variante hace falta el permiso de Productos"
+        : err.response?.data?.error || "No se pudo cambiar el proveedor");
     } finally {
       setSavingSupplier(null);
     }
@@ -1612,25 +1653,43 @@ ${pagesHtml}
                               ))}
                               <p className="text-sm text-slate-400 mt-1">{formatPrice(displayPrice)} c/u</p>
 
-                              {/* Proveedor del producto — editable (otro proveedor puede tener el mismo artículo) */}
-                              <div className="flex items-center gap-2 mt-2 flex-wrap">
-                                <span className="text-xs text-slate-400">🚚 Proveedor:</span>
-                                <select
-                                  value={item.product?.supplierId ?? ""}
-                                  disabled={savingSupplier === item.productId || !item.productId}
-                                  onChange={(e) => handleChangeItemSupplier(order.id, item.productId, e.target.value)}
-                                  className="text-xs border border-slate-300 rounded-lg px-2 py-1 bg-white focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:opacity-50 max-w-[14rem]"
-                                  title="Cambia el proveedor del producto (afecta la orden de compra)"
-                                >
-                                  <option value="">— Sin proveedor —</option>
-                                  {suppliers.map((s) => (
-                                    <option key={s.id} value={s.id}>{s.name}</option>
-                                  ))}
-                                </select>
-                                {savingSupplier === item.productId && (
-                                  <span className="text-xs text-slate-400">guardando...</span>
-                                )}
-                              </div>
+                              {/* Proveedor — editable (otro proveedor puede tener el mismo artículo). Muestra el
+                                  mismo que la orden de compra y lo cambia donde está: en esta línea, en la
+                                  variante o en el producto. Antes: siempre el del producto. */}
+                              {(() => {
+                                const src = supplierSource(item);
+                                const actual = itemSupplier(item);
+                                // Qué queda si se elige la primera opción (sacar el de la línea o el de la variante)
+                                const debajo = src === "linea" ? (item.variant?.supplier ?? item.product?.supplier) : src === "variante" ? item.product?.supplier : null;
+                                const primera = src === "linea" ? `El de siempre${debajo ? ` (${debajo.name})` : " (sin proveedor)"}`
+                                  : src === "variante" ? `El del producto${debajo ? ` (${debajo.name})` : " (sin proveedor)"}`
+                                  : "— Sin proveedor —";
+                                return (
+                                  <div className="flex items-center gap-2 mt-2 flex-wrap">
+                                    <span className="text-xs text-slate-400">🚚 Proveedor:</span>
+                                    <select
+                                      value={actual?.id ?? ""}
+                                      disabled={savingSupplier === item.id || !item.productId}
+                                      onChange={(e) => handleChangeItemSupplier(order.id, item, e.target.value)}
+                                      className="text-xs border border-slate-300 rounded-lg px-2 py-1 bg-white focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:opacity-50 max-w-[14rem]"
+                                      title={src === "linea" ? "Proveedor elegido solo para este pedido (afecta su orden de compra)"
+                                        : src === "variante" ? "Proveedor de esta variante (afecta la orden de compra de todos los pedidos)"
+                                        : "Cambia el proveedor del producto (afecta la orden de compra)"}
+                                    >
+                                      <option value="">{primera}</option>
+                                      {suppliers.map((s) => (
+                                        <option key={s.id} value={s.id}>{s.name}</option>
+                                      ))}
+                                    </select>
+                                    {src !== "producto" && (
+                                      <span className="text-[11px] text-blue-600">{src === "linea" ? "solo este pedido" : "de la variante"}</span>
+                                    )}
+                                    {savingSupplier === item.id && (
+                                      <span className="text-xs text-slate-400">guardando...</span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </div>
 
                             {/* Eliminar item — siempre visible arriba a la derecha */}

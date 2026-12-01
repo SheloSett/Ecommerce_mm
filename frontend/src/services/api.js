@@ -279,6 +279,8 @@ export const ordersApi = {
   // listPrice: precio de lista de la línea cuando tiene descuento (null = sacarle el descuento)
   updateItem: (orderId, itemId, quantity, price, listPrice) => api.patch(`/orders/${orderId}/items/${itemId}`, { quantity, ...(price !== undefined && { price }), ...(listPrice !== undefined && { listPrice }) }),
   deleteItem: (orderId, itemId) => api.delete(`/orders/${orderId}/items/${itemId}`),
+  // Admin: proveedor de UNA línea para este pedido ("" o null = vuelve al de la variante o el producto)
+  updateItemSupplier: (orderId, itemId, supplierId) => api.patch(`/orders/${orderId}/items/${itemId}/supplier`, { supplierId }),
   addItem: (orderId, data) => api.post(`/orders/${orderId}/items`, data),
   // Admin: modificar un pedido ya aprobado (post-pago)
   // applyCostToProduct: si true, además de guardar el costo en la orden, actualiza el costo maestro

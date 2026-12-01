@@ -99,6 +99,20 @@ class FakePrismaClient {
         }).map(clone);
       },
       update: async ({ where, data }) => clone(applyData(allItems().find((i) => i.id === where.id), data)),
+      // Congelar el costo viejo en otros pedidos al propagar un costo (modifyOrder)
+      updateMany: async ({ where, data }) => {
+        const okVariant = (i) => {
+          if (where.variantId !== undefined) return i.variantId === where.variantId;
+          if (!where.OR) return true;
+          return where.OR.some((c) => (c.variantId === null ? i.variantId == null : i.variantId != null && !c.variantId.notIn.includes(i.variantId)));
+        };
+        const list = allItems().filter((i) =>
+          (where.productId === undefined || i.productId === where.productId) &&
+          (where.cost !== null || i.cost == null) &&
+          i.orderId !== where.orderId.not && okVariant(i));
+        for (const i of list) applyData(i, data);
+        return { count: list.length };
+      },
       create: async ({ data }) => {
         // modifyOrder usa order/product: { connect: { id } } en vez de orderId/productId
         const { order, product, supplier, ...rest } = clone(data);
@@ -124,13 +138,16 @@ class FakePrismaClient {
       findUnique: async ({ where }) => clone(db.variants[where.id]) || null,
       findMany: async ({ where }) => Object.values(db.variants).filter((v) => where.id?.in
         ? where.id.in.includes(v.id)
-        : v.productId === where.productId && (where.active === undefined || v.active === where.active)).map(clone),
+        : v.productId === where.productId && (where.active === undefined || v.active === where.active) &&
+          (where.cost?.not !== null || v.cost != null)).map(clone),
       update: async ({ where, data }) => clone(applyData(db.variants[where.id], data)),
       count: async ({ where }) => {
         if (where.productId == null) throw new Error("Prisma: productId null no es válido");
         return Object.values(db.variants).filter((v) => v.productId === where.productId && v.active).length;
       },
     };
+    // Proveedores 1 y 2 existen (proveedor de una línea desde Cotizaciones)
+    this.supplier = { findUnique: async ({ where }) => ([1, 2].includes(where.id) ? { id: where.id } : null) };
     this.couponUsage = { findFirst: async () => null, create: async ({ data }) => { db.couponUsages.push(data); return data; } };
     this.customer = { findUnique: async () => null };
     this.cart = { findUnique: async () => null };
@@ -166,7 +183,7 @@ stub(path.join(root, "src/controllers/product.controller.js"), { syncProductVisi
 stub(path.join(root, "src/config/cloudinary.js"), { uploadBuffer: async () => ({}) });
 stub(path.join(root, "src/sse/notificationSSE.js"), { pushToClient: () => {} });
 
-const { updateOrderStatus, approveCotizacion, modifyOrder, addItemToOrder, deleteOrderItem, cancelByCustomer, createManualOrder } = require("../src/controllers/order.controller");
+const { updateOrderStatus, approveCotizacion, modifyOrder, addItemToOrder, deleteOrderItem, cancelByCustomer, createManualOrder, updateOrderItemSupplier } = require("../src/controllers/order.controller");
 
 const fakeRes = () => ({ code: 200, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } });
 async function call(fn, req) { const res = fakeRes(); await fn(req, res); return res; }
@@ -693,5 +710,143 @@ describe("descuento por monto en la venta a mano y en Modificar pedido", () => {
     assert.equal(res.code, 400);
     assert.equal(db.orders[404].items.length, 2, "no se sacó la línea del pendrive");
     assert.equal(db.products[2].stock, 10, "no se devolvió stock");
+  });
+});
+
+// "Modificar pedido" con "Sí, actualizar el producto" (01/12/2026). El panel manda SIEMPRE el costo de
+// todas las líneas (el que se ve en "Costo $"); antes el servidor los propagaba todos: un costo viejo
+// guardado en otra línea pisaba el costo actual de su producto, y el de una variante iba al padre.
+describe("Modificar pedido: actualizar el costo del producto", () => {
+  beforeEach(resetDb);
+  const lineas = (id) => db.orders[id].items.map((i) => ({ itemId: i.id, productId: i.productId, quantity: i.quantity, price: i.price }));
+  const modificar = (id, items) => call(modifyOrder, { params: { id: String(id) }, body: { items, applyCostToProduct: true } });
+
+  test("cambiar el costo de una línea no pisa el de los otros productos del pedido", async () => {
+    db.products[1].cost = 4500; // el parlante subió después de este pedido
+    db.products[2].cost = 200;
+    addOrder(410, { status: "PENDING" }, [{ productId: 1, quantity: 1, cost: 3000 }, { productId: 2, quantity: 1, cost: null }]);
+    addOrder(411, { status: "PENDING" }, [{ productId: 2, quantity: 1, cost: null }]);
+    const [parlante, pendrive] = lineas(410);
+    const res = await modificar(410, [{ ...parlante, cost: 3000 }, { ...pendrive, cost: 250 }]);
+    assert.equal(res.code, 200, JSON.stringify(res.body));
+    assert.equal(db.products[1].cost, 4500, "el parlante sigue con su costo de hoy");
+    assert.equal(db.products[2].cost, 250, "el pendrive toma el costo nuevo");
+    assert.equal(db.orders[411].items[0].cost, 200, "el otro pedido conserva el costo que tenía");
+  });
+
+  test("una línea de variante actualiza la variante, no el producto", async () => {
+    db.products[3].cost = 4000;
+    db.variants[31].cost = 5000; // la negra tiene costo propio
+    db.variants[32].cost = null; // la roja usa el del producto
+    addOrder(412, { status: "PENDING" }, [{ productId: 3, variantId: 31, quantity: 1, cost: null }]);
+    addOrder(413, { status: "PENDING" }, [
+      { productId: 3, variantId: 31, quantity: 1, cost: null },
+      { productId: 3, variantId: 32, quantity: 1, cost: null },
+    ]);
+    const [negra] = lineas(412);
+    const res = await modificar(412, [{ ...negra, variantId: 31, cost: 5500 }]);
+    assert.equal(res.code, 200, JSON.stringify(res.body));
+    assert.equal(db.variants[31].cost, 5500);
+    assert.equal(db.products[3].cost, 4000, "el producto padre no cambia");
+    assert.equal(db.orders[413].items[0].cost, 5000, "las otras ventas de la negra quedan con su costo de antes");
+    assert.equal(db.orders[413].items[1].cost, null, "las de la roja no se tocan");
+  });
+
+  test("una variante sin costo propio actualiza el producto (lo heredan las otras variantes)", async () => {
+    db.products[3].cost = 4000;
+    db.variants[31].cost = null; // las dos usan el costo del producto
+    db.variants[32].cost = null;
+    addOrder(417, { status: "PENDING" }, [{ productId: 3, variantId: 31, quantity: 1, cost: null }]);
+    addOrder(418, { status: "PENDING" }, [{ productId: 3, variantId: 32, quantity: 1, cost: null }]);
+    const [negra] = lineas(417);
+    const res = await modificar(417, [{ ...negra, variantId: 31, cost: 4500 }]);
+    assert.equal(res.code, 200, JSON.stringify(res.body));
+    assert.equal(db.products[3].cost, 4500, "cambia el del producto, como dice el cartel");
+    assert.equal(db.variants[31].cost, null, "la variante sigue heredando");
+    assert.equal(db.orders[418].items[0].cost, 4000, "la venta vieja de la roja conserva su costo");
+  });
+
+  test("sin cambios de costo no se toca ningún producto", async () => {
+    db.products[1].cost = 4500;
+    addOrder(414, { status: "PENDING" }, [{ productId: 1, quantity: 1, cost: 3000 }]);
+    const [parlante] = lineas(414);
+    const res = await modificar(414, [{ ...parlante, quantity: 2, cost: 3000 }]);
+    assert.equal(res.code, 200, JSON.stringify(res.body));
+    assert.equal(db.products[1].cost, 4500);
+  });
+
+  test("al cambiar el costo del producto se congela solo en las líneas que lo usaban", async () => {
+    db.products[3].cost = 4000;
+    db.variants[31].cost = 5000;
+    db.variants[32].cost = null;
+    addOrder(415, { status: "PENDING" }, [{ productId: 3, quantity: 1, cost: null }]); // surtido, sin variante
+    addOrder(416, { status: "PENDING" }, [
+      { productId: 3, variantId: 31, quantity: 1, cost: null },
+      { productId: 3, variantId: 32, quantity: 1, cost: null },
+      { productId: 3, quantity: 1, cost: null },
+    ]);
+    const [surtido] = lineas(415);
+    const res = await modificar(415, [{ ...surtido, cost: 4200 }]);
+    assert.equal(res.code, 200, JSON.stringify(res.body));
+    assert.equal(db.products[3].cost, 4200);
+    assert.equal(db.orders[416].items[0].cost, null, "la negra usa su propio costo: no se congela");
+    assert.equal(db.orders[416].items[1].cost, 4000, "la roja usaba el del producto: se congela");
+    assert.equal(db.orders[416].items[2].cost, 4000);
+  });
+});
+
+describe("Modificar pedido: el pedido original", () => {
+  beforeEach(resetDb);
+
+  test("guarda el envío, la moneda y el nombre de los productos libres", async () => {
+    addOrder(420, { status: "APPROVED", stockDeducted: true, shippingCost: 1500, total: 3500 }, [
+      { productId: 1, quantity: 2, price: 1000 },
+      { productId: null, productName: "Cable especial", productImage: "https://res.cloudinary.com/x/cable.jpg", quantity: 1, price: 500 },
+    ]);
+    const items = db.orders[420].items.map((i) => ({ itemId: i.id, productId: i.productId, quantity: i.quantity, price: i.price }));
+    items[0].quantity = 1;
+    const res = await call(modifyOrder, { params: { id: "420" }, body: { items } });
+    assert.equal(res.code, 200, JSON.stringify(res.body));
+    const snap = db.orders[420].originalSnapshot;
+    assert.equal(snap.shippingCost, 1500);
+    assert.equal(snap.items[0].currency, "ARS");
+    assert.equal(snap.items[0].quantity, 2);
+    assert.equal(snap.items[1].name, "Cable especial");
+    assert.equal(snap.items[1].image, "https://res.cloudinary.com/x/cable.jpg");
+  });
+});
+
+// Selector de proveedor de Cotizaciones cuando la línea ya tenía uno elegido en "Modificar pedido"
+// (01/12/2026): cambia solo esa línea, sin tocar el total ni marcar el pedido como modificado.
+describe("Cotizaciones: proveedor de una línea", () => {
+  beforeEach(resetDb);
+  const cambiar = (orderId, itemId, supplierId) =>
+    call(updateOrderItemSupplier, { params: { orderId: String(orderId), itemId: String(itemId) }, body: { supplierId } });
+
+  test("cambia el proveedor de la línea y nada más", async () => {
+    addOrder(430, { status: "APPROVED", total: 2000 }, [{ productId: 1, quantity: 2, price: 1000, supplierId: 1 }]);
+    const it = db.orders[430].items[0];
+    const res = await cambiar(430, it.id, "2");
+    assert.equal(res.code, 200, JSON.stringify(res.body));
+    assert.equal(it.supplierId, 2);
+    assert.equal(db.orders[430].total, 2000);
+    assert.equal(db.orders[430].isModified, undefined, "no se marca como modificado");
+  });
+
+  test("vacío vuelve al proveedor de siempre", async () => {
+    addOrder(431, { status: "PENDING" }, [{ productId: 1, quantity: 1, supplierId: 1 }]);
+    const it = db.orders[431].items[0];
+    assert.equal((await cambiar(431, it.id, "")).code, 200);
+    assert.equal(it.supplierId, null);
+  });
+
+  test("rechaza un proveedor que no existe, una línea de otro pedido y un producto libre", async () => {
+    addOrder(432, { status: "PENDING" }, [{ productId: 1, quantity: 1 }, { productId: null, productName: "Libre", quantity: 1 }]);
+    addOrder(433, { status: "PENDING" }, [{ productId: 2, quantity: 1 }]);
+    const [linea, libre] = db.orders[432].items;
+    assert.equal((await cambiar(432, linea.id, "99")).code, 400);
+    assert.equal((await cambiar(433, linea.id, "1")).code, 404);
+    assert.equal((await cambiar(432, libre.id, "1")).code, 400);
+    assert.equal(linea.supplierId, undefined, "no se tocó");
   });
 });

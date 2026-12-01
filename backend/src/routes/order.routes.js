@@ -2,7 +2,7 @@ const express = require("express");
 const {
   getOrders, getOrder, createOrder, updateOrderStatus, updateOrderFields, getStats, getStatsUsd, getMetrics, deleteOrder,
   getMyOrders, getMyOrderById, getMyCotizaciones, getMyQuoteById, updateMyQuoteItems,
-  updateOrderItem, deleteOrderItem, addItemToOrder, modifyOrder,
+  updateOrderItem, updateOrderItemSupplier, deleteOrderItem, addItemToOrder, modifyOrder,
   publishCotizacion, approveCotizacion, cancelByCustomer, confirmCotizacionPayment,
   applyCouponToOrder, createManualOrder, getBadgeCounts, markOrderSeen, uploadManualItemImage,
 } = require("../controllers/order.controller");
@@ -56,6 +56,8 @@ router.patch("/:id/status", authMiddleware, adminMiddleware, requireAnyPermissio
 router.patch("/:id/fields", authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), updateOrderFields);
 // Admin: editar/eliminar un item individual de una orden
 router.patch("/:orderId/items/:itemId", authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), updateOrderItem);
+// Proveedor de una línea para este pedido (selector de Cotizaciones). Solo eso: no toca totales ni el pedido.
+router.patch("/:orderId/items/:itemId/supplier", authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), updateOrderItemSupplier);
 router.delete("/:orderId/items/:itemId", authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), deleteOrderItem);
 // Admin: agregar un único producto a un pedido existente
 router.post("/:id/items", authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), addItemToOrder);

@@ -447,6 +447,11 @@ export default function AdminOrderDetail() {
       const variant = (variantCache[it.productId] || []).find((v) => String(v.id) === String(variantIdValue)) || null;
       const combo = Array.isArray(variant?.combination) ? variant.combination : [];
       const cost = variant?.cost ?? product?.cost;
+      // Proveedor de siempre: el de la variante si tiene uno propio, si no el del producto. La variante
+      // trae solo el id (supplierId), el nombre sale de la lista de proveedores.
+      const variantSupplier = variant?.supplierId
+        ? suppliers.find((s) => s.id === variant.supplierId) || null
+        : null;
       return {
         ...it,
         variantId:    variant ? variant.id : null,
@@ -454,6 +459,7 @@ export default function AdminOrderDetail() {
         sku:          variant?.sku || product?.sku || null,
         price:        priceParts(product, variant, order?.customerType === "MAYORISTA").price,
         cost:         cost ?? "",
+        productSupplier: variantSupplier ?? product?.supplier ?? null,
       };
     }));
   };
@@ -484,6 +490,11 @@ export default function AdminOrderDetail() {
         ivaRate:      product.ivaRate ?? null,
         variantId:    null,
         variantLabel: null,
+        // Proveedor: igual que las filas que ya estaban (enterEditMode). Antes faltaba productSupplier y
+        // un producto recién agregado decía "Sin proveedor" aunque tuviera uno (30/11/2026).
+        supplierId:      "",
+        lineSupplier:    null,
+        productSupplier: product.supplier ?? null,
         // Solo en productos con variantes: muestra el selector y sirve para recalcular precio y costo.
         catalogProduct: hasVariants ? product : null,
       }]);

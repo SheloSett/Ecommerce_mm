@@ -73,10 +73,11 @@ export default function AdminPurchases() {
 
   useEffect(() => { load(); }, [load]);
 
-  // Al salir del campo SKU, buscar en productos Y en sus variantes
-  const handleSkuBlur = (rowId, sku) => {
-    if (!sku.trim()) return;
-    const skuLower = sku.trim().toLowerCase();
+  // Producto (y variante, si el SKU es de una variante) que corresponde a un SKU. Lo usan el campo SKU
+  // y "Editar" una compra: antes Editar armaba las filas sin buscar y todas decían "nuevo producto".
+  const matchSku = (sku) => {
+    const skuLower = (sku || "").trim().toLowerCase();
+    if (!skuLower) return { matched: null, matchedVariant: null };
 
     // 1. Buscar por SKU del producto
     let matched = products.find((p) => p.sku && p.sku.toLowerCase() === skuLower) || null;
@@ -93,6 +94,13 @@ export default function AdminPurchases() {
         }
       }
     }
+    return { matched, matchedVariant };
+  };
+
+  // Al salir del campo SKU, buscar en productos Y en sus variantes
+  const handleSkuBlur = (rowId, sku) => {
+    if (!sku.trim()) return;
+    const { matched, matchedVariant } = matchSku(sku);
 
     setRows((prev) =>
       prev.map((r) =>
@@ -274,8 +282,9 @@ export default function AdminPurchases() {
         productName: it.productName,
         cost: it.cost != null ? it.cost.toString() : "",
         quantity: it.quantity != null ? it.quantity.toString() : "",
-        matched: null,
-        matchedVariant: null,
+        // Antes: matched: null, matchedVariant: null — las líneas de productos existentes decían
+        // "nuevo producto" y no mostraban el stock ni el costo actual (01/12/2026).
+        ...matchSku(it.sku),
         productId: it.productId ?? null,
         createdProduct: it.createdProduct ?? false,
       }))
