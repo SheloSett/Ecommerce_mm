@@ -337,7 +337,8 @@ async function getProducts(req, res) {
         where,
         // Antes: include: { category: { select: { id, name, slug } } }
         include: {
-          categories: { select: { id: true, name: true, slug: true } },
+          // uniqueDeal: la categoría hace que sus productos se vean como "Oportunidad única" (ProductCard)
+          categories: { select: { id: true, name: true, slug: true, uniqueDeal: true } },
           // _count.variants: cuántas variantes visibles para el cliente tiene, para que el
           // frontend decida si mostrar modal de selección o agregar directo desde la card.
           _count: { select: { variants: { where: variantsCountWhere } } },

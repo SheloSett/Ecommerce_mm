@@ -18,6 +18,12 @@ export const HIGHLIGHTS = {
 
 const ORDER = ["uniqueDeal", "hotSeller", "onSale", "featured"];
 
+// ¿Tiene ese tilde? Oportunidad única también vale si el producto está en una categoría marcada así
+// (Admin → Categorías, ej. "Oportunidades únicas"): el dueño quiere que todos sus productos se vean con
+// esa tarjeta sin tildarlos uno por uno (01/12/2026). Las listas de la tienda traen categories[].uniqueDeal.
+const isOn = (product, k) =>
+  product[k] === true || (k === "uniqueDeal" && Array.isArray(product.categories) && product.categories.some((c) => c?.uniqueDeal === true));
+
 // skip: tildes que no cuentan en ese lugar (ej. en la sección "Productos destacados" del Home todos
 // son destacados: ahí la tarjeta especial no distingue nada). Acepta un string o un array.
 // Sin stock real (producto sin variantes, stock 0 y no ilimitado): tarjeta normal. Llamar a comprar
@@ -27,12 +33,12 @@ export function productHighlight(product, { skip = [] } = {}) {
   const skipped = Array.isArray(skip) ? skip : [skip];
   const hasVariants = product.hasVariants ?? (product._count?.variants ?? 0) > 0;
   if (!hasVariants && !product.stockUnlimited && product.stock === 0) return null;
-  const key = ORDER.find((k) => product[k] === true && !skipped.includes(k));
+  const key = ORDER.find((k) => isOn(product, k) && !skipped.includes(k));
   return key ? HIGHLIGHTS[key] : null;
 }
 
 // Los otros tildes del producto (los que no mandan), para mostrarlos como iconitos chicos.
 export function secondaryHighlights(product, main) {
   if (!product || !main) return [];
-  return ORDER.filter((k) => k !== main.key && product[k] === true).map((k) => HIGHLIGHTS[k]);
+  return ORDER.filter((k) => k !== main.key && isOn(product, k)).map((k) => HIGHLIGHTS[k]);
 }

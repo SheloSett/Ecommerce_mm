@@ -17,7 +17,15 @@ const PRODUCT_SELECT = (visibleFor) => ({
   // visibility: sanitizeProductForViewer la necesita para ocultar el precio de un producto que se
   // vende solo a mayoristas si lo tiene guardado alguien que no es mayorista.
   visibility: true,
-  categories: { select: { id: true, name: true, slug: true } },
+  // currency y los tildes (01/12/2026): faltaban. Sin la moneda, un producto en dólares se mostraba en
+  // Favoritos como si fueran pesos; sin los tildes, la tarjeta llamativa nunca se veía acá.
+  currency: true,
+  featured: true,
+  onSale: true,
+  hotSeller: true,
+  uniqueDeal: true,
+  // uniqueDeal de la categoría: sus productos se ven como "Oportunidad única"
+  categories: { select: { id: true, name: true, slug: true, uniqueDeal: true } },
   // _count.variants: variantes ACTIVAS y VISIBLES para este cliente (para el texto del modal
   // "elegí opciones" vs "elegí cantidad" en ProductCard).
   _count: { select: { variants: { where: { active: true, visibility: { in: ["AMBOS", visibleFor] } } } } },

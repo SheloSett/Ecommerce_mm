@@ -54,6 +54,9 @@ model Category {
   // Ícono de la tarjeta (nombre de Material Symbols, ej. "headphones"). Null = se elige solo según
   // el nombre (getCategoryIcon en Home.jsx).
   icon       String?
+  // uniqueDeal: todos los productos de esta categoría se ven en la tienda con la tarjeta "🔥 Oportunidad
+  // única", como si tuvieran el tilde en su ficha (01/12/2026, para la categoría "Oportunidades únicas").
+  uniqueDeal Boolean @default(false)
   createdAt DateTime   @default(now())
 
   @@map("categories")

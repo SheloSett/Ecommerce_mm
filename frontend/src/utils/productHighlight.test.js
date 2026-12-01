@@ -117,3 +117,29 @@ describe("secondaryHighlights: los otros tildes, como iconitos", () => {
     assert.deepEqual(secondaryHighlights(p, productHighlight(p)), []);
   });
 });
+
+// Categoría marcada "Sus productos son Oportunidad única" (Admin → Categorías, 01/12/2026): todos sus
+// productos se ven con esa tarjeta sin el tilde en la ficha.
+describe("productHighlight: categoría de Oportunidades únicas", () => {
+  const enCategoria = (extra = {}) => prod({ categories: [{ id: 3, slug: "cables", uniqueDeal: false }, { id: 24, slug: "oportunidades-unicas", uniqueDeal: true }], ...extra });
+
+  test("un producto de esa categoría es Oportunidad única aunque no tenga el tilde", () => {
+    assert.equal(keyOf(enCategoria()), "uniqueDeal");
+  });
+
+  test("gana sobre los otros tildes, que quedan como iconitos", () => {
+    const p = enCategoria({ hotSeller: true });
+    assert.equal(keyOf(p), "uniqueDeal");
+    assert.deepEqual(secondaryHighlights(p, productHighlight(p)).map((h) => h.key), ["hotSeller"]);
+  });
+
+  test("categorías sin la marca (o sin el dato) no cambian nada", () => {
+    assert.equal(keyOf(prod({ categories: [{ id: 3, slug: "cables", uniqueDeal: false }] })), null);
+    assert.equal(keyOf(prod({ categories: [{ id: 3, slug: "cables" }] })), null);
+    assert.equal(keyOf(prod({ categories: null })), null);
+  });
+
+  test("sin stock real sigue siendo tarjeta normal", () => {
+    assert.equal(keyOf(enCategoria({ stock: 0 })), null);
+  });
+});

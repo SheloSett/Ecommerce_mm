@@ -116,6 +116,8 @@ function cardFields(body, partial = false) {
   const text = (v) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 40) : null);
   if (!partial || has("cardStyle")) out.cardStyle = CARD_STYLES.includes(body.cardStyle) ? body.cardStyle : "normal";
   if (!partial || has("featured")) out.featured = body.featured === true || body.featured === "true";
+  // uniqueDeal: sus productos se ven con la tarjeta "🔥 Oportunidad única" en la tienda
+  if (!partial || has("uniqueDeal")) out.uniqueDeal = body.uniqueDeal === true || body.uniqueDeal === "true";
   if (!partial || has("badgeText")) out.badgeText = text(body.badgeText);
   if (!partial || has("ribbonText")) out.ribbonText = text(body.ribbonText);
   // Ícono: nombre de Material Symbols (letras, números, guion bajo). Vacío = automático.

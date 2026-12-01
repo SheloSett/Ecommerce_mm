@@ -42,6 +42,8 @@ export default function AdminCategories() {
   // Apariencia de la tarjeta en el Home (ver CategoryCard.jsx)
   const [cardStyle, setCardStyle] = useState("normal");
   const [featured, setFeatured] = useState(false);
+  // uniqueDeal: todos los productos de la categoría se ven en la tienda como "🔥 Oportunidad única"
+  const [uniqueDeal, setUniqueDeal] = useState(false);
   const [badgeText, setBadgeText] = useState("");
   const [ribbonText, setRibbonText] = useState("");
   // Regla automática (categoría inteligente): "" = sin regla
@@ -94,7 +96,7 @@ export default function AdminCategories() {
 
   const openCreate = () => {
     // Al crear se limpian también apariencia, ícono y regla (antes quedaban los de la última editada)
-    setIcon(""); setCardStyle("normal"); setFeatured(false); setBadgeText(""); setRibbonText(""); setRuleType(""); setRuleValue("");
+    setIcon(""); setCardStyle("normal"); setFeatured(false); setUniqueDeal(false); setBadgeText(""); setRibbonText(""); setRuleType(""); setRuleValue("");
     setEditingCat(null);
     setName("");
     setParentId("");
@@ -110,6 +112,7 @@ export default function AdminCategories() {
     setHidden(cat.hidden === true);
     setCardStyle(cat.cardStyle || "normal");
     setFeatured(cat.featured === true);
+    setUniqueDeal(cat.uniqueDeal === true);
     setBadgeText(cat.badgeText || "");
     setRibbonText(cat.ribbonText || "");
     setIcon(cat.icon || "");
@@ -130,7 +133,7 @@ export default function AdminCategories() {
         : ruleType === "newDays" ? { type: "newDays", days: parseInt(ruleValue) || 30 }
         : ruleType === "priceMax" ? { type: "priceMax", max: parseInt(ruleValue) || 10000 }
         : { type: ruleType };
-      const data = { name, parentId: parentId ? parseInt(parentId) : null, hidden, cardStyle, featured, badgeText, ribbonText, rule, icon };
+      const data = { name, parentId: parentId ? parseInt(parentId) : null, hidden, cardStyle, featured, uniqueDeal, badgeText, ribbonText, rule, icon };
 
       if (editingCat) {
         await categoriesApi.update(editingCat.id, data);
@@ -441,6 +444,16 @@ export default function AdminCategories() {
                   </p>
                 )}
               </div>
+
+              {/* Los productos de la categoría se ven en la tienda con la tarjeta negra y roja de "Oportunidad
+                  única", sin tildarlos uno por uno (01/12/2026). No es la tarjeta de la categoría (eso va abajo). */}
+              <label className={`flex items-start gap-2.5 cursor-pointer rounded-xl border-2 px-3 py-2.5 transition-colors ${uniqueDeal ? "border-red-600 bg-slate-900" : "border-slate-200 dark:border-slate-700"}`}>
+                <input type="checkbox" checked={uniqueDeal} onChange={(e) => setUniqueDeal(e.target.checked)} className="mt-0.5 w-4 h-4 accent-red-600 cursor-pointer" />
+                <span>
+                  <span className={`block text-sm font-semibold ${uniqueDeal ? "text-white" : "text-slate-700"}`}>🔥 Sus productos son Oportunidad única</span>
+                  <span className={`block text-xs mt-0.5 leading-snug ${uniqueDeal ? "text-slate-300" : "text-slate-400"}`}>En la tienda, todos los productos de esta categoría (también los que agregues después) se ven con la tarjeta negra y roja con fuego.</span>
+                </span>
+              </label>
 
               {/* Apariencia de la tarjeta en el Home */}
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-3">
