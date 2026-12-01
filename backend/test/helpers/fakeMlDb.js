@@ -2,6 +2,7 @@
 // el servicio de stock y el controlador (findUnique, findMany, create, update, updateMany, upsert,
 // deleteMany, count), con filtros de igualdad, in, notIn, not, lt/lte/gt/gte, OR y AND.
 // Las transacciones corren de a una (ver helpers/fakeStock.js), como el candado de fila de Postgres.
+const crypto = require("crypto");
 const { withStockSupport } = require("./fakeStock");
 
 const clone = (o) => (o === undefined ? undefined : structuredClone(o));
@@ -42,6 +43,13 @@ const TABLES = {
     fields: ["id", "productId", "sku", "stock", "stockUnlimited", "active", "combination", "updatedAt"],
     defaults: () => ({ stock: 0, stockUnlimited: false, active: true }),
   },
+  productAttribute: { fields: ["id", "productId", "name", "values"], defaults: () => ({}) },
+  // El publicador (01/12/2026): las fichas y sus fotos (ids de texto, como los uuid de Prisma).
+  pubFicha: {
+    fields: ["id", "sku", "data", "version", "state", "result", "productId", "createdBy", "updatedBy", "createdAt", "updatedAt"],
+    defaults: () => ({ version: 1, state: "draft" }),
+  },
+  pubFoto: { fields: ["id", "fichaId", "url", "digest", "position", "createdAt"], defaults: () => ({ position: 0 }) },
 };
 
 function cmp(a, b) {
@@ -66,11 +74,15 @@ function matches(row, where, spec) {
       if (!eq(value, cond)) return false;
       continue;
     }
+    // mode: "insensitive" (Postgres ILIKE): equals y startsWith sin distinguir mayúsculas.
+    const fold = (v) => (cond.mode === "insensitive" && typeof v === "string" ? v.toLowerCase() : v);
     for (const [op, x] of Object.entries(cond)) {
+      if (op === "mode") continue;
       if (op === "in") { if (!x.some((y) => eq(value, y))) return false; }
       else if (op === "notIn") { if (x.some((y) => eq(value, y))) return false; }
       else if (op === "not") { if (x === null ? value == null : eq(value, x)) return false; }
-      else if (op === "equals") { if (!eq(value, x)) return false; }
+      else if (op === "equals") { if (!eq(fold(value), fold(x))) return false; }
+      else if (op === "startsWith") { if (typeof value !== "string" || !fold(value).startsWith(fold(x))) return false; }
       else if (op === "lt") { if (value == null || cmp(value, x) >= 0) return false; }
       else if (op === "lte") { if (value == null || cmp(value, x) > 0) return false; }
       else if (op === "gt") { if (value == null || cmp(value, x) <= 0) return false; }
@@ -186,6 +198,30 @@ function makeFakePrisma(rawGetDb, now = () => new Date()) {
           const row = await t.findUnique(args);
           if (row && args.include?.variants) row.variants = variantsOf(row.id).filter((v) => v.active !== false);
           return row;
+        },
+      };
+    },
+    enumerable: true,
+  });
+  // pubFicha con include.photos (en orden), id uuid al crear y delete.
+  Object.defineProperty(client, "pubFicha", {
+    get: () => {
+      const t = makeTable(getDb(), "pubFicha", now);
+      const photosOf = (id) => getDb().pubFoto.filter((p) => p.fichaId === id).sort((a, b) => (a.position - b.position) || cmp(a.createdAt, b.createdAt)).map(clone);
+      const withPhotos = (row, include) => (row && include?.photos ? { ...row, photos: photosOf(row.id) } : row);
+      return {
+        ...t,
+        create: async ({ data, include } = {}) => withPhotos(await t.create({ data: { id: data.id ?? crypto.randomUUID(), ...data } }), include),
+        findUnique: async (args = {}) => withPhotos(await t.findUnique(args), args.include),
+        findFirst: async (args = {}) => withPhotos(await t.findFirst(args), args.include),
+        findMany: async (args = {}) => (await t.findMany(args)).map((r) => withPhotos(r, args.include)),
+        delete: async ({ where }) => {
+          const db = getDb();
+          const row = db.pubFicha.find((r) => matches(r, where));
+          if (!row) throw notFound();
+          db.pubFicha = db.pubFicha.filter((r) => r !== row);
+          db.pubFoto = db.pubFoto.filter((p) => p.fichaId !== row.id);
+          return clone(row);
         },
       };
     },

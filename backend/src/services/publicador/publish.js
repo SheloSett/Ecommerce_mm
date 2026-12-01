@@ -2,9 +2,10 @@
 // trastienda en la tienda, y que la web y Mercado Libre queden parejos, siempre avisándole. La pantalla muestra
 // antes qué va a pasar (preview) y la persona confirma; recién ahí:
 //
-//   1. Mercado Libre, sin crear nada: la cuenta es la de la tienda, no hay otra publicación con ese SKU, y
-//      Mercado Libre acepta TODAS las publicaciones (/items/validate). Si rechaza una, no se crea nada en
-//      ningún lado (ni en la web).
+//   1. Mercado Libre, sin crear nada: la cuenta es la de la tienda, y Mercado Libre acepta TODAS las
+//      publicaciones (/items/validate). Si rechaza una, no se crea nada en ningún lado (ni en la web). La que ya
+//      está en Mercado Libre con ese SKU no se publica otra vez: se sigue con la web y se avisa (pedido del
+//      dueño: "si existe en ML, que no lo publique ahí pero sí en la página de IGWT").
 //   2. La web: el producto (con sus colores como variantes), o el que ya tenía ese SKU (avisado en el preview).
 //   3. Mercado Libre: una publicación por variante, como trastienda (family_name, fotos propias + comunes, la
 //      placa de IGWT al final, condición, características de varios valores, días de preparación), su
@@ -100,13 +101,20 @@ async function preview(id, rawCtx = {}) {
     ? await prisma.product.findFirst({ where: { sku: { equals: f.sku, mode: "insensitive" } }, select: { id: true, name: true } })
     : null;
   let mlMode = null;
+  const inMl = new Map(); // SKU en mayúsculas → publicación que ya está en Mercado Libre (lo último que se trajo)
   if (ch.ml !== false) {
     const account = await prisma.mlAccount.findFirst({ select: { status: true, mode: true } });
     mlMode = account?.status === "CONECTADA" ? account.mode : "DESCONECTADA";
+    const skus = parts.map((p) => p.attributes.SELLER_SKU).filter(Boolean);
+    const rows = skus.length ? await prisma.mlListing.findMany({
+      where: { status: { in: ["active", "paused"] }, OR: skus.map((sku) => ({ sku: { equals: sku, mode: "insensitive" } })) },
+      select: { itemId: true, permalink: true, status: true, sku: true },
+    }) : [];
+    for (const r of rows) if (!inMl.has(r.sku.toUpperCase())) inMl.set(r.sku.toUpperCase(), { itemId: r.itemId, permalink: r.permalink, status: r.status });
   }
   return {
     sku: f.sku, title: d.title, problems: j.problems, channels: ch, mlMode,
-    listings: parts.map((p) => ({ value: p.value, price: p.price, stock: p.stock, photos: p.photos.length })),
+    listings: parts.map((p) => ({ value: p.value, price: p.price, stock: p.stock, photos: p.photos.length, existing: inMl.get(String(p.attributes.SELLER_SKU || "").toUpperCase()) || null })),
     web: ch.web !== false ? { existing, price: d.web?.price || 0, wholesalePrice: d.web?.wholesalePrice || 0, visibility: d.web?.visibility || "AMBOS", active: d.web?.active !== false } : null,
   };
 }
@@ -195,7 +203,8 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
 
   // 1. Mercado Libre, sin crear nada todavía.
   let s = null;
-  let parts = [];
+  const parts = [];
+  const already = []; // las que ya estaban en Mercado Libre con ese SKU: no se publican otra vez
   let bodies = [];
   if (toMl) {
     s = await mlPublish.session(ctx);
@@ -205,11 +214,15 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
       throw new Problem("El acceso a Mercado Libre no es de la cuenta de la tienda: no se publicó nada.", 403);
     }
     const info = await fichas.categoryInfo(d.category, rawCtx);
-    parts = rules.listings(d, photos, f.sku);
-    for (const part of parts) {
+    for (const part of rules.listings(d, photos, f.sku)) {
       const found = await api.searchBySku(s.token, s.account.mlUserId, part.attributes.SELLER_SKU, { fetchImpl: ctx.fetchImpl });
-      const ids = found.ok && Array.isArray(found.data?.results) ? found.data.results : [];
-      if (ids.length) throw new Problem(`Ya hay en Mercado Libre una publicación con el SKU ${part.attributes.SELLER_SKU} (${ids.slice(0, 3).join(", ")}): si es este producto, vinculala desde Productos → Mercado Libre en vez de publicar otra.`, 409);
+      if (!found.ok) throw new Problem("No se pudo consultar a Mercado Libre si ya está publicado. No se publicó nada; probá de nuevo.", 503);
+      const ids = Array.isArray(found.data?.results) ? found.data.results.map(String).filter((x) => api.isId("item", x)) : [];
+      if (ids.length) already.push({ value: part.value, sku: part.attributes.SELLER_SKU, itemIds: ids.slice(0, 3) });
+      else parts.push(part);
+    }
+    if (!parts.length && !toWeb) {
+      throw new Problem(`Ya está publicado en Mercado Libre (${already.flatMap((a) => a.itemIds).join(", ")}) y no elegiste la web: no hay nada para publicar.`, 409);
     }
     bodies = parts.map((p) => itemBody(p, d, info.attributes));
     for (let i = 0; i < parts.length; i++) {
@@ -230,7 +243,10 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
   const claim = await prisma.pubFicha.updateMany({ where: { id: f.id, version: f.version, state: "draft" }, data: { state: "publishing", updatedBy: actor || null } });
   if (claim.count !== 1) throw new Problem("La ficha cambió o ya fue enviada. Recargá la página.", 409);
 
-  const result = { items: [], productId: f.productId || null, webCreated: false, warnings: [], message: "", at: new Date().toISOString(), by: actor || null };
+  const result = { items: [], productId: f.productId || null, webCreated: false, warnings: [], message: "", at: new Date().toISOString(), by: actor || null, alreadyInMl: already };
+  for (const a of already) {
+    result.warnings.push(`${a.value ? `«${a.value}» ya` : "Ya"} estaba en Mercado Libre con el SKU ${a.sku} (${a.itemIds.join(", ")}): no se publicó otra vez ahí.${toWeb ? " Para que comparta el stock con la web, vinculala desde Productos → Mercado Libre." : ""}`);
+  }
   let created = 0;
   try {
     // 2. La web.
@@ -299,7 +315,11 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
   const everything = (!toMl || created === parts.length) && !result.message;
   const anything = created > 0 || result.webCreated;
   const state = everything ? "published" : anything ? "partial" : "draft";
-  if (everything) result.message = toMl && toWeb ? "Publicado en Mercado Libre y en la web." : toMl ? "Publicado en Mercado Libre." : "Publicado en la web.";
+  if (everything) {
+    const newMl = toMl && parts.length > 0;
+    const where = newMl && toWeb ? "Publicado en Mercado Libre y en la web." : newMl ? "Publicado en Mercado Libre." : "Publicado en la web.";
+    result.message = already.length ? `${where} ${parts.length ? "Una parte ya estaba" : "Ya estaba"} en Mercado Libre: no se publicó otra vez ahí.` : where;
+  }
   await prisma.pubFicha.update({ where: { id: f.id }, data: { state, result, ...(state === "draft" ? { version: { increment: 1 } } : {}) } });
   return { ok: everything, state, ...result };
 }

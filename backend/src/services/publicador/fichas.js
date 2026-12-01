@@ -86,7 +86,7 @@ async function get(id) {
 
 // ── Crear y guardar ──────────────────────────────────────────────────────────
 
-/** Nueva ficha con el código del producto (el de la bolsa o etiqueta). Avisa si ya está en la web. */
+/** Nueva ficha con el código del producto (el de la bolsa o etiqueta). Avisa si ya está en la web o en ML. */
 async function create({ sku } = {}, actor) {
   const code = String(sku || "").trim().toUpperCase();
   if (!rules.SKU_RE.test(code)) throw new Problem("El código tiene que tener letras, números, guiones o guiones bajos (hasta 60).");
@@ -97,7 +97,12 @@ async function create({ sku } = {}, actor) {
     include: { photos: true },
   });
   const inWeb = await prisma.product.findFirst({ where: { sku: { equals: code, mode: "insensitive" } }, select: { id: true, name: true } });
-  return { ...fichaJson(f), inWeb: inWeb || null };
+  // En Mercado Libre: el mismo código, o el de una de sus variantes (CODIGO-COLOR), según lo último que se trajo.
+  const inMl = await prisma.mlListing.findFirst({
+    where: { status: { in: ["active", "paused"] }, OR: [{ sku: { equals: code, mode: "insensitive" } }, { sku: { startsWith: `${code}-`, mode: "insensitive" } }] },
+    select: { itemId: true, title: true, status: true },
+  });
+  return { ...fichaJson(f), inWeb: inWeb || null, inMl: inMl || null };
 }
 
 // Cambio con la versión que tenía la pantalla: si otra persona guardó antes, 409 (como trastienda).

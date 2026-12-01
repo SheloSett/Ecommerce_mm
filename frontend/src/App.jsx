@@ -52,6 +52,9 @@ const AdminCoupons = lazy(() => import("./pages/admin/AdminCoupons"));
 const AdminCartPromos = lazy(() => import("./pages/admin/AdminCartPromos"));
 const AdminOffers = lazy(() => import("./pages/admin/AdminOffers"));
 const AdminMercadoLibre = lazy(() => import("./pages/admin/AdminMercadoLibre"));
+// El publicador (el de trastienda adentro de la tienda, 01/12/2026)
+const AdminPublicador = lazy(() => import("./pages/admin/AdminPublicador"));
+const AdminPublicadorFicha = lazy(() => import("./pages/admin/AdminPublicadorFicha"));
 const AdminMlCallback = lazy(() => import("./pages/admin/AdminMlCallback"));
 const AdminPurchases = lazy(() => import("./pages/admin/AdminPurchases"));
 const AdminSuppliers = lazy(() => import("./pages/admin/AdminSuppliers"));
@@ -270,6 +273,23 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <RequirePermission permission="productos"><AdminMercadoLibre /></RequirePermission>
+              </ProtectedRoute>
+            }
+          />
+          {/* El publicador: lista de fichas y la ficha en 4 pasos (permiso productos) */}
+          <Route
+            path="/admin/publicador"
+            element={
+              <ProtectedRoute>
+                <RequirePermission permission="productos"><AdminPublicador /></RequirePermission>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/publicador/:id"
+            element={
+              <ProtectedRoute>
+                <RequirePermission permission="productos"><AdminPublicadorFicha /></RequirePermission>
               </ProtectedRoute>
             }
           />

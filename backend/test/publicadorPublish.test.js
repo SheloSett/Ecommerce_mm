@@ -1,0 +1,189 @@
+// Tests de publicar una ficha del publicador (01/12/2026), con la base y Mercado Libre simulados: los dos
+// canales, lo que ya está en Mercado Libre (no se publica otra vez ahí pero sí en la web, y se avisa), lo que
+// ya está en la web, y que si Mercado Libre rechaza o no contesta no se cree nada en ningún lado.
+// Correr con: npm test
+const { test, describe, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("path");
+const crypto = require("crypto");
+
+process.env.SECRETS_KEY = crypto.randomBytes(32).toString("base64");
+
+const root = path.join(__dirname, "..");
+const stub = (resolved, exportsObj) => { require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports: exportsObj }; };
+const { makeFakePrisma } = require("./helpers/fakeMlDb");
+const { FakeMl } = require("./helpers/fakeMl");
+
+let db;
+let clock;
+const fake = makeFakePrisma(() => db, () => clock.now());
+stub(require.resolve("@prisma/client", { paths: [root] }), { PrismaClient: function FakePrismaClient() { return fake; } });
+stub(require.resolve("../src/services/errorAlerts.service"), { reportError: () => {} });
+// El controlador de productos entero no hace falta: solo el slug.
+stub(require.resolve("../src/controllers/product.controller"), { generateUniqueProductSlug: async (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-") });
+
+const { seal } = require("../src/utils/secretBox");
+const pubRules = require("../src/services/publicador/rules");
+const fichas = require("../src/services/publicador/fichas");
+const publisher = require("../src/services/publicador/publish");
+const mlWorker = require("../src/services/ml/mlWorker");
+
+const T0 = Date.parse("2026-12-01T15:00:00Z");
+const cfg = { enabled: true, expectedUserId: "123456789", tokenSource: "propia", webhookToken: "w".repeat(32) };
+const PHOTO = (n) => `https://res.cloudinary.com/demo/image/upload/v1/publicador/foto${n}.jpg`;
+const FICHA = "11111111-2222-4333-8444-555555555555";
+let ml;
+
+function reset() {
+  clock = { t: T0, now() { return new Date(this.t); } };
+  db = { mlAccount: [], mlPool: [], mlListing: [], mlCycle: [], product: [], productVariant: [], movements: [], pubFicha: [], pubFoto: [] };
+  ml = new FakeMl({ userId: cfg.expectedUserId }).setupPublishing();
+  const { access, refresh } = ml.issueTokens();
+  db.mlAccount.push({
+    id: 1, mlUserId: cfg.expectedUserId, status: "CONECTADA", mode: "OBSERVAR", pauseLevel: 0,
+    accessToken: seal("ml.access_token", access), refreshToken: seal("ml.refresh_token", refresh), tokenExpiresAt: new Date(T0 + 5 * 3600 * 1000),
+  });
+  ml.categories.set("MLA1055", { name: "Auriculares", path: ["Electrónica", "Audio"], attributes: [{ id: "BRAND", name: "Marca", tags: { required: true } }, { id: "COLOR", name: "Color", tags: { allow_variations: true } }] });
+  mlWorker.configure({ cfg: { ...cfg, enabled: false } });
+}
+const ctx = () => ({ cfg, fetchImpl: ml.fetch, now: () => clock.now(), sleep: null });
+
+// Una ficha completa (sin nada que le falte), con 3 fotos.
+function ficha(extra = {}) {
+  const data = {
+    ...pubRules.defaultData("AUR1"),
+    title: "Auriculares Bluetooth Lp40 Con Estuche",
+    category: "MLA1055",
+    price: 30000,
+    stock: 5,
+    facts_verified: true, photos_verified: true, package_verified: true, stock_verified: true,
+    web: { cost: 10000, price: 25000, wholesalePrice: 20000, visibility: "AMBOS", categoryId: null, active: true },
+    ...extra,
+  };
+  data.attributes = { ...data.attributes, SELLER_PACKAGE_LENGTH: "12 cm", SELLER_PACKAGE_WIDTH: "8 cm", SELLER_PACKAGE_HEIGHT: "5 cm", SELLER_PACKAGE_WEIGHT: "300 g", ...(extra.attributes || {}) };
+  db.pubFicha.push({ id: FICHA, sku: "AUR1", data, version: 3, state: "draft", result: null, productId: null, createdAt: new Date(T0), updatedAt: new Date(T0) });
+  for (const n of [1, 2, 3]) db.pubFoto.push({ id: `foto-${n}`, fichaId: FICHA, url: PHOTO(n), digest: `d${n}`, position: n - 1, createdAt: new Date(T0) });
+  assert.deepEqual(pubRules.publishProblems(data, db.pubFoto.map((p) => ({ id: p.id }))), [], "la ficha de prueba está completa");
+}
+const row = () => db.pubFicha[0];
+const publish = () => publisher.publish(FICHA, { version: row().version }, "Ana", ctx());
+
+describe("publicar una ficha", () => {
+  beforeEach(reset);
+
+  test("en los dos canales: crea el producto de la web y la publicación, vinculadas y compartiendo stock", async () => {
+    ficha();
+    const r = await publish();
+    await mlWorker.kick(ctx());
+    assert.equal(r.ok, true, r.message);
+    assert.equal(r.message, "Publicado en Mercado Libre y en la web.");
+    assert.equal(ml.created.length, 1);
+    assert.equal(ml.created[0].body.attributes.find((a) => a.id === "SELLER_SKU").value_name, "AUR1");
+    assert.equal(db.product.length, 1);
+    assert.equal(db.product[0].sku, "AUR1");
+    assert.equal(db.product[0].stock, 5);
+    assert.deepEqual([r.items[0].linked, r.items[0].active], [true, true]);
+    assert.equal(row().state, "published");
+    assert.equal(row().productId, db.product[0].id);
+  });
+
+  test("ya está en Mercado Libre con ese SKU: no la publica otra vez ahí, sí en la web, y avisa", async () => {
+    ficha();
+    ml.addItem("MLA1000077", { up: "MLAU77", sku: "AUR1" });
+    const r = await publish();
+    assert.equal(r.ok, true, r.message);
+    assert.equal(ml.created.length, 0, "no se creó otra publicación");
+    assert.equal(db.product.length, 1, "sí se creó en la web");
+    assert.deepEqual(r.alreadyInMl, [{ value: "", sku: "AUR1", itemIds: ["MLA1000077"] }]);
+    assert.ok(r.warnings.some((w) => /^Ya estaba en Mercado Libre con el SKU AUR1 \(MLA1000077\).*vinculala/.test(w)), r.warnings.join(" | "));
+    assert.match(r.message, /^Publicado en la web\. Ya estaba en Mercado Libre/);
+    assert.equal(row().state, "published");
+  });
+
+  test("ya está en Mercado Libre y no se eligió la web: no hace nada", async () => {
+    ficha({ channels: { ml: true, web: false } });
+    ml.addItem("MLA1000077", { up: "MLAU77", sku: "AUR1" });
+    await assert.rejects(publish(), (err) => err.status === 409 && /Ya está publicado en Mercado Libre \(MLA1000077\)/.test(err.message));
+    assert.equal(ml.created.length, 0);
+    assert.equal(db.product.length, 0);
+    assert.equal(row().state, "draft");
+  });
+
+  test("con variantes, si un color ya está en Mercado Libre, publica solo los otros y la web con todos", async () => {
+    ficha({ stock: 0, variants: [{ value: "Negro", stock: 2, price: 0, photos: ["foto-1"] }, { value: "Blanco", stock: 3, price: 0, photos: ["foto-2"] }], variant_attribute: "COLOR" });
+    ml.addItem("MLA1000088", { up: "MLAU88", sku: "AUR1-NEGRO" });
+    const r = await publish();
+    await mlWorker.kick(ctx());
+    assert.equal(r.ok, true, r.message);
+    assert.deepEqual(ml.created.map((c) => c.body.attributes.find((a) => a.id === "SELLER_SKU").value_name), ["AUR1-BLANCO"]);
+    assert.deepEqual(db.productVariant.map((v) => [v.sku, v.stock]), [["AUR1-NEGRO", 2], ["AUR1-BLANCO", 3]]);
+    assert.deepEqual(r.items.map((i) => [i.value, i.linked]), [["Blanco", true]]);
+    assert.match(r.message, /Una parte ya estaba en Mercado Libre/);
+  });
+
+  test("si no se puede consultar si ya está en Mercado Libre, no publica nada en ningún lado", async () => {
+    ficha();
+    ml.skuSearchFails = true;
+    await assert.rejects(publish(), (err) => err.status === 503);
+    assert.equal(ml.created.length, 0);
+    assert.equal(db.product.length, 0);
+    assert.equal(row().state, "draft");
+  });
+
+  test("Mercado Libre rechaza al validar: no se crea nada, tampoco en la web", async () => {
+    ficha();
+    ml.validateAnswers.push({ status: 400, body: { error: "validation_error", cause: [{ type: "error", message: "item.attributes.missing_required: GTIN" }] } });
+    await assert.rejects(publish(), (err) => /Mercado Libre rechazó la publicación y no se publicó nada/.test(err.message));
+    assert.equal(ml.created.length, 0);
+    assert.equal(db.product.length, 0);
+    assert.equal(row().state, "draft");
+  });
+
+  test("ya está en la web con ese SKU: usa ese producto y no crea otro", async () => {
+    ficha();
+    db.product.push({ id: 40, name: "AURICULARES LP40", sku: "aur1", stock: 9, active: true, hiddenByAdmin: false, images: [], visibility: "AMBOS" });
+    const r = await publish();
+    assert.equal(r.ok, true, r.message);
+    assert.equal(db.product.length, 1);
+    assert.equal(r.productId, 40);
+    assert.ok(r.warnings.some((w) => w.startsWith("Ese SKU ya estaba en la web")));
+  });
+
+  test("solo la web: no toca Mercado Libre", async () => {
+    ficha({ channels: { ml: false, web: true } });
+    const before = ml.calls.length;
+    const r = await publish();
+    assert.equal(r.ok, true, r.message);
+    assert.equal(r.message, "Publicado en la web.");
+    assert.equal(ml.calls.length, before);
+    assert.equal(db.product.length, 1);
+  });
+
+  test("la versión vieja no publica (otra persona guardó antes)", async () => {
+    ficha();
+    await assert.rejects(publisher.publish(FICHA, { version: 2 }, "Ana", ctx()), (err) => err.status === 409);
+    assert.equal(ml.created.length, 0);
+  });
+});
+
+describe("antes de publicar", () => {
+  beforeEach(reset);
+
+  test("la confirmación avisa qué ya está en Mercado Libre (sin distinguir mayúsculas)", async () => {
+    ficha();
+    db.mlListing.push({ id: 1, itemId: "MLA1000077", variationId: "", title: "Auriculares", sku: "aur1", status: "active", permalink: "https://articulo.mercadolibre.com.ar/MLA-1000077" });
+    const p = await publisher.preview(FICHA);
+    assert.equal(p.mlMode, "OBSERVAR");
+    assert.deepEqual(p.listings[0].existing, { itemId: "MLA1000077", permalink: "https://articulo.mercadolibre.com.ar/MLA-1000077", status: "active" });
+  });
+
+  test("al crear la ficha avisa si el código ya está en la web o en Mercado Libre (también una variante)", async () => {
+    db.product.push({ id: 40, name: "AURICULARES LP40", sku: "AUR9", stock: 1 });
+    db.mlListing.push({ id: 1, itemId: "MLA1000099", variationId: "", title: "Auriculares negros", sku: "AUR9-NEGRO", status: "paused" });
+    const f = await fichas.create({ sku: "aur9" }, "Ana");
+    assert.equal(f.sku, "AUR9");
+    assert.deepEqual([f.inWeb.id, f.inWeb.name], [40, "AURICULARES LP40"]);
+    assert.equal(f.inMl.itemId, "MLA1000099");
+    await assert.rejects(fichas.create({ sku: "Aur9" }, "Ana"), (err) => err.status === 409);
+  });
+});

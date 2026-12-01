@@ -159,6 +159,31 @@ export const mlApi = {
   publish:      (productId, payload) => api.post(`/ml/publish/${productId}`, payload, { timeout: 300000 }),
 };
 
+// El publicador (el de trastienda adentro de la tienda, 01/12/2026). Ver backend/src/routes/publicador.routes.js.
+export const pubApi = {
+  list:        () => api.get("/pub/fichas"),
+  create:      (sku) => api.post("/pub/fichas", { sku }),
+  get:         (id) => api.get(`/pub/fichas/${id}`),
+  save:        (id, data, version) => api.put(`/pub/fichas/${id}`, { data, version }),
+  remove:      (id) => api.delete(`/pub/fichas/${id}`),
+  addPhoto:    (id, file, version) => {
+    const fd = new FormData();
+    fd.append("photo", file);
+    fd.append("version", String(version));
+    return api.post(`/pub/fichas/${id}/photos`, fd, { timeout: 120000 });
+  },
+  orderPhotos: (id, order, version) => api.post(`/pub/fichas/${id}/photos/order`, { order, version }),
+  deletePhoto: (id, photoId, version) => api.delete(`/pub/fichas/${id}/photos/${photoId}`, { data: { version } }),
+  aiDraft:     (id, notes) => api.post(`/pub/fichas/${id}/ai-draft`, { notes }, { timeout: 300000 }),
+  suggestVariants: (id) => api.post(`/pub/fichas/${id}/variants/suggest`, {}, { timeout: 180000 }),
+  titles:      (id, title, attributes) => api.post(`/pub/fichas/${id}/titles`, { title, attributes }, { timeout: 120000 }),
+  similar:     (id, title) => api.get(`/pub/fichas/${id}/similar`, { params: { title } }),
+  categories:  (q) => api.get("/pub/categories", { params: { q } }),
+  category:    (catId) => api.get(`/pub/categories/${catId}`, { timeout: 30000 }),
+  preview:     (id) => api.get(`/pub/fichas/${id}/publish`, { timeout: 30000 }),
+  publish:     (id, version) => api.post(`/pub/fichas/${id}/publish`, { version }, { timeout: 300000 }),
+};
+
 export const productsApi = {
   // Antes: getAll: (params) => api.get("/products", { params }),
   getAll: (params) => api.get("/products", { params, headers: storefrontAuthHeaders() }),
