@@ -3,6 +3,7 @@ import toast from "react-hot-toast";
 import { mlApi } from "../../services/api";
 import { matchSource, filterMissing, aiSearchText } from "../../utils/mlTexts";
 import MlPublishModal from "./MlPublishModal";
+import LoadErrorRetry from "./LoadErrorRetry";
 
 // Productos → Mercado Libre → "En la página y no en Mercado Libre": los productos de la página que
 // todavía no tienen una publicación vinculada, con las publicaciones que pueden ser el mismo artículo
@@ -138,13 +139,22 @@ export default function MlMissingTab({ connected, mode, listingsAt, onLinked }) 
   const [publishing, setPublishing] = useState(null); // producto con la ventana de publicar abierta
   const wasRunning = useRef(false);
 
+  // Una carga que falla no se guarda como "lista vacía": queda el error con Reintentar y lo que ya estaba.
+  // `loads` sube en cada intento para que el sondeo de la búsqueda con IA siga aunque falle una vez (antes
+  // quedaba en "Buscando…" para siempre: revisión de errores silenciosos del 01/12/2026).
+  const [loadError, setLoadError] = useState("");
+  const [loads, setLoads] = useState(0);
   const load = useCallback(async () => {
     try {
       const res = await mlApi.missing();
       setData(res.data);
+      setLoadError("");
     } catch (err) {
-      toast.error(errorText(err, "No se pudo cargar la lista"));
-      setData((prev) => prev || { products: [], skipped: [], ai: null });
+      const text = errorText(err, "No se pudo cargar la lista");
+      setLoadError(text);
+      toast.error(text, { id: "ml-faltantes" });
+    } finally {
+      setLoads((n) => n + 1);
     }
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -158,9 +168,9 @@ export default function MlMissingTab({ connected, mode, listingsAt, onLinked }) 
     }
     wasRunning.current = running;
     if (!running) return undefined;
-    const t = setTimeout(load, 4000);
+    const t = setTimeout(load, loadError ? 10000 : 4000);
     return () => clearTimeout(t);
-  }, [data, load]);
+  }, [data, loads, loadError, load]);
 
   const startAi = async () => {
     try {
@@ -221,7 +231,7 @@ export default function MlMissingTab({ connected, mode, listingsAt, onLinked }) 
   const shown = useMemo(() => filterMissing(data?.products, { filter, withStock, q, keep: kept }), [data, filter, withStock, q, kept]);
   useEffect(() => { setLimit(PAGE); setKept(new Set()); }, [filter, withStock, q]);
 
-  if (!data) return <p className="text-sm text-slate-500">Cargando…</p>;
+  if (!data) return loadError ? <LoadErrorRetry message={loadError} onRetry={load} /> : <p className="text-sm text-slate-500">Cargando…</p>;
 
   const products = data.products || [];
   const withCandidates = products.filter((p) => p.candidates.length > 0).length;
@@ -231,6 +241,7 @@ export default function MlMissingTab({ connected, mode, listingsAt, onLinked }) 
 
   return (
     <div className="space-y-4">
+      {loadError && <LoadErrorRetry message={loadError} detail="Lo que ves es de la última vez que se pudo cargar." onRetry={load} />}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
         <p className="text-sm text-slate-600">
           Productos de la página que todavía no tienen una publicación vinculada en Mercado Libre. Si ya está

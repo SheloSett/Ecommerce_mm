@@ -4,6 +4,7 @@ import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
 import MlMissingTab from "../../components/admin/MlMissingTab";
 import MlCreateWebModal from "../../components/admin/MlCreateWebModal";
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import { mlApi } from "../../services/api";
 import { poolStatus, numbersMatch, cycleKind, parseStockNumber, since, accountStatus } from "../../utils/mlTexts";
 import { movementDate } from "../../utils/stockMovements";
@@ -205,14 +206,21 @@ function ChoiceOption({ id, choice, onPick, children }) {
   );
 }
 
+// Si la bitácora no se pudo traer, lo dice (antes mostraba "Todavía no hay movimientos", justo lo que se mira
+// en modo Observar: revisión de errores silenciosos del 01/12/2026).
 function CyclesModal({ pool, onClose }) {
   const [cycles, setCycles] = useState(null);
-  useEffect(() => {
-    mlApi.cycles(pool.id).then((res) => setCycles(res.data.cycles || [])).catch(() => setCycles([]));
+  const [error, setError] = useState("");
+  const load = useCallback(() => {
+    setError("");
+    setCycles(null);
+    mlApi.cycles(pool.id).then((res) => setCycles(res.data.cycles || [])).catch((err) => setError(errorText(err, "No se pudo cargar la bitácora")));
   }, [pool.id]);
+  useEffect(() => { load(); }, [load]);
   return (
     <Modal title="Bitácora" onClose={onClose}>
-      {!cycles && <p className="text-sm text-slate-500">Cargando…</p>}
+      {error && <LoadErrorRetry message={error} onRetry={load} />}
+      {!cycles && !error && <p className="text-sm text-slate-500">Cargando…</p>}
       {cycles?.length === 0 && <p className="text-sm text-slate-500">Todavía no hay movimientos.</p>}
       {cycles?.map((c) => (
         <div key={c.id} className="border-b border-slate-100 pb-2 text-sm">
@@ -242,24 +250,33 @@ export default function AdminMercadoLibre() {
   const [busyId, setBusyId] = useState(null);
   const [tab, setTab] = useState("publicaciones");
 
+  // Una carga que falla no se guarda como "no hay publicaciones": queda el error con Reintentar y lo que ya
+  // estaba en pantalla. `loads` sube en cada intento (bien o mal) para que el sondeo de "Trayendo…" siga
+  // aunque falle una vez (antes se cortaba y el botón quedaba en "Trayendo…" hasta recargar).
+  const [loadError, setLoadError] = useState("");
+  const [loads, setLoads] = useState(0);
   const load = useCallback(async () => {
     try {
       const [s, p] = await Promise.all([mlApi.status(), mlApi.pools()]);
       setStatus(s.data);
       setPools(p.data.pools || []);
+      setLoadError("");
     } catch (err) {
-      toast.error(errorText(err, "No se pudo cargar Mercado Libre"));
-      setPools((prev) => prev || []);
+      const text = errorText(err, "No se pudo cargar Mercado Libre");
+      setLoadError(text);
+      toast.error(text, { id: "ml-carga" });
+    } finally {
+      setLoads((n) => n + 1);
     }
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  // Mientras se traen las publicaciones, mirar cada unos segundos hasta que termine.
+  // Mientras se traen las publicaciones, mirar cada unos segundos hasta que termine (más espaciado si falla).
   useEffect(() => {
     if (!status?.refreshing) return undefined;
-    const t = setTimeout(load, 4000);
+    const t = setTimeout(load, loadError ? 10000 : 4000);
     return () => clearTimeout(t);
-  }, [status, load]);
+  }, [status?.refreshing, loads, loadError, load]);
 
   const refresh = async () => {
     try {
@@ -364,7 +381,8 @@ export default function AdminMercadoLibre() {
           {pools && <span className="ml-auto text-slate-500">{shown.length} en la lista</span>}
         </div>
 
-        {!pools && <p className="text-sm text-slate-500">Cargando…</p>}
+        {loadError && <LoadErrorRetry message={loadError} detail={pools ? "Lo que ves es de la última vez que se pudo cargar." : null} onRetry={load} />}
+        {!pools && !loadError && <p className="text-sm text-slate-500">Cargando…</p>}
         {pools?.length === 0 && (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 text-sm text-slate-500">
             Todavía no hay publicaciones. Apretá <b>Traer publicaciones</b> (con la cuenta conectada).
