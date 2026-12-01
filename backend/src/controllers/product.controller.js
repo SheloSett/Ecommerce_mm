@@ -910,7 +910,7 @@ async function uploadMediaFiles({ imageFiles, videoFiles }) {
 // POST /api/products - Crear producto (admin)
 async function createProduct(req, res) {
   try {
-    const { name, description, price, cost, currency, ivaRate, salePrice, wholesalePrice, wholesaleSalePrice, minQuantity, stock, stockUnlimited, stockBreak, priceTiers: priceTiersRaw, wholesalePriceTiers: wholesalePriceTiersRaw, sku, youtubeUrl, featured, onSale, hotSeller, hotSellerThreshold, uniqueDeal, weight, length, width, height, visibility, module, shelf, supplierId } = req.body;
+    const { name, description, price, cost, currency, ivaRate, salePrice, wholesalePrice, wholesaleSalePrice, minQuantity, stock, stockUnlimited, stockBreak, priceTiers: priceTiersRaw, wholesalePriceTiers: wholesalePriceTiersRaw, sku, youtubeUrl, featured, onSale, hotSeller, hotSellerThreshold, uniqueDeal, weight, length, width, height, visibility, module, shelf, supplierId, active } = req.body;
     const priceTiers = parseTiers(priceTiersRaw);
     const wholesalePriceTiers = parseTiers(wholesalePriceTiersRaw);
     // categoryIds puede venir como string (1 sola) o array (varias) desde FormData
@@ -984,6 +984,9 @@ async function createProduct(req, res) {
         // En creación totalSold=0 → el threshold nunca se cumple de entrada
         hotSellerThreshold: hotSellerThreshold ? parseInt(hotSellerThreshold) : null,
         visibility: ["AMBOS", "MAYORISTA", "MINORISTA"].includes(visibility) ? visibility : "AMBOS",
+        // "Activo (visible en tienda)" del formulario (01/12/2026): antes se ignoraba y el producto nacía visible
+        // siempre. Destildado = despublicado a mano (hiddenByAdmin), así lo agotado no lo vuelve a publicar solo.
+        ...(active === "false" || active === false ? { active: false, hiddenByAdmin: true } : {}),
         priceTiers: priceTiers || undefined,
         wholesalePriceTiers: wholesalePriceTiers || undefined,
         images,
@@ -1665,4 +1668,5 @@ module.exports = {
   getProductFacets,
   getStockMovements,
   syncProductVisibility,
+  generateUniqueProductSlug, // lo usa el publicador para crear el producto de la web (01/12/2026)
 };

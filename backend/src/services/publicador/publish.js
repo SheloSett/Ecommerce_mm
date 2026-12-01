@@ -1,0 +1,307 @@
+// Publicar una ficha del publicador en los dos canales (01/12/2026). Pedido del dueño: el publicador de
+// trastienda en la tienda, y que la web y Mercado Libre queden parejos, siempre avisándole. La pantalla muestra
+// antes qué va a pasar (preview) y la persona confirma; recién ahí:
+//
+//   1. Mercado Libre, sin crear nada: la cuenta es la de la tienda, no hay otra publicación con ese SKU, y
+//      Mercado Libre acepta TODAS las publicaciones (/items/validate). Si rechaza una, no se crea nada en
+//      ningún lado (ni en la web).
+//   2. La web: el producto (con sus colores como variantes), o el que ya tenía ese SKU (avisado en el preview).
+//   3. Mercado Libre: una publicación por variante, como trastienda (family_name, fotos propias + comunes, la
+//      placa de IGWT al final, condición, características de varios valores, días de preparación), su
+//      descripción, y cada una vinculada con su producto o variante de la web y compartiendo el stock.
+//
+// Estados de la ficha: publishing (en curso: nadie la toca), published, partial (algo se creó y algo falló:
+// se revisa a mano) o vuelve a draft si no se creó nada. Lo que salió queda en ficha.result.
+const prisma = require("../../lib/prisma");
+const rules = require("./rules");
+const fichas = require("./fichas");
+const api = require("../ml/mlApi");
+const mlRules = require("../ml/mlPublishRules");
+const mlPublish = require("../ml/mlPublish");
+const mlPools = require("../ml/mlPools");
+const { saveItem } = require("../ml/mlListings");
+const { webDescription } = require("../ml/mlToWeb");
+const { getAccessToken } = require("../ml/mlAuth");
+const { makeCtx, brake } = require("../ml/mlSync");
+const stock = require("../stock.service");
+
+const { Problem } = rules;
+
+// Foto de la ficha para la web: cuadrada con fondo blanco, como las del alta de siempre (PRODUCT_EAGER).
+function squareUrl(url) {
+  const m = String(url || "").match(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.*)$/);
+  return m ? `${m[1]}c_pad,w_1200,h_1200,b_white,q_auto,f_webp/${m[2]}` : url;
+}
+
+// Texto plano → HTML simple para la ficha de la web (igual que frontend/utils/plainToHtml.js).
+function plainToHtml(text) {
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const out = [];
+  let para = [];
+  let list = null;
+  const flushPara = () => { if (para.length) { out.push(`<p>${para.map(esc).join("<br>")}</p>`); para = []; } };
+  const flushList = () => { if (list) { out.push(`<ul>${list.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`); list = null; } };
+  for (const raw of String(text || "").replace(/\r/g, "").split("\n")) {
+    const line = raw.trim();
+    if (!line) { flushPara(); flushList(); continue; }
+    const item = line.match(/^[-•*]\s+(.*)$/);
+    if (item) { flushPara(); (list ||= []).push(item[1]); continue; }
+    flushList();
+    para.push(line);
+  }
+  flushPara();
+  flushList();
+  return out.join("");
+}
+
+const num = (v, unit) => {
+  const m = String(v || "").match(new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*${unit}$`));
+  return m ? Number(m[1]) : null;
+};
+const ATTRIBUTE_NAMES = { COLOR: "Color", SIZE: "Talle", MAIN_COLOR: "Color" };
+
+// El cuerpo de una publicación, como trastienda (ml.publicacion_desde_fila).
+function itemBody(part, data, specs) {
+  const condition = { Nuevo: "new", Usado: "used" }[data.attributes?.ITEM_CONDITION];
+  const multiple = new Set(specs.filter((a) => a.multiple).map((a) => a.id));
+  const attributes = [];
+  for (const [id, value] of Object.entries(part.attributes)) {
+    if (value === "" || value == null) continue;
+    const values = multiple.has(id) ? rules.several(value) : [];
+    attributes.push(values.length >= 2 ? { id, values: values.map((name) => ({ name })) } : { id, value_name: String(value) });
+  }
+  const trust = mlRules.trustPhotoUrl();
+  const body = {
+    family_name: data.title,
+    category_id: data.category,
+    price: part.price,
+    currency_id: "ARS",
+    available_quantity: part.stock,
+    buying_mode: "buy_it_now",
+    listing_type_id: "gold_special",
+    pictures: [...part.photos.map((p) => mlRules.jpgUrl(p.url)), ...(trust ? [trust] : [])].map((source) => ({ source })),
+    attributes,
+    // Política comercial fija: sin envío gratis, con retiro en persona.
+    shipping: { local_pick_up: true, free_shipping: false },
+  };
+  if (condition) body.condition = condition;
+  if (data.prep_days) body.sale_terms = [{ id: "MANUFACTURING_TIME", value_name: `${data.prep_days} días` }];
+  return body;
+}
+
+/** Qué va a pasar si se publica, para la ventana de confirmación (no toca nada). */
+async function preview(id, rawCtx = {}) {
+  const f = await fichas.loadFicha(id);
+  const j = fichas.fichaJson(f);
+  const d = f.data;
+  const ch = d.channels || { ml: true, web: true };
+  const parts = ch.ml !== false ? rules.listings(d, j.photos, f.sku) : [];
+  const existing = ch.web !== false && !f.productId
+    ? await prisma.product.findFirst({ where: { sku: { equals: f.sku, mode: "insensitive" } }, select: { id: true, name: true } })
+    : null;
+  let mlMode = null;
+  if (ch.ml !== false) {
+    const account = await prisma.mlAccount.findFirst({ select: { status: true, mode: true } });
+    mlMode = account?.status === "CONECTADA" ? account.mode : "DESCONECTADA";
+  }
+  return {
+    sku: f.sku, title: d.title, problems: j.problems, channels: ch, mlMode,
+    listings: parts.map((p) => ({ value: p.value, price: p.price, stock: p.stock, photos: p.photos.length })),
+    web: ch.web !== false ? { existing, price: d.web?.price || 0, wholesalePrice: d.web?.wholesalePrice || 0, visibility: d.web?.visibility || "AMBOS", active: d.web?.active !== false } : null,
+  };
+}
+
+// Crea el producto de la web desde la ficha (con sus variantes). Devuelve { productId, units: Map(value → variantId|null) }.
+async function createWebProduct(f, photos, actor) {
+  const { generateUniqueProductSlug } = require("../../controllers/product.controller");
+  const d = f.data;
+  const w = d.web || {};
+  const visible = rules.shown(d, photos);
+  const name = d.title.trim().toUpperCase().slice(0, 200);
+  const weightG = num(d.attributes?.SELLER_PACKAGE_WEIGHT, "g");
+  const product = await prisma.product.create({
+    data: {
+      name,
+      slug: await generateUniqueProductSlug(name),
+      description: plainToHtml(webDescription(d.description)) || null,
+      price: w.price || w.wholesalePrice,
+      cost: w.cost || null,
+      currency: "ARS",
+      ivaRate: 21,
+      wholesalePrice: w.wholesalePrice || w.price,
+      minQuantity: 1,
+      stock: d.variants?.length ? 0 : d.stock,
+      sku: f.sku,
+      weight: weightG ? weightG / 1000 : null,
+      length: num(d.attributes?.SELLER_PACKAGE_LENGTH, "cm"),
+      width: num(d.attributes?.SELLER_PACKAGE_WIDTH, "cm"),
+      height: num(d.attributes?.SELLER_PACKAGE_HEIGHT, "cm"),
+      visibility: ["AMBOS", "MINORISTA", "MAYORISTA"].includes(w.visibility) ? w.visibility : "AMBOS",
+      // Oculto en la web = despublicado a mano (que lo agotado no lo vuelva a publicar solo)
+      ...(w.active === false ? { active: false, hiddenByAdmin: true } : {}),
+      categories: w.categoryId ? { connect: [{ id: w.categoryId }] } : undefined,
+      images: visible.map((p) => squareUrl(p.url)),
+    },
+  });
+  const units = new Map();
+  if (!d.variants?.length) {
+    if (product.stock > 0) await stock.recordInitial({ productId: product.id, stock: product.stock, actor, note: `Publicador: ficha ${f.sku}` }).catch(() => {});
+    units.set("", null);
+    return { productId: product.id, units };
+  }
+  const attrName = ATTRIBUTE_NAMES[d.variant_attribute || "COLOR"] || "Color";
+  await prisma.productAttribute.create({
+    data: { productId: product.id, name: attrName, values: { create: d.variants.map((v, i) => ({ value: v.value, position: i })) } },
+  });
+  for (const v of d.variants) {
+    const own = visible.filter((p) => v.photos.includes(p.id)).map((p) => squareUrl(p.url));
+    const variant = await prisma.productVariant.create({
+      data: {
+        productId: product.id, combination: [{ name: attrName, value: v.value }], stock: v.stock,
+        sku: `${f.sku}-${rules.variantCode(v.value)}`.slice(0, 60), price: v.price || null, images: own, image: own[0] || null,
+      },
+    });
+    if (v.stock > 0) await stock.recordInitial({ productId: product.id, variantId: variant.id, stock: v.stock, actor, note: `Publicador: ficha ${f.sku}` }).catch(() => {});
+    units.set(v.value, variant.id);
+  }
+  return { productId: product.id, units };
+}
+
+// Las variantes de un producto que ya estaba en la web, por nombre (para vincular cada color).
+async function unitsOfExisting(productId, d) {
+  const units = new Map();
+  if (!d.variants?.length) { units.set("", null); return units; }
+  const variants = await prisma.productVariant.findMany({ where: { productId, active: true } });
+  for (const v of d.variants) {
+    const hit = variants.find((x) => (Array.isArray(x.combination) ? x.combination : []).some((c) => String(c?.value || "").toLowerCase() === v.value.toLowerCase()));
+    units.set(v.value, hit ? hit.id : undefined);
+  }
+  return units;
+}
+
+/** Publicar: { version }. La persona ya confirmó en la pantalla. */
+async function publish(id, { version } = {}, actor, rawCtx = {}) {
+  const ctx = makeCtx(rawCtx);
+  const f = await fichas.loadFicha(id);
+  if (f.state !== "draft") throw new Problem(f.state === "publishing" ? "Ya se está publicando." : "Esta ficha ya se publicó.", 409);
+  if (Number(version) !== f.version) throw new Problem("La ficha cambió o ya fue enviada. Recargá la página.", 409);
+  const photos = f.photos.map((p) => ({ id: p.id, url: p.url }));
+  const d = f.data;
+  const problems = rules.publishProblems(d, photos);
+  if (problems.length) throw Object.assign(new Problem(problems.join(" ")), { problems });
+  const ch = d.channels || { ml: true, web: true };
+  const toMl = ch.ml !== false;
+  const toWeb = ch.web !== false;
+
+  // 1. Mercado Libre, sin crear nada todavía.
+  let s = null;
+  let parts = [];
+  let bodies = [];
+  if (toMl) {
+    s = await mlPublish.session(ctx);
+    if (!s.ok) throw new Problem(s.error, s.status || 400);
+    const me = await api.getMe(s.token, { fetchImpl: ctx.fetchImpl });
+    if (!me.ok || String(me.data?.id ?? "") !== String(ctx.cfg.expectedUserId || "") || !ctx.cfg.expectedUserId) {
+      throw new Problem("El acceso a Mercado Libre no es de la cuenta de la tienda: no se publicó nada.", 403);
+    }
+    const info = await fichas.categoryInfo(d.category, rawCtx);
+    parts = rules.listings(d, photos, f.sku);
+    for (const part of parts) {
+      const found = await api.searchBySku(s.token, s.account.mlUserId, part.attributes.SELLER_SKU, { fetchImpl: ctx.fetchImpl });
+      const ids = found.ok && Array.isArray(found.data?.results) ? found.data.results : [];
+      if (ids.length) throw new Problem(`Ya hay en Mercado Libre una publicación con el SKU ${part.attributes.SELLER_SKU} (${ids.slice(0, 3).join(", ")}): si es este producto, vinculala desde Productos → Mercado Libre en vez de publicar otra.`, 409);
+    }
+    bodies = parts.map((p) => itemBody(p, d, info.attributes));
+    for (let i = 0; i < parts.length; i++) {
+      const r = await api.validateItem(s.token, bodies[i], { fetchImpl: ctx.fetchImpl });
+      if (r.ok) continue;
+      const rej = mlRules.rejection(r);
+      if (!rej) {
+        if (r.kind === "rate_limit") await brake(ctx, r.retryAfterMs);
+        throw new Problem("No se pudo consultar a Mercado Libre. No se publicó nada; probá de nuevo.", 503);
+      }
+      if (rej.warningsOnly) continue;
+      const named = parts[i].value ? ` «${parts[i].value}»` : "";
+      throw Object.assign(new Problem(`Mercado Libre rechazó la publicación${named} y no se publicó nada: ${rej.reasons.join(" | ")}`), { problems: rej.reasons });
+    }
+  }
+
+  // Reservar la ficha: nadie la toca mientras se publica.
+  const claim = await prisma.pubFicha.updateMany({ where: { id: f.id, version: f.version, state: "draft" }, data: { state: "publishing", updatedBy: actor || null } });
+  if (claim.count !== 1) throw new Problem("La ficha cambió o ya fue enviada. Recargá la página.", 409);
+
+  const result = { items: [], productId: f.productId || null, webCreated: false, warnings: [], message: "", at: new Date().toISOString(), by: actor || null };
+  let created = 0;
+  try {
+    // 2. La web.
+    let units = new Map([["", null]]);
+    if (toWeb) {
+      const existing = result.productId
+        ? { id: result.productId }
+        : await prisma.product.findFirst({ where: { sku: { equals: f.sku, mode: "insensitive" } }, select: { id: true } });
+      if (existing) {
+        result.productId = existing.id;
+        units = await unitsOfExisting(existing.id, d);
+        result.warnings.push("Ese SKU ya estaba en la web: se usó ese producto (no se creó otro).");
+      } else {
+        const web = await createWebProduct(f, photos, actor);
+        result.productId = web.productId;
+        result.webCreated = true;
+        units = web.units;
+      }
+      await prisma.pubFicha.update({ where: { id: f.id }, data: { productId: result.productId } });
+    }
+
+    // 3. Mercado Libre: crear, describir, vincular.
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const named = part.value ? ` «${part.value}»` : "";
+      let r = await api.createItem(s.token, bodies[i], { fetchImpl: ctx.fetchImpl });
+      if (!r.ok && r.kind === "auth") {
+        const again = await getAccessToken({ now: ctx.now, cfg: ctx.cfg, fetchImpl: ctx.fetchImpl, force: true });
+        if (again.ok) { s.token = again.token; r = await api.createItem(s.token, bodies[i], { fetchImpl: ctx.fetchImpl }); }
+      }
+      if (!r.ok || !api.isId("item", String(r.data?.id || ""))) {
+        const rej = r.ok ? null : mlRules.rejection(r);
+        const why = rej ? rej.reasons.join(" | ") : (r.ok ? "respuesta rara" : r.message);
+        result.message = `${created ? `Quedaron publicadas ${created} de ${parts.length}. ` : "No se publicó nada en Mercado Libre. "}Mercado Libre no aceptó la publicación${named}: ${why}`;
+        if (!rej && !(r.kind === "auth" || r.kind === "forbidden")) result.message += " (no se sabe si llegó a crearse: revisá en Mercado Libre antes de volver a probar)";
+        if (r.kind === "rate_limit") await brake(ctx, r.retryAfterMs);
+        break;
+      }
+      created++;
+      const item = r.data;
+      const entry = { itemId: item.id, permalink: mlPublish.safePermalink(item.permalink), value: part.value, linked: false, active: false };
+      result.items.push(entry);
+      await prisma.pubFicha.update({ where: { id: f.id }, data: { result } }); // anotado al momento
+      const desc = await api.setDescription(s.token, item.id, d.description, { fetchImpl: ctx.fetchImpl });
+      if (!desc.ok) result.warnings.push(`No se cargó la descripción de ${item.id}${named}: cargala a mano en Mercado Libre.`);
+      if (!toWeb) continue;
+      const variantId = units.get(part.value);
+      if (variantId === undefined) { result.warnings.push(`${item.id}${named} quedó publicada; en la web no hay una variante con ese nombre: vinculala desde Productos → Mercado Libre.`); continue; }
+      const fresh = await api.getItem(s.token, item.id, { fetchImpl: ctx.fetchImpl });
+      const json = fresh.ok && String(fresh.data?.seller_id) === String(s.account.mlUserId) ? fresh.data : { ...item, seller_id: s.account.mlUserId };
+      const rows = await saveItem(json, ctx);
+      const poolId = rows[0]?.poolId;
+      if (!json.user_product_id || !poolId) { result.warnings.push(`${item.id}${named} quedó publicada; Mercado Libre todavía no la agrupó: en unos minutos traé las publicaciones y vinculala.`); continue; }
+      const link = await mlPools.linkPool(poolId, { productId: result.productId, variantId }, actor);
+      if (!link.ok) { result.warnings.push(`${item.id}${named} quedó publicada pero no se pudo vincular (${link.error}).`); continue; }
+      entry.linked = true;
+      const act = await mlPools.activatePool(poolId, { choice: "web" }, actor, rawCtx);
+      if (act.ok) entry.active = true;
+      else result.warnings.push(`${item.id}${named} quedó vinculada; para compartir el stock, activala en Productos → Mercado Libre (${act.error}).`);
+    }
+  } catch (err) {
+    console.error("[publicador] publicar:", err);
+    result.message = `${result.message ? `${result.message} ` : ""}Algo falló a mitad de camino: revisá la web y Mercado Libre antes de volver a probar.`;
+  }
+
+  const everything = (!toMl || created === parts.length) && !result.message;
+  const anything = created > 0 || result.webCreated;
+  const state = everything ? "published" : anything ? "partial" : "draft";
+  if (everything) result.message = toMl && toWeb ? "Publicado en Mercado Libre y en la web." : toMl ? "Publicado en Mercado Libre." : "Publicado en la web.";
+  await prisma.pubFicha.update({ where: { id: f.id }, data: { state, result, ...(state === "draft" ? { version: { increment: 1 } } : {}) } });
+  return { ok: everything, state, ...result };
+}
+
+module.exports = { preview, publish, itemBody, squareUrl, plainToHtml, createWebProduct };

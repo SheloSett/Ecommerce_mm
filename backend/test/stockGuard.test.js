@@ -29,6 +29,18 @@ const ALLOWED = {
   [path.join("routes", "cart.routes.js")]: [
     "stock:          product.stock,",   // respuesta del carrito (lo que hay para mostrar), no una escritura
   ],
+  // El publicador (01/12/2026) crea el producto de la web desde la ficha: nace con su stock inicial, igual que
+  // createProduct, y queda en el historial con recordInitial.
+  [path.join("services", "publicador", "publish.js")]: [
+    "stock: d.variants?.length ? 0 : d.stock,",                                   // producto nuevo (sin variantes)
+    "combination: [{ name: attrName, value: v.value }], stock: v.stock,",          // variante nueva de ese producto
+    "listings: parts.map((p) => ({ value: p.value, price: p.price, stock: p.stock", // vista previa para la pantalla
+  ],
+};
+// Carpetas cuyo "stock:" no es el de los productos, con el motivo. publish.js de esa carpeta SÍ se mira (crea
+// productos): está en ALLOWED con sus líneas.
+const OTHER_STOCK = {
+  [path.join("services", "publicador")]: "las fichas del publicador guardan su propio stock en un JSON (pub_fichas.data)",
 };
 // Llamadas al propio servicio: sus argumentos (stock: n) no son escrituras.
 const SERVICE_CALL = /\b(?:recordInitial|recordRemoved|adjustStock)\s*\(/;
@@ -58,6 +70,7 @@ test("nadie escribe stock fuera de services/stock.service.js", () => {
   for (const file of walk(SRC)) {
     const rel = path.relative(SRC, file);
     if (rel === SERVICE) continue;
+    if (!ALLOWED[rel] && Object.keys(OTHER_STOCK).some((dir) => rel.startsWith(dir + path.sep))) continue;
     const lines = stripComments(fs.readFileSync(file, "utf8")).split(/\r?\n/);
     lines.forEach((line, i) => {
       if (!WRITE.test(line) && !ASSIGN.test(line)) return;

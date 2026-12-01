@@ -1,0 +1,402 @@
+// Fichas del publicador (01/12/2026): el publicador de trastienda adentro de la tienda. Crear, guardar con
+// versión (dos personas no se pisan), fotos (limpias como en trastienda y en Cloudinary), que Claude las lea y
+// arme la ficha, separar por color, títulos, categorías con lo que más se busca, y "puede que ya lo tengas".
+// Publicar está en publish.js. Reglas en rules.js; Claude en lector.js. Ver la especificación de trastienda en
+// la lista privada (publicador-trastienda-spec.md).
+const crypto = require("crypto");
+const sharp = require("sharp");
+const prisma = require("../../lib/prisma");
+const rules = require("./rules");
+const lector = require("./lector");
+const api = require("../ml/mlApi");
+const mlPublish = require("../ml/mlPublish");
+const { makeCtx } = require("../ml/mlSync");
+const { uploadBuffer, deleteByUrl } = require("../../config/cloudinary");
+
+const { Problem } = rules;
+const LOCKED = new Set(["publishing", "published", "partial", "uncertain"]);
+const PHOTO_EAGER = { quality: 92, fetch_format: "jpg" }; // ya viene limpia: se guarda tal cual, en JPEG
+
+// ── Límites de uso (los de trastienda): por persona por hora y para todo el equipo por día. En memoria: un
+// reinicio los vacía, que acá no hace daño (son para no gastar de más por un error o un apuro).
+const LIMITS = {
+  photos: { hour: 60 },
+  draft: { hour: 40, day: 300 },
+  sort: { hour: 20, day: 120 },
+  titles: { hour: 40, day: 300 },
+  categories: { hour: 120 },
+};
+const hits = new Map(); // `${kind}:${who}` → [timestamps]; `${kind}:*` → [timestamps]
+function spend(kind, who, now = Date.now()) {
+  const lim = LIMITS[kind];
+  const keep = (key, windowMs) => {
+    const list = (hits.get(key) || []).filter((t) => now - t < windowMs);
+    hits.set(key, list);
+    return list;
+  };
+  const mine = keep(`${kind}:${who || "?"}`, 3600_000);
+  const all = keep(`${kind}:*`, 86400_000);
+  if (lim.hour && mine.length >= lim.hour) throw new Problem("Llegaste al límite de esta hora. Probá más tarde.", 429);
+  if (lim.day && all.length >= lim.day) throw new Problem("El equipo llegó al límite de hoy. Probá mañana.", 429);
+  mine.push(now);
+  all.push(now);
+}
+function resetLimits() { hits.clear(); }
+
+// ── Lectura ──────────────────────────────────────────────────────────────────
+
+async function loadFicha(id, { tx = prisma } = {}) {
+  if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new Problem("No existe esa ficha.", 404);
+  const f = await tx.pubFicha.findUnique({ where: { id }, include: { photos: { orderBy: [{ position: "asc" }, { createdAt: "asc" }] } } });
+  if (!f) throw new Problem("No existe esa ficha.", 404);
+  return f;
+}
+
+// La ficha completa para el panel (product_json de trastienda).
+function fichaJson(f) {
+  const photos = (f.photos || []).map((p) => ({ id: p.id, url: p.url }));
+  return {
+    id: f.id, sku: f.sku, data: f.data, version: f.version, state: f.state, result: f.result || null, productId: f.productId,
+    updatedAt: f.updatedAt, updatedBy: f.updatedBy, createdBy: f.createdBy, photos,
+    problems: rules.publishProblems(f.data, photos),
+  };
+}
+
+/** Las fichas, la más reciente primero, con lo justo para la lista y "Seguí donde dejaste". */
+async function list() {
+  const rows = await prisma.pubFicha.findMany({
+    orderBy: { updatedAt: "desc" },
+    take: 500,
+    include: { photos: { orderBy: [{ position: "asc" }, { createdAt: "asc" }] } },
+  });
+  return rows.map((f) => {
+    const j = fichaJson(f);
+    const cover = rules.shown(f.data, j.photos)[0] || j.photos[0] || null;
+    return {
+      id: f.id, sku: f.sku, title: f.data?.title || "", price: f.data?.price || 0, state: f.state,
+      problems: j.problems.length, cover: cover?.url || null, updatedAt: f.updatedAt, updatedBy: f.updatedBy,
+      productId: f.productId, items: Array.isArray(f.result?.items) ? f.result.items : [],
+    };
+  });
+}
+
+async function get(id) {
+  return fichaJson(await loadFicha(id));
+}
+
+// ── Crear y guardar ──────────────────────────────────────────────────────────
+
+/** Nueva ficha con el código del producto (el de la bolsa o etiqueta). Avisa si ya está en la web. */
+async function create({ sku } = {}, actor) {
+  const code = String(sku || "").trim().toUpperCase();
+  if (!rules.SKU_RE.test(code)) throw new Problem("El código tiene que tener letras, números, guiones o guiones bajos (hasta 60).");
+  const taken = await prisma.pubFicha.findFirst({ where: { sku: { equals: code, mode: "insensitive" } }, select: { id: true } });
+  if (taken) throw new Problem("Ese SKU ya está cargado.", 409);
+  const f = await prisma.pubFicha.create({
+    data: { sku: code, data: rules.defaultData(code), createdBy: actor || null, updatedBy: actor || null },
+    include: { photos: true },
+  });
+  const inWeb = await prisma.product.findFirst({ where: { sku: { equals: code, mode: "insensitive" } }, select: { id: true, name: true } });
+  return { ...fichaJson(f), inWeb: inWeb || null };
+}
+
+// Cambio con la versión que tenía la pantalla: si otra persona guardó antes, 409 (como trastienda).
+async function bump(f, version, data, actor, extra = {}) {
+  if (LOCKED.has(f.state)) throw new Problem(f.state === "publishing" ? "Se está publicando: esperá a que termine." : "Esta ficha ya se publicó: no se puede cambiar.", 409);
+  if (Number(version) !== f.version) throw new Problem("Otra persona guardó cambios. Recargá la ficha antes de volver a guardar.", 409);
+  const r = await prisma.pubFicha.updateMany({
+    where: { id: f.id, version: f.version },
+    data: { data, version: f.version + 1, state: "draft", updatedBy: actor || null, ...extra },
+  });
+  if (r.count !== 1) throw new Problem("Otra persona guardó cambios. Recargá la ficha antes de volver a guardar.", 409);
+}
+
+/** Guardar un paso: { data, version }. */
+async function save(id, { data, version } = {}, actor) {
+  const f = await loadFicha(id);
+  const clean = rules.productData(data, f.photos.map((p) => p.id));
+  await bump(f, version, clean, actor);
+  return get(id);
+}
+
+/** Borrar una ficha que no se publicó (y sus fotos de Cloudinary). */
+async function remove(id) {
+  const f = await loadFicha(id);
+  if (f.state !== "draft") throw new Problem("Solo se puede borrar una ficha que no se publicó.", 409);
+  await prisma.pubFicha.delete({ where: { id: f.id } });
+  for (const p of f.photos) deleteByUrl?.(p.url)?.catch?.(() => {});
+  return { ok: true };
+}
+
+// ── Fotos ────────────────────────────────────────────────────────────────────
+
+// Igual que trastienda (domain.clean_photo): hasta 8 MB, JPEG/PNG/WebP, hasta 26 MP; derecha según EXIF, sobre
+// fondo blanco, hasta 2400 px de lado, JPEG calidad 92.
+async function cleanPhoto(buffer) {
+  if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Problem("La foto llegó vacía.");
+  if (buffer.length > 8 * 1024 * 1024) throw new Problem("La foto pesa más de 8 MB.", 413);
+  let meta;
+  try {
+    meta = await sharp(buffer, { limitInputPixels: 26_000_000 }).metadata();
+  } catch {
+    throw new Problem("Eso no es una foto (o es demasiado grande).");
+  }
+  if (!["jpeg", "png", "webp"].includes(meta.format)) throw new Problem("La foto tiene que ser JPG, PNG o WebP.");
+  return sharp(buffer, { limitInputPixels: 26_000_000 })
+    .rotate()
+    .flatten({ background: "#ffffff" })
+    .resize({ width: 2400, height: 2400, fit: "inside", withoutEnlargement: true })
+    .jpeg({ quality: 92 })
+    .toBuffer();
+}
+
+/** Subir una foto: { buffer, version }. Va al final y desmarca "fotos revisadas". */
+async function addPhoto(id, { buffer, version } = {}, actor, { upload = uploadBuffer } = {}) {
+  spend("photos", actor);
+  const f = await loadFicha(id);
+  if (f.photos.length >= rules.MAX_PHOTOS) throw new Problem(`Una ficha admite hasta ${rules.MAX_PHOTOS} fotos.`);
+  if (Number(version) !== f.version) throw new Problem("Otra persona guardó cambios. Recargá la ficha antes de volver a guardar.", 409);
+  if (LOCKED.has(f.state)) throw new Problem("Esta ficha ya se publicó: no se puede cambiar.", 409);
+  const clean = await cleanPhoto(buffer);
+  const digest = crypto.createHash("sha256").update(clean).digest("hex");
+  const up = await upload(clean, "publicador", PHOTO_EAGER);
+  const url = String(up?.secure_url || "");
+  if (!/^https:\/\//.test(url)) throw new Problem("No se pudo guardar la foto. Probá de nuevo.", 502);
+  const last = f.photos.reduce((m, p) => Math.max(m, p.position), -1);
+  await prisma.pubFoto.create({ data: { fichaId: f.id, url, digest, position: last + 1 } });
+  await bump(f, version, { ...f.data, photos_verified: false }, actor);
+  return get(id);
+}
+
+/** Ordenar las fotos: { order: [ids, todas], version }. */
+async function orderPhotos(id, { order, version } = {}, actor) {
+  const f = await loadFicha(id);
+  const ids = f.photos.map((p) => p.id);
+  if (!Array.isArray(order) || order.length !== ids.length || new Set(order).size !== ids.length || !order.every((x) => ids.includes(x))) {
+    throw new Problem("El orden de las fotos no coincide con la ficha. Recargá la página.", 409);
+  }
+  await bump(f, version, { ...f.data, photos_verified: false }, actor);
+  await prisma.$transaction(order.map((photoId, i) => prisma.pubFoto.update({ where: { id: photoId }, data: { position: i } })));
+  return get(id);
+}
+
+/** Quitar una foto: también sale de las variantes y de las apartadas. */
+async function deletePhoto(id, photoId, { version } = {}, actor) {
+  const f = await loadFicha(id);
+  const photo = f.photos.find((p) => p.id === photoId);
+  if (!photo) throw new Problem("Esa foto ya no está en la ficha.", 404);
+  const data = { ...f.data, photos_verified: false };
+  if (Array.isArray(data.skip_photos)) {
+    data.skip_photos = data.skip_photos.filter((x) => x !== photoId);
+    if (!data.skip_photos.length) delete data.skip_photos;
+  }
+  if (Array.isArray(data.variants)) data.variants = data.variants.map((v) => ({ ...v, photos: v.photos.filter((x) => x !== photoId) }));
+  await bump(f, version, data, actor);
+  await prisma.pubFoto.delete({ where: { id: photoId } });
+  deleteByUrl?.(photo.url)?.catch?.(() => {});
+  return get(id);
+}
+
+// ── Categorías (con lo que más busca la gente) ───────────────────────────────
+
+const cache = new Map(); // clave → { at, value }
+async function cached(key, ttlMs, fn) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.value;
+  const value = await fn();
+  if (value?.ok !== false) cache.set(key, { at: Date.now(), value });
+  return value;
+}
+
+async function mlSession(rawCtx) {
+  const ctx = makeCtx(rawCtx);
+  const s = await mlPublish.session(ctx);
+  return { ctx, s };
+}
+
+/** Buscar categorías por nombre: hasta 3. */
+async function searchCategories(q, actor, rawCtx = {}) {
+  const text = String(q || "").replace(/\s+/g, " ").trim();
+  if (text.length < 2) return { categories: [] };
+  spend("categories", actor);
+  const { ctx, s } = await mlSession(rawCtx);
+  if (!s.ok) throw new Problem(s.error, s.status || 400);
+  return { categories: await mlPublish.suggestCategories(s.token, text, ctx) };
+}
+
+/** Una categoría: nombre, ruta, lo que más busca la gente (hasta 12) y sus características. */
+async function categoryInfo(id, rawCtx = {}) {
+  if (!api.isId("category", String(id || ""))) throw new Problem("Categoría inválida.");
+  const { ctx, s } = await mlSession(rawCtx);
+  if (!s.ok) throw new Problem(s.error, s.status || 400);
+  const info = await cached(`cat:${id}`, 86400_000, () => mlPublish.categoryInfo(s.token, id, ctx));
+  if (!info.ok) throw new Problem(info.error, info.status || 502);
+  const trends = await cached(`trends:${id}`, 86400_000, async () => {
+    const r = await api.getTrends(s.token, id, { fetchImpl: ctx.fetchImpl });
+    return r.ok && Array.isArray(r.data) ? r.data.map((t) => String(t?.keyword || "").trim()).filter(Boolean).slice(0, 12) : [];
+  });
+  return { id, name: info.category.name, path: info.category.path, trends, attributes: info.attributes };
+}
+
+// ── Claude ───────────────────────────────────────────────────────────────────
+
+// Número de foto en la ficha (1 en adelante) → id.
+const idAt = (photos, n) => photos[n - 1]?.id;
+
+/**
+ * Leer las fotos con Claude y armar la ficha (el ai-draft de trastienda). No guarda nada: devuelve lo que la
+ * pantalla carga en el formulario. Si Mercado Libre está conectado, busca la categoría y sus características.
+ */
+async function aiDraft(id, { notes = "" } = {}, actor, rawCtx = {}) {
+  const note = String(notes || "").slice(0, 2000);
+  const f = await loadFicha(id);
+  if (!f.photos.length) throw new Problem("Subí al menos una foto antes de pedir el borrador.");
+  spend("draft", actor);
+  const client = rawCtx.aiClient !== undefined ? rawCtx.aiClient : lector.getClient();
+  const urls = f.photos.map((p) => p.url);
+
+  // a. ¿Varios colores? ¿Cuál es el papel?
+  let split = null;
+  if (urls.length >= 2 && urls.length <= 40) split = await lector.sortPhotos(client, urls);
+  // b. Hasta 6 fotos: el papel, una por color, el resto.
+  const picked = lector.pick(urls.length, split);
+  const pickedUrls = picked.map((i) => urls[i]);
+
+  // c. Categoría y características (si Mercado Libre está conectado).
+  let categories = [];
+  let category = null;
+  let attributes = [];
+  let query = "";
+  let mlError = false;
+  const extraDoubts = [];
+  const presets = {};
+  const { ctx, s } = await mlSession(rawCtx);
+  if (s.ok) {
+    try {
+      const idf = await lector.identify(client, pickedUrls, note);
+      query = idf.query;
+      categories = query ? await mlPublish.suggestCategories(s.token, query, ctx) : [];
+      if (categories[0]) {
+        const info = await categoryInfo(categories[0].id, rawCtx).catch(() => null);
+        if (info) {
+          category = info;
+          attributes = info.attributes;
+          const cat = await api.getCategoryAttributes(s.token, info.id, { fetchImpl: ctx.fetchImpl });
+          if (cat.ok && Array.isArray(cat.data) && cat.data.some((a) => a?.id === "EMPTY_GTIN_REASON")) {
+            presets.EMPTY_GTIN_REASON = "El producto no tiene código registrado";
+            extraDoubts.push("¿El producto o su envase tiene código de barras? Si lo tiene, cargalo en «Código de barras».");
+          }
+        }
+      }
+    } catch (err) {
+      if (err instanceof Problem && err.status !== 502) throw err;
+      mlError = true;
+    }
+  } else {
+    mlError = true;
+  }
+
+  // d. El borrador.
+  const colors = split?.colors?.map((c) => c.value) || [];
+  const d = await lector.draft(client, { sku: f.sku, urls: pickedUrls, notes: note, category: category?.name || null, attributes, colors });
+
+  // e. Los números de foto del borrador son de las fotos que miró: pasarlos al orden de la ficha.
+  const toFicha = (n) => (picked[n - 1] != null ? picked[n - 1] + 1 : null);
+  const paperNumbers = new Set([...(split?.paper || []), ...d.paperPhotos.map(toFicha).filter(Boolean)]);
+  const variants = (split?.colors || []).map((c) => ({ value: c.value, photos: c.photos.map((n) => idAt(f.photos, n)).filter(Boolean) }));
+  return {
+    title: d.title,
+    description: d.description,
+    attributes: { ...presets, ...d.attributes },
+    attributeNames: Object.fromEntries(attributes.map((a) => [a.id, a.name])),
+    doubts: [...extraDoubts, ...d.doubts].slice(0, 20),
+    stock: d.stock,
+    package: d.package,
+    paperText: d.paperText,
+    paperPhotos: [...paperNumbers].map((n) => idAt(f.photos, n)).filter(Boolean),
+    photoIssues: d.photoIssues.map((i) => ({ photo: toFicha(i.photo), reason: i.reason })).filter((i) => i.photo),
+    variants: variants.length > 1 ? variants : [],
+    categories: categories.map((c) => ({ id: c.id, name: c.name })),
+    category: category ? { id: category.id, name: category.name, path: category.path } : null,
+    query,
+    mlError,
+    productType: d.productType,
+    confidence: d.confidence,
+    photosRead: d.photosRead,
+  };
+}
+
+/** Separar las fotos por color con Claude (no guarda). */
+async function suggestVariants(id, actor, rawCtx = {}) {
+  const f = await loadFicha(id);
+  if (f.photos.length < 2) throw new Problem("Subí las fotos de todos los colores antes de separarlas.");
+  spend("sort", actor);
+  const client = rawCtx.aiClient !== undefined ? rawCtx.aiClient : lector.getClient();
+  const r = await lector.sortPhotos(client, f.photos.map((p) => p.url));
+  return {
+    variants: r.colors.map((c) => ({ value: c.value, photos: c.photos.map((n) => idAt(f.photos, n)).filter(Boolean) })),
+    paperPhotos: r.paper.map((n) => idAt(f.photos, n)).filter(Boolean),
+  };
+}
+
+/** Proponer títulos con Claude: { title, attributes } (lo que está en la pantalla). */
+async function titles(id, { title = "", attributes = {} } = {}, actor, rawCtx = {}) {
+  const f = await loadFicha(id);
+  spend("titles", actor);
+  const facts = {};
+  for (const [k, v] of Object.entries(attributes && typeof attributes === "object" ? attributes : {})) {
+    if (/^(SELLER_|VALUE_|IMPORT_|EMPTY_)/.test(k) || typeof v !== "string" || !v.trim()) continue;
+    facts[k] = v.trim().slice(0, 200);
+  }
+  let words = [];
+  if (f.data?.category) {
+    const info = await categoryInfo(f.data.category, rawCtx).catch(() => null);
+    words = info?.trends || [];
+  }
+  const client = rawCtx.aiClient !== undefined ? rawCtx.aiClient : lector.getClient();
+  return { titles: await lector.titles(client, String(title || f.data?.title || "").slice(0, 160), facts, words) };
+}
+
+// ── "Puede que ya lo tengas" ─────────────────────────────────────────────────
+
+const words = (t) => new Set(String(t || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").split(/[^a-z0-9]+/).filter((w) => w.length >= 2));
+function jaccard(a, b) {
+  const A = words(a);
+  const B = words(b);
+  if (!A.size || !B.size) return 0;
+  let inter = 0;
+  for (const w of A) if (B.has(w)) inter++;
+  return inter / (A.size + B.size - inter);
+}
+
+/** Publicaciones de ML, productos de la web y otras fichas con un título parecido (≥ 0,6), hasta 5. */
+async function similar(id, title) {
+  const f = await loadFicha(id);
+  const t = String(title || f.data?.title || "").trim();
+  if (!t) return { similar: [] };
+  const [listings, products, fichas] = await Promise.all([
+    prisma.mlListing.findMany({ where: { status: { in: ["active", "paused"] } }, select: { itemId: true, title: true, status: true, permalink: true, thumbnail: true, price: true } }),
+    prisma.product.findMany({ select: { id: true, name: true, sku: true, images: true, price: true } }),
+    prisma.pubFicha.findMany({ where: { NOT: { id: f.id } }, select: { id: true, sku: true, data: true, state: true } }),
+  ]);
+  const found = [];
+  for (const l of listings) {
+    const score = jaccard(t, l.title);
+    if (score >= 0.6) found.push({ score, where: l.status === "active" ? "ml_activa" : "ml_pausada", id: l.itemId, title: l.title, price: l.price, link: l.permalink, thumbnail: l.thumbnail });
+  }
+  for (const p of products) {
+    const score = jaccard(t, p.name);
+    if (score >= 0.6) found.push({ score, where: "web", id: p.id, title: p.name, price: p.price, sku: p.sku, thumbnail: Array.isArray(p.images) ? p.images[0] || null : null });
+  }
+  for (const x of fichas) {
+    const score = jaccard(t, x.data?.title);
+    if (score >= 0.6) found.push({ score, where: "ficha", id: x.id, title: x.data?.title, sku: x.sku });
+  }
+  found.sort((a, b) => b.score - a.score);
+  return { similar: found.slice(0, 5).map((x) => ({ ...x, score: Math.round(x.score * 100) / 100 })) };
+}
+
+module.exports = {
+  list, get, create, save, remove, addPhoto, orderPhotos, deletePhoto, aiDraft, suggestVariants, titles,
+  searchCategories, categoryInfo, similar, cleanPhoto, fichaJson, loadFicha, jaccard, resetLimits, LOCKED,
+};

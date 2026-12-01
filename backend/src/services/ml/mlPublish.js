@@ -97,6 +97,8 @@ function categoryAttributes(raw) {
       values: (Array.isArray(a.values) ? a.values : []).slice(0, 25).map((v) => String(v?.name || "").slice(0, 60)).filter(Boolean),
       variation: !!tags.allow_variations,
       number: a.value_type === "number",
+      // Admite varios valores (01/12/2026, el publicador: se marcan con casillas y se mandan juntos)
+      multiple: !!tags.multivalued,
     });
   }
   list.sort((x, y) => Number(y.required) - Number(x.required));
@@ -577,4 +579,4 @@ async function saveNote(productId, actor, entries, ctx) {
   await prisma.mlProductNote.upsert({ where: { productId }, update: data, create: { productId, dismissed: [], ...data } });
 }
 
-module.exports = { draft, fees, categoriesFor, publish, parsePayload, productPhotos, unitsOf, categoryAttributes, variationAttribute, stripHtml };
+module.exports = { draft, fees, categoriesFor, publish, parsePayload, productPhotos, unitsOf, categoryAttributes, variationAttribute, stripHtml, session, suggestCategories, categoryInfo, apiFailed, safePermalink };

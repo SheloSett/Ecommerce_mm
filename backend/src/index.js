@@ -38,6 +38,7 @@ const analyticsRoutes  = require("./routes/analytics.routes");
 const eventsRoutes     = require("./routes/events.routes");
 const emailRoutes      = require("./routes/email.routes");
 const mlRoutes         = require("./routes/ml.routes");
+const publicadorRoutes = require("./routes/publicador.routes"); // el publicador adentro de la tienda (01/12/2026)
 const mlWebhookRoutes  = require("./routes/mlWebhook.routes");
 
 const app = express();
@@ -182,6 +183,7 @@ app.use("/api/analytics",  analyticsRoutes);
 app.use("/api/events",     eventsRoutes);
 app.use("/api/emails",     emailRoutes);
 app.use("/api/ml",         mlRoutes);
+app.use("/api/pub",        publicadorRoutes);
 app.use("/api",            seoRoutes);
 
 // Health check. Antes respondía "ok" sin mirar nada: con la base caída seguía diciendo ok. Ahora hace

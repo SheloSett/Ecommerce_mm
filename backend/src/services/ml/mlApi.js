@@ -199,6 +199,12 @@ function getCategory(token, categoryId, opts = {}) {
   return call({ path: `/categories/${categoryId}`, token, ...opts });
 }
 
+// Lo que más busca la gente en una categoría (los chips del título en el publicador, 01/12/2026)
+function getTrends(token, categoryId, opts = {}) {
+  if (!isId("category", categoryId)) return Promise.resolve(bad("Categoría inválida"));
+  return call({ path: `/trends/MLA/${categoryId}`, token, ...opts });
+}
+
 function getCategoryAttributes(token, categoryId, opts = {}) {
   if (!isId("category", categoryId)) return Promise.resolve(bad("Categoría inválida"));
   return call({ path: `/categories/${categoryId}/attributes`, token, ...opts });
@@ -257,5 +263,5 @@ function authorizationUrl({ appId, redirectUri, state, codeChallenge }) {
 module.exports = {
   API_BASE, AUTH_URL, PATTERNS, isId, classify, reasonOf,
   call, getMe, getItem, searchItemIds, putItemQuantity, oauthToken, authorizationUrl,
-  domainDiscovery, getCategory, getCategoryAttributes, listingPrices, searchBySku, validateItem, createItem, setDescription, getDescription,
+  domainDiscovery, getCategory, getCategoryAttributes, listingPrices, searchBySku, validateItem, createItem, setDescription, getDescription, getTrends,
 };
