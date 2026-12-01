@@ -3,7 +3,7 @@
 // Correr con: npm test (en frontend)
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { productHighlight, secondaryHighlights, HIGHLIGHTS } from "./productHighlight.js";
+import { productHighlight, secondaryHighlights, highlightSources, explainHighlight, HIGHLIGHTS, HIGHLIGHT_ORDER_TEXT } from "./productHighlight.js";
 
 // Producto con stock y sin tildes; cada test le prende lo que necesita
 const prod = (extra = {}) => ({
@@ -164,5 +164,97 @@ describe("productHighlight: tarjeta que pone la categoría", () => {
 
   test("sin stock real sigue siendo tarjeta normal", () => {
     assert.equal(keyOf(enCategoria({ stock: 0 })), null);
+  });
+});
+
+// ─── Recuadro "Cómo se ve en la tienda" de la ficha (highlightSources + explainHighlight) ───────────
+const cat = (name, productHighlight) => ({ id: name.length, name, productHighlight });
+
+describe("highlightSources: de dónde sale cada tarjeta", () => {
+  test("tilde de la ficha y categorías, en orden de prioridad", () => {
+    const p = prod({ hotSeller: true, categories: [cat("Oportunidades unicas!!", "uniqueDeal"), cat("Liquidación", "onSale"), cat("Audio", null)] });
+    const r = highlightSources(p);
+    assert.deepEqual(r.sources.map((s) => [s.key, s.fromFlag, s.categories]), [
+      ["uniqueDeal", false, ["Oportunidades unicas!!"]],
+      ["hotSeller", true, []],
+      ["onSale", false, ["Liquidación"]],
+    ]);
+    assert.equal(r.winner.key, "uniqueDeal");
+    assert.deepEqual(r.extras.map((s) => s.key), ["hotSeller", "onSale"]);
+    assert.equal(r.noStock, false);
+  });
+
+  test("el ganador es el mismo que muestra la tienda (productHighlight)", () => {
+    const casos = [
+      prod({ featured: true, categories: [cat("Ofertas", "onSale")] }),
+      prod({ uniqueDeal: true }),
+      prod({ categories: [cat("Top", "hotSeller")] }),
+      prod(),
+    ];
+    for (const p of casos) assert.equal(highlightSources(p).winner?.key ?? null, productHighlight(p)?.key ?? null);
+  });
+
+  test("tilde y categoría con la misma tarjeta: una sola fuente con las dos cosas", () => {
+    const r = highlightSources(prod({ onSale: true, categories: [cat("A", "onSale"), cat("B", "onSale")] }));
+    assert.equal(r.sources.length, 1);
+    assert.equal(r.sources[0].fromFlag, true);
+    assert.deepEqual(r.sources[0].categories, ["A", "B"]);
+  });
+
+  test("sin stock real: no hay ganador pero se informan las fuentes", () => {
+    const r = highlightSources(prod({ stock: 0, uniqueDeal: true }));
+    assert.equal(r.noStock, true);
+    assert.equal(r.winner, null);
+    assert.equal(r.sources[0].key, "uniqueDeal");
+    assert.deepEqual(r.extras, []);
+  });
+
+  test("sin producto", () => {
+    assert.deepEqual(highlightSources(null), { winner: null, sources: [], extras: [], noStock: false });
+  });
+});
+
+describe("explainHighlight: el texto del recuadro", () => {
+  test("pisada por una categoría: lo dice y explica el iconito y el orden", () => {
+    const e = explainHighlight(prod({ hotSeller: true, categories: [cat("Oportunidades unicas!!", "uniqueDeal")] }));
+    assert.equal(e.title, "Se ve como 🔥 Oportunidad única porque está en la categoría «Oportunidades unicas!!».");
+    assert.equal(e.detail, `Su tilde Más vendido queda como iconito (gana la más fuerte: ${HIGHLIGHT_ORDER_TEXT}).`);
+    assert.equal(HIGHLIGHT_ORDER_TEXT, "Oportunidad única > Más vendido > Oferta > Destacado");
+  });
+
+  test("tilde de la ficha solo", () => {
+    const e = explainHighlight(prod({ onSale: true }));
+    assert.equal(e.title, "Se ve como ⚡ Oferta (tilde de la ficha).");
+    assert.equal(e.detail, null);
+  });
+
+  test("tilde y categoría a la vez", () => {
+    const e = explainHighlight(prod({ featured: true, categories: [cat("Vidriera", "featured")] }));
+    assert.equal(e.title, "Se ve como ⭐ Destacado por el tilde de la ficha y porque está en la categoría «Vidriera».");
+  });
+
+  test("varias categorías y varios iconitos", () => {
+    const e = explainHighlight(prod({ featured: true, categories: [cat("Top", "hotSeller"), cat("Top 2", "hotSeller"), cat("Liq", "onSale")] }));
+    assert.equal(e.title, "Se ve como 🔥 Más vendido porque está en las categorías «Top» y «Top 2».");
+    assert.equal(e.detail, `La tarjeta Oferta de la categoría «Liq» y su tilde Destacado quedan como iconitos (gana la más fuerte: ${HIGHLIGHT_ORDER_TEXT}).`);
+  });
+
+  test("sin tildes ni categorías con tarjeta", () => {
+    assert.equal(explainHighlight(prod({ categories: [cat("Audio", null)] })).title, "Tarjeta normal: sin tildes ni categorías con tarjeta.");
+  });
+
+  test("sin stock: tarjeta normal y qué tendría con stock", () => {
+    const e = explainHighlight(prod({ stock: 0, categories: [cat("Oportunidades", "uniqueDeal")] }));
+    assert.equal(e.title, "Tarjeta normal porque no tiene stock");
+    assert.equal(e.detail, "Cuando tenga stock se va a ver como 🔥 Oportunidad única porque está en la categoría «Oportunidades».");
+    assert.equal(explainHighlight(prod({ stock: 0 })).detail, "Tampoco tiene tildes ni categorías con tarjeta.");
+  });
+
+  test("avisa dónde no se distingue a propósito (secciones del inicio, filtro, regla)", () => {
+    assert.match(explainHighlight(prod({ featured: true })).notes[0], /Productos destacados/);
+    assert.match(explainHighlight(prod({ onSale: true })).notes[0], /se ve como las demás/);
+    assert.match(explainHighlight(prod({ onSale: true, featured: true })).notes[0], /se ve como ⭐ Destacado/);
+    assert.match(explainHighlight(prod({ hotSeller: true })).notes[0], /regla «Más vendidos»/);
+    assert.deepEqual(explainHighlight(prod({ uniqueDeal: true })).notes, []);
   });
 });

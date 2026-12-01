@@ -113,10 +113,16 @@ function HighlightOverlay({ highlight, extras }) {
 
 // skipHighlight: tildes que en ese lugar no hacen la tarjeta especial (ej. "featured" en la sección
 // "Productos destacados" del Home, donde todos lo son). Ver utils/productHighlight.js.
-export default function ProductCard({ product, viewMode = "grid", skipHighlight }) {
-  const { addItem, items } = useCart();
-  const { customer } = useCustomerAuth();
-  const { toggle, isInWishlist } = useWishlist();
+// preview: miniatura del admin (components/admin/ProductCardPreview.jsx). Se ve como la ve un cliente
+// minorista sin sesión: no mira el carrito ni los favoritos del navegador del admin, ni su sesión de
+// cliente si tuviera una. Que no se pueda tocar lo resuelve el envoltorio (inert).
+export default function ProductCard({ product, viewMode = "grid", skipHighlight, preview = false }) {
+  const { addItem, items: cartItems } = useCart();
+  const { customer: sessionCustomer } = useCustomerAuth();
+  const { toggle, isInWishlist: inWishlist } = useWishlist();
+  const customer = preview ? null : sessionCustomer;
+  const items = preview ? [] : cartItems;
+  const isInWishlist = (id) => (preview ? false : inWishlist(id));
   const [variantModal, setVariantModal] = useState(false);
   const [fullProduct, setFullProduct] = useState(null);   // datos completos con attributes + variants
   const [loadingProduct, setLoadingProduct] = useState(false);
@@ -949,13 +955,19 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight 
         {img ? (
           <>
             {/* Sin fondo borroso — bg-white del contenedor cubre el espacio vacío */}
-            <ProductImage
-              src={img}
-              size={400}
-              alt={product.name}
-              // group-hover:scale-105 removido — la animación pasa al card (hover:-translate-y-1) por pedido del usuario
-              className="relative w-full h-full object-contain"
-            />
+            {/^(blob|data):/.test(img) ? (
+              // Miniatura del admin al crear un producto: la foto todavía no está subida (URL local
+              // del archivo elegido), getImageUrl no la entiende
+              <img src={img} alt={product.name} className="relative w-full h-full object-contain" />
+            ) : (
+              <ProductImage
+                src={img}
+                size={400}
+                alt={product.name}
+                // group-hover:scale-105 removido — la animación pasa al card (hover:-translate-y-1) por pedido del usuario
+                className="relative w-full h-full object-contain"
+              />
+            )}
           </>
         ) : (
           <div className="w-full h-full flex items-center justify-center text-5xl text-slate-300">

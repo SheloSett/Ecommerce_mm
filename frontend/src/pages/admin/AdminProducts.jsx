@@ -17,6 +17,8 @@ import { flattenTree, indentedLabel, breadcrumbForId, idsInBranch } from "../../
 import { formatPrice as formatPriceCurrency } from "../../utils/formatPrice";
 import { preciosBajoCosto } from "../../utils/costCheck";
 import CostoSobrePrecioAviso from "../../components/admin/CostoSobrePrecioAviso";
+// Recuadro "Cómo se ve en la tienda" con la miniatura de la tarjeta (debajo de los tildes)
+import HighlightPreviewBox, { previewFromForm } from "../../components/admin/HighlightPreview";
 import MultiSelectDropdown from "../../components/admin/MultiSelectDropdown";
 import * as XLSX from "xlsx";
 import { localDay } from "../../utils/localDate";
@@ -2850,6 +2852,19 @@ export default function AdminProducts() {
                   <span className="text-sm font-medium text-slate-700">Activo (visible en tienda)</span>
                 </label>
               </div>
+
+              {/* Qué tarjeta va a tener en la tienda y por qué (tildes + categorías con tarjeta), con la
+                  miniatura real. Para que no confunda un tilde que "no se ve" porque lo pisa otro. */}
+              <HighlightPreviewBox
+                product={previewFromForm({
+                  form,
+                  categories,
+                  id: editingProduct?.id ?? 0,
+                  hasVariants: (editingProduct?._count?.variants ?? 0) > 0,
+                })}
+                imagePath={keepImages[0] || null}
+                imageFile={newImages[0] || null}
+              />
 
               {/* (El bloque "Visible para" se movió arriba, encima de Costo/Precios, a pedido del cliente.) */}
 

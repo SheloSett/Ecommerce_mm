@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import AdminLayout from "../../components/AdminLayout";
 import CategoryCard, { CARD_STYLES } from "../../components/CategoryCard";
 import IconPicker from "../../components/admin/IconPicker";
+// Miniatura de la tarjeta de la tienda (la misma ProductCard, sin poder tocarla)
+import { ProductCardPreview } from "../../components/admin/HighlightPreview";
 import { categoriesApi, productsApi, getImageUrl } from "../../services/api";
 // La jerarquía ya no está topeada en dos niveles: aplanar el árbol para la tabla y calcular qué
 // ramas hay que excluir del selector de padre necesitan recursión. Ver utils/categoryTree.js.
@@ -61,6 +63,23 @@ export default function AdminCategories() {
   const [ruleType, setRuleType] = useState("");
   const [ruleValue, setRuleValue] = useState("");
   const [saving, setSaving] = useState(false);
+
+  // Producto para la miniatura de "Tarjeta de sus productos en la tienda": uno real de la categoría que
+  // se está editando (el primero con foto). Sin categoría todavía (o sin productos) → uno de ejemplo.
+  const [sampleProduct, setSampleProduct] = useState(null);
+  useEffect(() => {
+    setSampleProduct(null);
+    if (!showModal || !editingCat?.slug) return undefined;
+    let alive = true;
+    productsApi.getAllAdmin({ category: editingCat.slug, exactCategory: true, limit: 30 })
+      .then((res) => {
+        if (!alive) return;
+        const list = res.data.products || [];
+        setSampleProduct(list.find((p) => p.images?.length > 0) || list[0] || null);
+      })
+      .catch(() => {}); // sin producto real queda el de ejemplo
+    return () => { alive = false; };
+  }, [showModal, editingCat?.slug]);
 
   // Modal "ver productos vinculados" a una categoría
   const [viewingCat, setViewingCat] = useState(null);
@@ -483,6 +502,27 @@ export default function AdminCategories() {
                     ? "Todos los productos de esta categoría (también los que agregues después) se ven con esta tarjeta. Si un producto ya tiene otro tilde en su ficha, o está en otra categoría con otra tarjeta, gana la más fuerte: Oportunidad única, Más vendido, Oferta, Destacado. Las otras quedan como iconitos chicos."
                     : "Cada producto se ve según los tildes de su ficha."}
                 </p>
+                {/* Miniatura con la tarjeta elegida: un producto real de la categoría (con foto) o uno de
+                    ejemplo. Sin los tildes propios del producto, para que se vea justo esta tarjeta. */}
+                <div className="flex flex-col items-center gap-1 pt-1">
+                  <ProductCardPreview
+                    product={{
+                      ...(sampleProduct
+                        ? { id: sampleProduct.id, name: sampleProduct.name, price: sampleProduct.price, salePrice: sampleProduct.salePrice, currency: sampleProduct.currency, images: (sampleProduct.images || []).slice(0, 1) }
+                        : { id: 0, name: "Producto de ejemplo", price: 19999, salePrice: null, currency: "ARS", images: [] }),
+                      slug: "vista-previa",
+                      stock: 10,
+                      stockUnlimited: true,
+                      hasVariants: false,
+                      featured: false, onSale: false, hotSeller: false, uniqueDeal: false,
+                      categories: productHighlight ? [{ id: editingCat?.id ?? 0, name, productHighlight }] : [],
+                    }}
+                  />
+                  <p className="text-[11px] text-slate-400 text-center">
+                    {sampleProduct ? `Así se ve «${sampleProduct.name}», uno de sus productos` : "Así se ve un producto de ejemplo"}
+                    {productHighlight ? "" : " (sin tildes en su ficha)"}
+                  </p>
+                </div>
               </div>
 
               {/* Apariencia de la tarjeta en el Home */}

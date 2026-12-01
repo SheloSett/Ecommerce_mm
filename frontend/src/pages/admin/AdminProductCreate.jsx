@@ -11,6 +11,8 @@ import WarehouseSupplierFields from "../../components/admin/WarehouseSupplierFie
 // Aplanado recursivo del árbol de categorías (ya no está topeado en dos niveles).
 import { flattenTree, indentedLabel } from "../../utils/categoryTree";
 import CostoSobrePrecioAviso from "../../components/admin/CostoSobrePrecioAviso";
+// Recuadro "Cómo se ve en la tienda" con la miniatura de la tarjeta (debajo de los tildes)
+import HighlightPreviewBox, { previewFromForm } from "../../components/admin/HighlightPreview";
 
 const EMPTY_FORM = {
   name: "",
@@ -929,6 +931,13 @@ export default function AdminProductCreate() {
               <span className="text-sm font-medium text-slate-700">Activo (visible en tienda)</span>
             </label>
           </div>
+
+          {/* Qué tarjeta va a tener en la tienda y por qué (tildes + categorías con tarjeta), con la
+              miniatura real. La foto es la vista previa de la primera elegida (todavía sin subir). */}
+          <HighlightPreviewBox
+            product={previewFromForm({ form, categories })}
+            imagePath={imagePreviews[0]?.url || null}
+          />
 
           {/* (El bloque "Visible para" se movió arriba, encima de Costo/Precios, a pedido del cliente.) */}
 
