@@ -287,7 +287,9 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
       }
       created++;
       const item = r.data;
-      const entry = { itemId: item.id, permalink: mlPublish.safePermalink(item.permalink), value: part.value, linked: false, active: false };
+      // Mercado Libre no siempre devuelve el link al crear (01/12/2026: quedó null y el dueño no tuvo link): si falta,
+      // el de siempre, que redirige a la publicación.
+      const entry = { itemId: item.id, permalink: mlPublish.safePermalink(item.permalink) || `https://articulo.mercadolibre.com.ar/MLA-${String(item.id).slice(3)}`, value: part.value, linked: false, active: false };
       result.items.push(entry);
       await prisma.pubFicha.update({ where: { id: f.id }, data: { result } }); // anotado al momento
       const desc = await api.setDescription(s.token, item.id, d.description, { fetchImpl: ctx.fetchImpl });
@@ -297,6 +299,7 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
       if (variantId === undefined) { result.warnings.push(`${item.id}${named} quedó publicada; en la web no hay una variante con ese nombre: vinculala desde Productos → Mercado Libre.`); continue; }
       const fresh = await api.getItem(s.token, item.id, { fetchImpl: ctx.fetchImpl });
       const json = fresh.ok && String(fresh.data?.seller_id) === String(s.account.mlUserId) ? fresh.data : { ...item, seller_id: s.account.mlUserId };
+      entry.permalink = mlPublish.safePermalink(json.permalink) || entry.permalink;
       const rows = await saveItem(json, ctx);
       const poolId = rows[0]?.poolId;
       if (!json.user_product_id || !poolId) { result.warnings.push(`${item.id}${named} quedó publicada; Mercado Libre todavía no la agrupó: en unos minutos traé las publicaciones y vinculala.`); continue; }

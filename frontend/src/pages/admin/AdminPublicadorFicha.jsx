@@ -492,7 +492,7 @@ function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, onZoom, busy 
       {ficha.state === "published" && (
         <div className="rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-900 space-y-1">
           <b>Este producto ya está publicado.</b>
-          {(result?.items || []).map((it) => <div key={it.itemId}>Mercado Libre{it.value ? ` «${it.value}»` : ""}: {it.permalink ? <a href={it.permalink} target="_blank" rel="noopener noreferrer" className="underline">{it.itemId}</a> : it.itemId}{it.active ? " · comparte stock" : ""}</div>)}
+          {(result?.items || []).map((it) => <div key={it.itemId}>Mercado Libre{it.value ? ` «${it.value}»` : ""}: {mlLink(it) ? <a href={mlLink(it)} target="_blank" rel="noopener noreferrer" className="underline">{it.itemId}</a> : it.itemId}{it.active ? " · comparte stock" : ""}</div>)}
           {(result?.alreadyInMl || []).map((a) => <div key={a.sku}>Mercado Libre{a.value ? ` «${a.value}»` : ""}: ya estaba ({a.itemIds.join(", ")})</div>)}
           {ficha.productId && <div>En la web: <Link to={`/admin/productos?search=${encodeURIComponent(ficha.sku)}`} className="underline">ver el producto</Link></div>}
           <div className="text-xs">El video se sube desde Mercado Libre.</div>
@@ -502,7 +502,7 @@ function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, onZoom, busy 
         <div className="rounded-2xl border border-red-300 bg-red-50 p-4 text-sm text-red-900 space-y-1">
           <b>Hay que revisar esta publicación.</b>
           {result?.message && <div>{result.message}</div>}
-          {(result?.items || []).map((it) => <div key={it.itemId}>Quedó en Mercado Libre: {it.permalink ? <a href={it.permalink} target="_blank" rel="noopener noreferrer" className="underline">{it.itemId}</a> : it.itemId}</div>)}
+          {(result?.items || []).map((it) => <div key={it.itemId}>Quedó en Mercado Libre: {mlLink(it) ? <a href={mlLink(it)} target="_blank" rel="noopener noreferrer" className="underline">{it.itemId}</a> : it.itemId}</div>)}
         </div>
       )}
       {ficha.state === "draft" && result?.message && (
@@ -641,6 +641,9 @@ function PublishModal({ preview, busy, onConfirm, onClose }) {
   );
 }
 
+// El link de una publicación: el que quedó guardado o, si falta, el de siempre (redirige a la publicación).
+const mlLink = (it) => it.permalink || (/^MLA\d+$/.test(it.itemId || "") ? `https://articulo.mercadolibre.com.ar/MLA-${it.itemId.slice(3)}` : null);
+
 // Lo que salió al publicar, con los links.
 function DoneModal({ result, sku, onClose }) {
   const items = result.items || [];
@@ -652,7 +655,7 @@ function DoneModal({ result, sku, onClose }) {
         {items.map((it) => (
           <div key={it.itemId} className="rounded-xl bg-yellow-50 border border-yellow-200 p-3 text-sm">
             <b>🤝 Mercado Libre{it.value ? ` «${it.value}»` : ""}:</b>{" "}
-            {it.permalink ? <a href={it.permalink} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline break-all">{it.permalink}</a> : it.itemId}
+            {mlLink(it) ? <a href={mlLink(it)} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline break-all">{mlLink(it)}</a> : it.itemId}
             <div className="text-xs text-slate-600">{it.itemId}{it.active ? " · comparte stock con la web" : it.linked ? " · vinculada (falta activar el stock compartido)" : " · sin vincular"}</div>
           </div>
         ))}
