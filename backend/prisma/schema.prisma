@@ -1208,3 +1208,40 @@ model ShippingLabel {
   @@index([status])
   @@map("shipping_labels")
 }
+
+// ─── Publicador (el de trastienda, adentro de la tienda, 01/12/2026) ────────────
+// Pedido del dueño: "este publicador que existe en trastienda funcionando en igwtstore.com.ar". Una ficha es un
+// producto en preparación: fotos, datos para Mercado Libre y para la web, y los cuatro tildes de revisión. Al
+// publicar sale en Mercado Libre (una publicación por variante) y en la web, y quedan vinculados. Ver
+// services/publicador/ y migracion-publicador.sql.
+model PubFicha {
+  id        String    @id @default(uuid())
+  sku       String    @unique
+  data      Json      // título, categoría, precio, stock, descripción, atributos, tildes, variantes, web...
+  version   Int       @default(1) // sube en cada guardado: dos personas no se pisan
+  state     String    @default("draft") // draft | publishing | published | partial | uncertain
+  result    Json?     // lo que salió al publicar: { items, productId, message, at, by }
+  productId Int?      // el producto de la página que se creó o se usó al publicar
+  createdBy String?
+  updatedBy String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  photos    PubFoto[]
+
+  @@index([state])
+  @@index([updatedAt])
+  @@map("pub_fichas")
+}
+
+model PubFoto {
+  id        String   @id @default(uuid())
+  fichaId   String
+  ficha     PubFicha @relation(fields: [fichaId], references: [id], onDelete: Cascade)
+  url       String   // Cloudinary (ya limpia: derecha, fondo blanco, hasta 2400 px, JPEG)
+  digest    String   // sha256 de la foto limpia
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@index([fichaId, position])
+  @@map("pub_fotos")
+}
