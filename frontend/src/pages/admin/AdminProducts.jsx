@@ -99,6 +99,7 @@ const EMPTY_FORM = {
   // onSale: marca el producto para la sección "Ofertas" de la home
   onSale: false,
   hotSeller: false,
+  uniqueDeal: false, // 🔥 Oportunidad única
   hotSellerThreshold: "",
   active: true,
   visibility: "AMBOS",
@@ -480,6 +481,7 @@ export default function AdminProducts() {
       featured: product.featured,
       onSale: product.onSale ?? false,
       hotSeller: product.hotSeller ?? false,
+      uniqueDeal: product.uniqueDeal ?? false, // 🔥 Oportunidad única
       hotSellerThreshold: product.hotSellerThreshold?.toString() || "",
       active: product.active,
       visibility: product.visibility || "AMBOS",
@@ -670,6 +672,7 @@ export default function AdminProducts() {
       formData.append("featured", form.featured);
       formData.append("onSale", form.onSale);
       formData.append("hotSeller", form.hotSeller ?? false);
+      formData.append("uniqueDeal", form.uniqueDeal ?? false);
       if (form.hotSellerThreshold) formData.append("hotSellerThreshold", form.hotSellerThreshold);
       formData.append("active", form.active);
       formData.append("visibility", form.visibility || "AMBOS");
@@ -698,7 +701,12 @@ export default function AdminProducts() {
         // fotos y videos con lo que quedó guardado para que la próxima vez no se vuelvan a subir
         // las que ya se subieron. El formulario se deja como está (ya refleja lo guardado).
         // Antes: setShowModal(false) en los dos casos.
-        const saved = res.data || editingProduct;
+        // _count y variantStockTotal no vienen en la respuesta de guardar: se conservan, como en los
+        // guardados rápidos. Antes, en un producto con variantes, después de guardar el Stock pasaba a
+        // ser un cuadro editable (con el stock del padre) en vez de la suma de las variantes (01/12/2026).
+        const saved = res.data
+          ? { ...res.data, _count: editingProduct._count, variantStockTotal: editingProduct.variantStockTotal }
+          : editingProduct;
         setEditingProduct(saved);
         // El stock del formulario pasa a ser el que quedó guardado: es la base del próximo guardado
         // (si no, volver a guardar aplicaría otra vez la misma diferencia).
@@ -2819,6 +2827,19 @@ export default function AdminProducts() {
                     </p>
                   )}
                 </div>
+                {/* Oportunidad única: en la tienda la tarjeta se ve negra y roja con fuego (gana sobre los otros tildes) */}
+                <label
+                  className={`flex items-center gap-2 cursor-pointer px-3 py-2.5 rounded-xl border-2 transition-colors ${form.uniqueDeal ? "border-red-600 bg-slate-900 text-white" : "border-slate-200 bg-white"}`}
+                  title="La tarjeta del producto en la tienda se ve en negro y rojo con fuego"
+                >
+                  <input
+                    type="checkbox"
+                    checked={form.uniqueDeal ?? false}
+                    onChange={(e) => setForm({ ...form, uniqueDeal: e.target.checked })}
+                    className="w-4 h-4 accent-red-600"
+                  />
+                  <span className={`text-sm font-semibold ${form.uniqueDeal ? "text-white" : "text-slate-700"}`}>🔥 Oportunidad única</span>
+                </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"

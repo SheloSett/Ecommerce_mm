@@ -691,7 +691,9 @@ export default function Home() {
                 {featuredProducts
                   .slice(featuredOffset, featuredOffset + CAROUSEL_PAGE_SIZE)
                   .map((p) => (
-                    <ProductCard key={p.id} product={p} />
+                    // Acá todos son destacados: la tarjeta llamativa solo para los que además
+                    // son "Más vendido" u "Oferta" (si no, todas iguales y no resalta ninguna)
+                    <ProductCard key={p.id} product={p} skipHighlight="featured" />
                   ))}
               </div>
 
@@ -769,7 +771,8 @@ export default function Home() {
                 {saleProducts
                   .slice(saleOffset, saleOffset + CAROUSEL_PAGE_SIZE)
                   .map((p) => (
-                    <ProductCard key={p.id} product={p} />
+                    // Ídem: en "Ofertas" todos tienen el tilde de oferta
+                    <ProductCard key={p.id} product={p} skipHighlight="onSale" />
                   ))}
               </div>
 

@@ -909,7 +909,7 @@ async function uploadMediaFiles({ imageFiles, videoFiles }) {
 // POST /api/products - Crear producto (admin)
 async function createProduct(req, res) {
   try {
-    const { name, description, price, cost, currency, ivaRate, salePrice, wholesalePrice, wholesaleSalePrice, minQuantity, stock, stockUnlimited, stockBreak, priceTiers: priceTiersRaw, wholesalePriceTiers: wholesalePriceTiersRaw, sku, youtubeUrl, featured, onSale, hotSeller, hotSellerThreshold, weight, length, width, height, visibility, module, shelf, supplierId } = req.body;
+    const { name, description, price, cost, currency, ivaRate, salePrice, wholesalePrice, wholesaleSalePrice, minQuantity, stock, stockUnlimited, stockBreak, priceTiers: priceTiersRaw, wholesalePriceTiers: wholesalePriceTiersRaw, sku, youtubeUrl, featured, onSale, hotSeller, hotSellerThreshold, uniqueDeal, weight, length, width, height, visibility, module, shelf, supplierId } = req.body;
     const priceTiers = parseTiers(priceTiersRaw);
     const wholesalePriceTiers = parseTiers(wholesalePriceTiersRaw);
     // categoryIds puede venir como string (1 sola) o array (varias) desde FormData
@@ -978,6 +978,8 @@ async function createProduct(req, res) {
         // onSale: marca el producto para la sección "Ofertas" de la home
         onSale: onSale === "true" || onSale === true,
         hotSeller: hotSeller === "true" || hotSeller === true,
+        // uniqueDeal: "🔥 Oportunidad única" (tarjeta negra y roja en la tienda)
+        uniqueDeal: uniqueDeal === "true" || uniqueDeal === true,
         // En creación totalSold=0 → el threshold nunca se cumple de entrada
         hotSellerThreshold: hotSellerThreshold ? parseInt(hotSellerThreshold) : null,
         visibility: ["AMBOS", "MAYORISTA", "MINORISTA"].includes(visibility) ? visibility : "AMBOS",
@@ -1006,7 +1008,7 @@ async function createProduct(req, res) {
 async function updateProduct(req, res) {
   try {
     const { id } = req.params;
-    const { name, description, price, cost, currency, ivaRate, salePrice, wholesalePrice, wholesaleSalePrice, minQuantity, stock, stockUnlimited, stockBreak, priceTiers: priceTiersRaw, wholesalePriceTiers: wholesalePriceTiersRaw, sku, youtubeUrl, featured, onSale, hotSeller, hotSellerThreshold, active, keepImages, keepVideos, weight, length, width, height, visibility, module, shelf, supplierId } = req.body;
+    const { name, description, price, cost, currency, ivaRate, salePrice, wholesalePrice, wholesaleSalePrice, minQuantity, stock, stockUnlimited, stockBreak, priceTiers: priceTiersRaw, wholesalePriceTiers: wholesalePriceTiersRaw, sku, youtubeUrl, featured, onSale, hotSeller, hotSellerThreshold, uniqueDeal, active, keepImages, keepVideos, weight, length, width, height, visibility, module, shelf, supplierId } = req.body;
     // undefined → no tocar (allowUndefined=true); null/[] → borrar tiers
     const priceTiersUpdate = parseTiers(priceTiersRaw, true);
     const wholesalePriceTiersUpdate = parseTiers(wholesalePriceTiersRaw, true);
@@ -1147,6 +1149,8 @@ async function updateProduct(req, res) {
         featured: featured !== undefined ? (featured === "true" || featured === true) : existing.featured,
         // onSale: si viene en el body lo actualiza, sino conserva el valor actual
         onSale: onSale !== undefined ? (onSale === "true" || onSale === true) : existing.onSale,
+        // uniqueDeal: "🔥 Oportunidad única" — mismo criterio (si no vino, se conserva)
+        uniqueDeal: uniqueDeal !== undefined ? (uniqueDeal === "true" || uniqueDeal === true) : existing.uniqueDeal,
         // hotSellerThreshold: umbral de unidades vendidas para activar automáticamente el badge de fuego
         hotSellerThreshold: hotSellerThreshold !== undefined
           ? (hotSellerThreshold ? parseInt(hotSellerThreshold) : null)

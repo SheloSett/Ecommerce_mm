@@ -119,6 +119,9 @@ model Product {
   featured        Boolean     @default(false)
   hotSeller          Boolean  @default(false) // Más vendidos — se activa manual o automático por threshold
   hotSellerThreshold Int?                    // Si se define, hotSeller se auto-activa cuando totalSold >= este valor
+  // uniqueDeal: "🔥 Oportunidad única" (tilde manual en la ficha, 01/12/2026). En la tienda la tarjeta del
+  // producto se ve en negro y rojo con fuego; gana sobre los otros tildes (ver utils/productHighlight.js).
+  uniqueDeal         Boolean  @default(false)
   attributes      ProductAttribute[]  // Atributos de variante definidos para este producto
   variants        ProductVariant[]    // Combinaciones generadas
   // onSale: aparece en la sección "Ofertas" de la home (separado de destacados)

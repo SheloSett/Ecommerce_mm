@@ -339,6 +339,19 @@ export default function Catalog() {
   // de tercer nivel no se encontraba y el título del catálogo decía "Catálogo" en vez del nombre.
   const findCategoryName = (slug) => findBySlug(categories, slug)?.name || "Catálogo";
 
+  // Tildes que en esta vista no hacen la tarjeta llamativa (ver utils/productHighlight.js): si todo lo
+  // listado ya es eso, la tarjeta especial no distingue nada y la grilla entera queda igual.
+  // - Filtro "En oferta" (productos con precio de oferta): no cuenta el tilde Oferta.
+  // - Categoría con regla "Más vendidos" (Category.rule, la manda getCategories): no cuenta Más
+  //   vendido. Solo si TODAS las categorías elegidas tienen esa regla; mezclada con otra, un más
+  //   vendido de la otra sí se distingue.
+  const highlightSkip = [];
+  if (currentOnSale) highlightSkip.push("onSale");
+  if (selectedCategorySlugs.length > 0 &&
+      selectedCategorySlugs.every((s) => findBySlug(categories, s)?.rule?.type === "hotSeller")) {
+    highlightSkip.push("hotSeller");
+  }
+
   // Total de una rama: los productos propios + los de TODA la descendencia.
   //
   // Antes: `own + cat.children.reduce(...)`, que sumaba un solo nivel y dejaba los nietos afuera.
@@ -775,7 +788,7 @@ export default function Catalog() {
                   {/* Antes: sortProducts(products) — ordenaba en el cliente y solo afectaba la página
                       actual (20 de N). Ahora el orden lo resuelve el backend según sortOrder/sortPrice. */}
                   {products.map((p) => (
-                    <ProductCard key={p.id} product={p} viewMode={viewMode} />
+                    <ProductCard key={p.id} product={p} viewMode={viewMode} skipHighlight={highlightSkip} />
                   ))}
                 </div>
 

@@ -44,6 +44,7 @@ const EMPTY_FORM = {
   // onSale: marca el producto para la sección "Ofertas" de la home
   onSale: false,
   hotSeller: false,
+  uniqueDeal: false, // 🔥 Oportunidad única
   hotSellerThreshold: "",
   active: true,
   visibility: "AMBOS",
@@ -322,6 +323,7 @@ export default function AdminProductCreate() {
       formData.append("featured", form.featured);
       formData.append("onSale", form.onSale);
       formData.append("hotSeller", form.hotSeller);
+      formData.append("uniqueDeal", form.uniqueDeal);
       if (form.hotSellerThreshold) formData.append("hotSellerThreshold", form.hotSellerThreshold);
       formData.append("active", form.active);
       formData.append("visibility", form.visibility || "AMBOS");
@@ -904,6 +906,19 @@ export default function AdminProductCreate() {
                 </p>
               )}
             </div>
+            {/* Oportunidad única: en la tienda la tarjeta se ve negra y roja con fuego (gana sobre los otros tildes) */}
+            <label
+              className={`flex items-center gap-2 cursor-pointer px-3 py-2.5 rounded-xl border-2 transition-colors ${form.uniqueDeal ? "border-red-600 bg-slate-900 text-white" : "border-slate-200 bg-white"}`}
+              title="La tarjeta del producto en la tienda se ve en negro y rojo con fuego"
+            >
+              <input
+                type="checkbox"
+                checked={form.uniqueDeal}
+                onChange={(e) => setForm({ ...form, uniqueDeal: e.target.checked })}
+                className="w-4 h-4 accent-red-600"
+              />
+              <span className={`text-sm font-semibold ${form.uniqueDeal ? "text-white" : "text-slate-700"}`}>🔥 Oportunidad única</span>
+            </label>
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"

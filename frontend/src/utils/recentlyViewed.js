@@ -19,6 +19,10 @@ export function saveRecent(product) {
       stockUnlimited:     product.stockUnlimited,
       featured:           product.featured,
       hotSeller:          product.hotSeller,
+      // onSale y uniqueDeal: los otros tildes, para que la tarjeta llamativa también se vea en "Visto
+      // recientemente" (01/12/2026). Antes solo se guardaban featured y hotSeller.
+      onSale:             product.onSale,
+      uniqueDeal:         product.uniqueDeal,
       visibility:         product.visibility,
       categories:         product.categories,
       // getById devuelve variants[] pero no _count — calculamos el conteo para que

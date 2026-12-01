@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useId } from "react";
 import { Link } from "react-router-dom";
 import { useCart } from "../context/CartContext";
 import { useCustomerAuth } from "../context/CustomerAuthContext";
@@ -9,6 +9,9 @@ import toast from "react-hot-toast";
 import { formatPrice as formatPriceWithCurrency } from "../utils/formatPrice";
 // Fotos de producto al tamaño justo y con carga diferida (ver components/ProductImage.jsx)
 import ProductImage from "./ProductImage";
+// Tarjeta llamativa para los productos con algún tilde (Más vendido / Oferta / Destacado)
+import { productHighlight, secondaryHighlights } from "../utils/productHighlight";
+import "./product-highlight.css";
 
 // Convierte HTML del editor rico a texto plano para la card.
 // Usar el DOM en vez de regex para decodificar también entidades (&amp; → &, &nbsp; → espacio, etc.)
@@ -19,7 +22,98 @@ function stripHtml(html) {
   return (tmp.textContent || tmp.innerText || "").replace(/\s+/g, " ").trim();
 }
 
-export default function ProductCard({ product, viewMode = "grid" }) {
+// Llamas de "Oportunidad única": lenguas de fuego en una franja de 500×100 que se estira al ancho del
+// cuerpo de la tarjeta (donde están el título y el precio), por DETRÁS del texto y apagadas, para que
+// se lea todo. Antes iban sobre la foto y la tapaban (lo pidió sacar el dueño, 01/12/2026).
+// Se anima cada capa entera (el contenedor), no cada llama: son 2 elementos animados por tarjeta en vez de 10.
+const flamePath = (x, top) =>
+  `M${x + 50},100 C${x + 14},100 ${x + 4},${top + 74} ${x + 18},${top + 52} C${x + 23},${top + 64} ${x + 31},${top + 66} ${x + 33},${top + 57} ` +
+  `C${x + 29},${top + 38} ${x + 41},${top + 20} ${x + 48},${top} C${x + 61},${top + 20} ${x + 79},${top + 36} ${x + 83},${top + 60} ` +
+  `C${x + 86},${top + 72} ${x + 88},${top + 82} ${x + 81},${top + 91} C${x + 76},100 ${x + 64},100 ${x + 50},100 Z`;
+const FLAMES_FRONT = [[0, 16], [100, 0], [200, 24], [300, 6], [400, 18]].map(([x, t]) => flamePath(x, t));
+const FLAMES_BACK  = [[-50, 10], [50, 22], [150, 2], [250, 26], [350, 12]].map(([x, t]) => flamePath(x, t));
+function Flames() {
+  // Ids propios por tarjeta (useId): con un id fijo, todas las tarjetas apuntaban al degradé de la primera
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const backId = `ph-fb-${uid}`, frontId = `ph-ff-${uid}`;
+  return (
+    <>
+      <div className="ph-flames ph-flames-back">
+        <svg viewBox="0 0 500 100" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id={backId} x1="0" y1="1" x2="0" y2="0">
+              <stop offset="0" stopColor="#5a0000" />
+              <stop offset="1" stopColor="#a81000" stopOpacity="0.8" />
+            </linearGradient>
+          </defs>
+          {FLAMES_BACK.map((d, i) => <path key={i} d={d} fill={`url(#${backId})`} />)}
+        </svg>
+      </div>
+      <div className="ph-flames">
+        <svg viewBox="0 0 500 100" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id={frontId} x1="0" y1="1" x2="0" y2="0">
+              <stop offset="0" stopColor="#8a0000" />
+              <stop offset="0.6" stopColor="#d01a0a" />
+              <stop offset="1" stopColor="#ff5a1a" stopOpacity="0.7" />
+            </linearGradient>
+          </defs>
+          {FLAMES_FRONT.map((d, i) => <path key={i} d={d} fill={`url(#${frontId})`} />)}
+        </svg>
+      </div>
+    </>
+  );
+}
+
+// Fuego del cuerpo de "Oportunidad única": brillo rojo en la unión con la foto, llamas y chispas,
+// todo detrás del texto (ver .ph-body-fx en product-highlight.css)
+const BodyFire = () => (
+  <div className="ph-body-fx" aria-hidden="true">
+    <div className="ph-seam" />
+    <Flames />
+    {[0, 1, 2].map((i) => <span key={i} className="ph-ember" />)}
+  </div>
+);
+
+// Brillito de cuatro puntas de "Destacado"
+const SPARKLE = <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c.6 5.6 2.4 9.4 12 12-9.6 2.6-11.4 6.4-12 12-.6-5.6-2.4-9.4-12-12 9.6-2.6 11.4-6.4 12-12z" /></svg>;
+
+// Lo que va sobre la foto de la tarjeta llamativa: el efecto del tema, la cinta con el motivo y los
+// iconitos de los otros tildes. A nivel de módulo a propósito: definido adentro de ProductCard era un
+// componente nuevo en cada render, React lo desmontaba y montaba otra vez, y al agregar algo al
+// carrito se reiniciaban todas las animaciones.
+// Efecto según el tema: chispas (Más vendido), destello (Oferta), brillitos (Destacado).
+// "Oportunidad única" deja la foto limpia: su fuego va en el cuerpo (BodyFire).
+function HighlightOverlay({ highlight, extras }) {
+  if (!highlight) return null;
+  return (
+    <>
+      <div className="ph-fx" aria-hidden="true">
+        {highlight.key === "hotSeller" && [0, 1, 2].map((i) => <span key={i} className="ph-ember" />)}
+        {highlight.key === "onSale" && <span className="ph-flash" />}
+        {highlight.key === "featured" && [0, 1, 2, 3].map((i) => <span key={i} className="ph-sparkle">{SPARKLE}</span>)}
+      </div>
+      {/* Los íconos son texto de una fuente ("local_fire_department"): aria-hidden, si no el lector de
+          pantalla los lee como parte del nombre del link */}
+      <span className="ph-ribbon">
+        <span className="material-symbols-outlined" aria-hidden="true">{highlight.icon}</span>
+        <span className="ph-ribbon-text">{highlight.ribbon || highlight.label}</span>
+      </span>
+      {extras.length > 0 && (
+        <div className="ph-extra">
+          {extras.map((h) => (
+            <span key={h.key} title={h.label} aria-hidden="true" className={`material-symbols-outlined ph-x-${h.key}`}>{h.icon}</span>
+          ))}
+          <span className="sr-only">{`También: ${extras.map((h) => h.label).join(", ")}`}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+// skipHighlight: tildes que en ese lugar no hacen la tarjeta especial (ej. "featured" en la sección
+// "Productos destacados" del Home, donde todos lo son). Ver utils/productHighlight.js.
+export default function ProductCard({ product, viewMode = "grid", skipHighlight }) {
   const { addItem, items } = useCart();
   const { customer } = useCustomerAuth();
   const { toggle, isInWishlist } = useWishlist();
@@ -61,6 +155,15 @@ export default function ProductCard({ product, viewMode = "grid" }) {
   const outOfStock = hasVariants
     ? false
     : !product.stockUnlimited && (product.stock === 0 || cartQty >= product.stock);
+
+  // Tilde que manda para la tarjeta llamativa (null = tarjeta normal) y los otros, en chiquito
+  const highlight = productHighlight(product, { skip: skipHighlight });
+  const extraHighlights = secondaryHighlights(product, highlight);
+  const highlightOverlay = <HighlightOverlay highlight={highlight} extras={extraHighlights} />;
+  // Botón de compra: el texto visible ("¡Lo quiero!", "Agregar"...) y un nombre accesible que lo incluye
+  // y dice qué hace (el ícono add_shopping_cart va con aria-hidden)
+  const ctaText = highlight ? (outOfStock ? "Máximo en carrito" : highlight.cta) : "Agregar";
+  const ctaAria = highlight && outOfStock ? "Máximo en carrito" : highlight ? `${highlight.cta} Agregar al carrito` : "Agregar al carrito";
 
   // Al abrir el modal: cargar datos completos del producto (attributes + variants)
   useEffect(() => {
@@ -349,7 +452,8 @@ export default function ProductCard({ product, viewMode = "grid" }) {
         type="button"
         onClick={prevImg}
         aria-label="Foto anterior"
-        className="absolute left-1.5 top-1/2 -translate-y-1/2 z-10 w-7 h-7 flex items-center justify-center rounded-full bg-white/85 shadow hover:bg-white transition-colors text-slate-600"
+        // ph-arrow: en la tarjeta llamativa del celular se ocultan (la cinta tapaba esta flecha)
+        className="ph-arrow absolute left-1.5 top-1/2 -translate-y-1/2 z-10 w-7 h-7 flex items-center justify-center rounded-full bg-white/85 shadow hover:bg-white transition-colors text-slate-600"
       >
         <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" /></svg>
       </button>
@@ -357,7 +461,7 @@ export default function ProductCard({ product, viewMode = "grid" }) {
         type="button"
         onClick={nextImg}
         aria-label="Foto siguiente"
-        className="absolute right-1.5 top-1/2 -translate-y-1/2 z-10 w-7 h-7 flex items-center justify-center rounded-full bg-white/85 shadow hover:bg-white transition-colors text-slate-600"
+        className="ph-arrow absolute right-1.5 top-1/2 -translate-y-1/2 z-10 w-7 h-7 flex items-center justify-center rounded-full bg-white/85 shadow hover:bg-white transition-colors text-slate-600"
       >
         <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" /></svg>
       </button>
@@ -523,13 +627,16 @@ export default function ProductCard({ product, viewMode = "grid" }) {
           </div>
         </div>
       )}
-      <div className="bg-white rounded-xl border border-[#bdcaba]/30 p-4 flex flex-row gap-5 shadow-[0px_4px_20px_rgba(15,23,42,0.05)] hover:shadow-[0px_8px_30px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 transition-all duration-300">
+      <div className={highlight
+        ? `ph-card ph-list ${highlight.theme} p-4 flex flex-row gap-5`
+        : "bg-white rounded-xl border border-[#bdcaba]/30 p-4 flex flex-row gap-5 shadow-[0px_4px_20px_rgba(15,23,42,0.05)] hover:shadow-[0px_8px_30px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 transition-all duration-300"}>
         {/* Imagen grande */}
         <Link
           to={`/producto/${product.slug || product.id}`}
-          className="relative flex-shrink-0 w-40 h-40 rounded-2xl overflow-hidden border border-slate-100"
-          style={{ backgroundColor: "#ffffff" }}
+          className={`relative flex-shrink-0 w-40 h-40 rounded-2xl overflow-hidden border border-slate-100 ${highlight ? "ph-media" : ""}`}
+          style={highlight ? undefined : { backgroundColor: "#ffffff" }}
         >
+          {highlightOverlay}
           {img ? (
             <ProductImage src={img} size={320} alt={product.name} className="w-full h-full object-contain p-2" />
           ) : (
@@ -548,7 +655,8 @@ export default function ProductCard({ product, viewMode = "grid" }) {
               ? Math.round((1 - product.wholesaleSalePrice / product.wholesalePrice) * 100)
               : Math.round((1 - product.salePrice / product.price) * 100);
             return (
-              <span className="absolute top-2 left-2 bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-md">
+              // Con la cinta de la tarjeta llamativa arriba a la izquierda, el % OFF baja
+              <span className={`absolute ${highlight ? "bottom-2" : "top-2"} left-2 z-10 bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-md`}>
                 {pct}% OFF
               </span>
             );
@@ -566,7 +674,8 @@ export default function ProductCard({ product, viewMode = "grid" }) {
         </Link>
 
         {/* Info — ocupa todo el espacio restante */}
-        <div className="flex-1 flex flex-col justify-between min-w-0 py-1">
+        <div className={`flex-1 flex flex-col justify-between min-w-0 py-1 ${highlight ? "ph-body" : ""}`}>
+          {highlight?.key === "uniqueDeal" && <BodyFire />}
           {/* Arriba: nombre + categoría + descripción */}
           <div>
             {product.categories?.[0] && (
@@ -582,7 +691,7 @@ export default function ProductCard({ product, viewMode = "grid" }) {
 
           {/* Abajo: precio + botón. min-w-0 en el contenedor de precio para que no fuerce overflow en mobile */}
           <div className="flex items-end justify-between gap-2 sm:gap-4 mt-3">
-            <div className="min-w-0 flex-1">
+            <div className={`min-w-0 flex-1 ${highlight ? "ph-price" : ""}`}>
               {/* priceHidden: producto solo mayoristas visto por alguien que no lo es (el backend no
                   manda precios). Sin botón de agregar: la ficha ofrece entrar o pedir la cuenta. */}
               {product.priceHidden ? (
@@ -627,9 +736,12 @@ export default function ProductCard({ product, viewMode = "grid" }) {
                 // Antes, sin sesión este botón decía "Iniciar sesión": ahora se compra sin cuenta
                 <button
                   onClick={handleAddToCart}
-                  className="px-3 sm:px-5 py-2 bg-[#00873a] text-white text-xs sm:text-sm font-semibold rounded-[10px] hover:brightness-110 transition-all whitespace-nowrap"
+                  aria-label={ctaAria}
+                  className={highlight
+                    ? "ph-cta px-4 sm:px-6 py-2.5 text-sm sm:text-base rounded-[12px] transition-all whitespace-nowrap"
+                    : "px-3 sm:px-5 py-2 bg-[#00873a] text-white text-xs sm:text-sm font-semibold rounded-[10px] hover:brightness-110 transition-all whitespace-nowrap"}
                 >
-                  + Agregar
+                  {highlight ? highlight.cta : "+ Agregar"}
                 </button>
               )}
             </div>
@@ -826,10 +938,14 @@ export default function ProductCard({ product, viewMode = "grid" }) {
     )}
     <Link
       to={`/producto/${product.slug || product.id}`}
-      className="bg-white rounded-xl border border-[#bdcaba]/30 overflow-hidden shadow-[0px_4px_20px_rgba(15,23,42,0.05)] hover:shadow-[0px_8px_30px_rgba(15,23,42,0.1)] hover:-translate-y-1 transition-all duration-300 group flex flex-col"
+      className={highlight
+        ? `ph-card ph-grid ${highlight.theme} group flex flex-col`
+        : "bg-white rounded-xl border border-[#bdcaba]/30 overflow-hidden shadow-[0px_4px_20px_rgba(15,23,42,0.05)] hover:shadow-[0px_8px_30px_rgba(15,23,42,0.1)] hover:-translate-y-1 transition-all duration-300 group flex flex-col"}
     >
       {/* Imagen */}
-      <div className="relative aspect-square overflow-hidden bg-[#eff4ff]">
+      <div className={`relative aspect-square overflow-hidden ${highlight ? "ph-media" : "bg-[#eff4ff]"}`}>
+        {/* Tarjeta llamativa: cinta con el motivo + iconitos de los otros tildes */}
+        {highlightOverlay}
         {img ? (
           <>
             {/* Sin fondo borroso — bg-white del contenedor cubre el espacio vacío */}
@@ -867,15 +983,15 @@ export default function ProductCard({ product, viewMode = "grid" }) {
           )}
         </button>
 
-        {/* Badge destacado */}
-        {product.featured && (
+        {/* Badge destacado (en la tarjeta llamativa lo reemplaza la cinta) */}
+        {product.featured && !highlight && (
           <span className="absolute top-2 left-2 bg-blue-600 text-white text-xs font-semibold px-2 py-1 rounded-full">
             Destacado
           </span>
         )}
 
         {/* Badge más vendido — icono fuego con tooltip "Más vendidos" */}
-        {product.hotSeller && (
+        {product.hotSeller && !highlight && (
           <span
             className="absolute top-10 right-2 text-xl cursor-default group/fire"
             title="Más vendidos"
@@ -897,11 +1013,17 @@ export default function ProductCard({ product, viewMode = "grid" }) {
         )}
       </div>
 
-      {/* Info */}
-      <div className="p-4 flex flex-col flex-1">
-        <h3 className="font-semibold text-slate-800 text-sm leading-tight mb-2 flex-1 line-clamp-2">
-          {product.name}
-        </h3>
+      {/* Info (ph-body: en la tarjeta llamativa, textos claros sobre el fondo de color) */}
+      <div className={`p-4 flex flex-col flex-1 ${highlight ? "ph-body" : ""}`}>
+        {highlight?.key === "uniqueDeal" && <BodyFire />}
+        {/* El espacio que sobra cuando otra tarjeta de la fila es más alta lo toma el contenedor, no el
+            título. Antes: <h3 className="... mb-2 flex-1 line-clamp-2"> — al estirarse el h3, asomaba
+            un pedazo del tercer renglón del nombre debajo de los "...". */}
+        <div className="flex-1 mb-2">
+          <h3 className="font-semibold text-slate-800 text-sm leading-tight line-clamp-2">
+            {product.name}
+          </h3>
+        </div>
         {/* "Últimas unidades" va ANTES del bloque precio+botón para que el botón siempre quede al fondo */}
         {!hasVariants && !product.stockUnlimited && product.stock > 0 && product.stock <= 5 && (
           <p className="text-xs text-orange-500 font-medium mb-2">
@@ -914,7 +1036,7 @@ export default function ProductCard({ product, viewMode = "grid" }) {
             Ahora: precio ocupa todo el ancho con FitText (autoshrink) y el botón va abajo full width. */}
         <div className="flex flex-col gap-2">
           {/* Precio: ocupa todo el ancho del card y se achica si no entra */}
-          <div className="flex flex-col min-w-0">
+          <div className={`flex flex-col min-w-0 ${highlight ? "ph-price" : ""}`}>
             {/* priceHidden: ver el comentario del mismo caso en la vista de lista */}
             {product.priceHidden ? (
               <span className="text-sm font-semibold text-[#565e74]">Precio exclusivo mayoristas</span>
@@ -952,10 +1074,14 @@ export default function ProductCard({ product, viewMode = "grid" }) {
             <button
               onClick={handleAddToCart}
               disabled={outOfStock}
-              className="w-full py-2 bg-[#00873a] text-white text-xs sm:text-sm font-semibold rounded-[10px] hover:brightness-110 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
+              className={highlight
+                ? "ph-cta w-full py-2.5 text-sm sm:text-base rounded-[12px] transition-all flex items-center justify-center gap-1.5"
+                : "w-full py-2 bg-[#00873a] text-white text-xs sm:text-sm font-semibold rounded-[10px] hover:brightness-110 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"}
+              aria-label={ctaAria}
             >
-              <span className="material-symbols-outlined text-[16px]">add_shopping_cart</span>
-              Agregar
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">add_shopping_cart</span>
+              {/* Tarjeta llamativa: texto que invita ("¡Lo quiero!"); si ya está todo el stock en el carrito, lo dice */}
+              {ctaText}
             </button>
           )}
         </div>
