@@ -54,9 +54,13 @@ model Category {
   // Ícono de la tarjeta (nombre de Material Symbols, ej. "headphones"). Null = se elige solo según
   // el nombre (getCategoryIcon en Home.jsx).
   icon       String?
-  // uniqueDeal: todos los productos de esta categoría se ven en la tienda con la tarjeta "🔥 Oportunidad
-  // única", como si tuvieran el tilde en su ficha (01/12/2026, para la categoría "Oportunidades únicas").
-  uniqueDeal Boolean @default(false)
+  // productHighlight: con qué tarjeta llamativa se ven en la tienda TODOS los productos de esta categoría,
+  // como si tuvieran ese tilde en su ficha: "uniqueDeal" | "hotSeller" | "onSale" | "featured" (null =
+  // cada producto según sus tildes). Si un producto termina con varios (los suyos y los de sus
+  // categorías), gana el más fuerte (ver frontend utils/productHighlight.js).
+  // Antes (01/12/2026, unas horas): uniqueDeal Boolean — solo permitía Oportunidad única. Se pasó a
+  // elegir la tarjeta; la columna vieja la borra migracion-categoria-tarjeta-limpieza.sql.
+  productHighlight String?
   createdAt DateTime   @default(now())
 
   @@map("categories")

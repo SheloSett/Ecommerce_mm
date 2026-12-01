@@ -8,6 +8,16 @@ import { categoriesApi, productsApi, getImageUrl } from "../../services/api";
 import { flattenTree, indentedLabel, findBySlug, slugsInBranch } from "../../utils/categoryTree";
 import toast from "react-hot-toast";
 
+// Tarjeta llamativa que la categoría les pone a todos sus productos en la tienda (utils/productHighlight.js).
+// key "" = ninguna (cada producto según sus tildes). active: cómo se ve el botón elegido.
+const PRODUCT_HIGHLIGHT_OPTIONS = [
+  { key: "",           label: "La de cada producto", active: "border-blue-600 bg-blue-600 text-white" },
+  { key: "uniqueDeal", label: "🔥 Oportunidad única", active: "border-red-600 bg-slate-900 text-white" },
+  { key: "hotSeller",  label: "🔥 Más vendido",       active: "border-orange-600 bg-orange-600 text-white" },
+  { key: "onSale",     label: "⚡ Oferta",            active: "border-pink-700 bg-pink-700 text-white" },
+  { key: "featured",   label: "★ Destacado",          active: "border-blue-900 bg-blue-900 text-amber-300" },
+];
+
 const formatPrice = (n) =>
   new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" }).format(n ?? 0);
 
@@ -42,8 +52,8 @@ export default function AdminCategories() {
   // Apariencia de la tarjeta en el Home (ver CategoryCard.jsx)
   const [cardStyle, setCardStyle] = useState("normal");
   const [featured, setFeatured] = useState(false);
-  // uniqueDeal: todos los productos de la categoría se ven en la tienda como "🔥 Oportunidad única"
-  const [uniqueDeal, setUniqueDeal] = useState(false);
+  // productHighlight: con qué tarjeta llamativa se ven en la tienda todos sus productos ("" = la de cada uno)
+  const [productHighlight, setProductHighlight] = useState("");
   const [badgeText, setBadgeText] = useState("");
   const [ribbonText, setRibbonText] = useState("");
   // Regla automática (categoría inteligente): "" = sin regla
@@ -96,7 +106,7 @@ export default function AdminCategories() {
 
   const openCreate = () => {
     // Al crear se limpian también apariencia, ícono y regla (antes quedaban los de la última editada)
-    setIcon(""); setCardStyle("normal"); setFeatured(false); setUniqueDeal(false); setBadgeText(""); setRibbonText(""); setRuleType(""); setRuleValue("");
+    setIcon(""); setCardStyle("normal"); setFeatured(false); setProductHighlight(""); setBadgeText(""); setRibbonText(""); setRuleType(""); setRuleValue("");
     setEditingCat(null);
     setName("");
     setParentId("");
@@ -112,7 +122,7 @@ export default function AdminCategories() {
     setHidden(cat.hidden === true);
     setCardStyle(cat.cardStyle || "normal");
     setFeatured(cat.featured === true);
-    setUniqueDeal(cat.uniqueDeal === true);
+    setProductHighlight(cat.productHighlight || "");
     setBadgeText(cat.badgeText || "");
     setRibbonText(cat.ribbonText || "");
     setIcon(cat.icon || "");
@@ -133,7 +143,7 @@ export default function AdminCategories() {
         : ruleType === "newDays" ? { type: "newDays", days: parseInt(ruleValue) || 30 }
         : ruleType === "priceMax" ? { type: "priceMax", max: parseInt(ruleValue) || 10000 }
         : { type: ruleType };
-      const data = { name, parentId: parentId ? parseInt(parentId) : null, hidden, cardStyle, featured, uniqueDeal, badgeText, ribbonText, rule, icon };
+      const data = { name, parentId: parentId ? parseInt(parentId) : null, hidden, cardStyle, featured, productHighlight: productHighlight || null, badgeText, ribbonText, rule, icon };
 
       if (editingCat) {
         await categoriesApi.update(editingCat.id, data);
@@ -239,6 +249,12 @@ export default function AdminCategories() {
                         {/* Badge para las categorías ocultas del catálogo general */}
                         {cat.cardStyle && cat.cardStyle !== "normal" && (
                           <span className="ml-2 rounded-full bg-orange-50 px-2 py-0.5 text-[11px] font-medium text-orange-700">{CARD_STYLES.find((s) => s.key === cat.cardStyle)?.label || cat.cardStyle}{cat.featured ? " · destacada" : ""}</span>
+                        )}
+                        {/* Tarjeta que les pone a sus productos en la tienda */}
+                        {cat.productHighlight && (
+                          <span className="ml-2 rounded-full bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-white">
+                            Productos: {PRODUCT_HIGHLIGHT_OPTIONS.find((o) => o.key === cat.productHighlight)?.label || cat.productHighlight}
+                          </span>
                         )}
                         {cat.rule && (
                           <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700" title="Categoría con regla automática">
@@ -445,15 +461,29 @@ export default function AdminCategories() {
                 )}
               </div>
 
-              {/* Los productos de la categoría se ven en la tienda con la tarjeta negra y roja de "Oportunidad
-                  única", sin tildarlos uno por uno (01/12/2026). No es la tarjeta de la categoría (eso va abajo). */}
-              <label className={`flex items-start gap-2.5 cursor-pointer rounded-xl border-2 px-3 py-2.5 transition-colors ${uniqueDeal ? "border-red-600 bg-slate-900" : "border-slate-200 dark:border-slate-700"}`}>
-                <input type="checkbox" checked={uniqueDeal} onChange={(e) => setUniqueDeal(e.target.checked)} className="mt-0.5 w-4 h-4 accent-red-600 cursor-pointer" />
-                <span>
-                  <span className={`block text-sm font-semibold ${uniqueDeal ? "text-white" : "text-slate-700"}`}>🔥 Sus productos son Oportunidad única</span>
-                  <span className={`block text-xs mt-0.5 leading-snug ${uniqueDeal ? "text-slate-300" : "text-slate-400"}`}>En la tienda, todos los productos de esta categoría (también los que agregues después) se ven con la tarjeta negra y roja con fuego.</span>
-                </span>
-              </label>
+              {/* Con qué tarjeta se ven en la tienda TODOS los productos de la categoría, sin tildarlos uno por
+                  uno (01/12/2026). No es la tarjeta de la categoría en el inicio (eso va abajo).
+                  Antes (unas horas): un tilde "Sus productos son Oportunidad única". */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2">
+                <p className="text-sm font-medium text-slate-700">Tarjeta de sus productos en la tienda</p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {PRODUCT_HIGHLIGHT_OPTIONS.map((o) => (
+                    <button
+                      key={o.key || "ninguna"}
+                      type="button"
+                      onClick={() => setProductHighlight(o.key)}
+                      className={`rounded-lg border-2 px-2 py-1.5 text-xs font-semibold transition-colors ${productHighlight === o.key ? o.active : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"}`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-400 leading-snug">
+                  {productHighlight
+                    ? "Todos los productos de esta categoría (también los que agregues después) se ven con esta tarjeta. Si un producto ya tiene otro tilde en su ficha, o está en otra categoría con otra tarjeta, gana la más fuerte: Oportunidad única, Más vendido, Oferta, Destacado. Las otras quedan como iconitos chicos."
+                    : "Cada producto se ve según los tildes de su ficha."}
+                </p>
+              </div>
 
               {/* Apariencia de la tarjeta en el Home */}
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-3">

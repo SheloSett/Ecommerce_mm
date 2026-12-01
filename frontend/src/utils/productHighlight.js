@@ -18,11 +18,14 @@ export const HIGHLIGHTS = {
 
 const ORDER = ["uniqueDeal", "hotSeller", "onSale", "featured"];
 
-// ¿Tiene ese tilde? Oportunidad única también vale si el producto está en una categoría marcada así
-// (Admin → Categorías, ej. "Oportunidades únicas"): el dueño quiere que todos sus productos se vean con
-// esa tarjeta sin tildarlos uno por uno (01/12/2026). Las listas de la tienda traen categories[].uniqueDeal.
+// ¿Tiene ese tilde? También vale si el producto está en una categoría que les pone esa tarjeta a todos
+// sus productos (Admin → Categorías → "Tarjeta de sus productos", ej. "Oportunidades únicas"): el dueño
+// quiere elegirla por categoría sin tildarlos uno por uno (01/12/2026). Si con eso un producto termina con
+// varios (los suyos y los de sus categorías), gana el más fuerte según ORDER y el resto van de iconitos.
+// Las listas de la tienda traen categories[].productHighlight.
+// Antes (unas horas): solo Oportunidad única, con categories[].uniqueDeal.
 const isOn = (product, k) =>
-  product[k] === true || (k === "uniqueDeal" && Array.isArray(product.categories) && product.categories.some((c) => c?.uniqueDeal === true));
+  product[k] === true || (Array.isArray(product.categories) && product.categories.some((c) => c?.productHighlight === k));
 
 // skip: tildes que no cuentan en ese lugar (ej. en la sección "Productos destacados" del Home todos
 // son destacados: ahí la tarjeta especial no distingue nada). Acepta un string o un array.

@@ -24,8 +24,8 @@ const PRODUCT_SELECT = (visibleFor) => ({
   onSale: true,
   hotSeller: true,
   uniqueDeal: true,
-  // uniqueDeal de la categoría: sus productos se ven como "Oportunidad única"
-  categories: { select: { id: true, name: true, slug: true, uniqueDeal: true } },
+  // productHighlight de la categoría: la tarjeta llamativa que les pone a sus productos
+  categories: { select: { id: true, name: true, slug: true, productHighlight: true } },
   // _count.variants: variantes ACTIVAS y VISIBLES para este cliente (para el texto del modal
   // "elegí opciones" vs "elegí cantidad" en ProductCard).
   _count: { select: { variants: { where: { active: true, visibility: { in: ["AMBOS", visibleFor] } } } } },

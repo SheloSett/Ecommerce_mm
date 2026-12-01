@@ -118,25 +118,48 @@ describe("secondaryHighlights: los otros tildes, como iconitos", () => {
   });
 });
 
-// Categoría marcada "Sus productos son Oportunidad única" (Admin → Categorías, 01/12/2026): todos sus
-// productos se ven con esa tarjeta sin el tilde en la ficha.
-describe("productHighlight: categoría de Oportunidades únicas", () => {
-  const enCategoria = (extra = {}) => prod({ categories: [{ id: 3, slug: "cables", uniqueDeal: false }, { id: 24, slug: "oportunidades-unicas", uniqueDeal: true }], ...extra });
+// Categoría con "Tarjeta de sus productos" (Admin → Categorías, 01/12/2026): todos sus productos se ven
+// con esa tarjeta sin el tilde en la ficha. Si un producto termina con varios (los suyos y los de sus
+// categorías), gana el más fuerte y el resto van de iconitos.
+describe("productHighlight: tarjeta que pone la categoría", () => {
+  const cat = (productHighlight, id = 24) => ({ id, slug: "cat-" + id, productHighlight });
+  const enCategoria = (extra = {}) => prod({ categories: [cat(null, 3), cat("uniqueDeal")], ...extra });
 
-  test("un producto de esa categoría es Oportunidad única aunque no tenga el tilde", () => {
+  test("un producto de una categoría de Oportunidades únicas lo es aunque no tenga el tilde", () => {
     assert.equal(keyOf(enCategoria()), "uniqueDeal");
   });
 
-  test("gana sobre los otros tildes, que quedan como iconitos", () => {
+  test("cualquiera de las cuatro tarjetas se puede poner desde la categoría", () => {
+    for (const k of ["uniqueDeal", "hotSeller", "onSale", "featured"]) {
+      assert.equal(keyOf(prod({ categories: [cat(k)] })), k);
+    }
+  });
+
+  test("choque con el tilde del producto: gana el más fuerte", () => {
+    // categoría Oportunidad única + producto Más vendido → Oportunidad única (Más vendido de iconito)
     const p = enCategoria({ hotSeller: true });
     assert.equal(keyOf(p), "uniqueDeal");
     assert.deepEqual(secondaryHighlights(p, productHighlight(p)).map((h) => h.key), ["hotSeller"]);
+    // categoría Destacado + producto Oferta → Oferta (Destacado de iconito)
+    const q = prod({ onSale: true, categories: [cat("featured")] });
+    assert.equal(keyOf(q), "onSale");
+    assert.deepEqual(secondaryHighlights(q, productHighlight(q)).map((h) => h.key), ["featured"]);
   });
 
-  test("categorías sin la marca (o sin el dato) no cambian nada", () => {
-    assert.equal(keyOf(prod({ categories: [{ id: 3, slug: "cables", uniqueDeal: false }] })), null);
+  test("dos categorías con tarjetas distintas: gana la más fuerte", () => {
+    assert.equal(keyOf(prod({ categories: [cat("featured", 1), cat("hotSeller", 2)] })), "hotSeller");
+  });
+
+  test("lo que no cuenta en una sección tampoco cuenta si viene de la categoría", () => {
+    // En "Productos destacados" del Home no cuenta Destacado, venga de la ficha o de la categoría
+    assert.equal(keyOf(prod({ categories: [cat("featured")] }), { skip: "featured" }), null);
+  });
+
+  test("categorías sin tarjeta (o sin el dato) no cambian nada", () => {
+    assert.equal(keyOf(prod({ categories: [cat(null, 3)] })), null);
     assert.equal(keyOf(prod({ categories: [{ id: 3, slug: "cables" }] })), null);
     assert.equal(keyOf(prod({ categories: null })), null);
+    assert.equal(keyOf(prod({ categories: [cat("algo-raro")] })), null);
   });
 
   test("sin stock real sigue siendo tarjeta normal", () => {

@@ -110,14 +110,19 @@ async function getCategories(req, res) {
 // POST /api/categories
 // Apariencia de la tarjeta en el Home: valida y normaliza lo que manda el admin.
 const CARD_STYLES = ["normal", "fire", "sale", "fresh", "premium", "bolt", "neon", "ice"];
+// Tarjetas llamativas de producto que puede imponer una categoría (las mismas que los tildes de la ficha)
+const PRODUCT_HIGHLIGHTS = ["uniqueDeal", "hotSeller", "onSale", "featured"];
 function cardFields(body, partial = false) {
   const out = {};
   const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
   const text = (v) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 40) : null);
   if (!partial || has("cardStyle")) out.cardStyle = CARD_STYLES.includes(body.cardStyle) ? body.cardStyle : "normal";
   if (!partial || has("featured")) out.featured = body.featured === true || body.featured === "true";
-  // uniqueDeal: sus productos se ven con la tarjeta "🔥 Oportunidad única" en la tienda
-  if (!partial || has("uniqueDeal")) out.uniqueDeal = body.uniqueDeal === true || body.uniqueDeal === "true";
+  // productHighlight: con qué tarjeta llamativa se ven en la tienda todos sus productos ("" o null = cada
+  // uno según sus tildes). Antes (unas horas): uniqueDeal booleano, solo Oportunidad única.
+  if (!partial || has("productHighlight")) {
+    out.productHighlight = PRODUCT_HIGHLIGHTS.includes(body.productHighlight) ? body.productHighlight : null;
+  }
   if (!partial || has("badgeText")) out.badgeText = text(body.badgeText);
   if (!partial || has("ribbonText")) out.ribbonText = text(body.ribbonText);
   // Ícono: nombre de Material Symbols (letras, números, guion bajo). Vacío = automático.
