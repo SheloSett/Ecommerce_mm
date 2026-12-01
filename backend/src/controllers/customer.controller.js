@@ -185,6 +185,22 @@ async function getAll(req, res) {
   }
 }
 
+// GET /api/customers/:id — un cliente, recién leído (solo admin; mismos datos que la lista, sin secretos).
+// Lo usa el panel al abrir "Editar cliente" para no partir de la lista vieja (01/12/2026): antes un
+// mayorista aprobado desde "Solicitudes" seguía como MINORISTA en la lista y guardar lo bajaba de tipo.
+async function getById(req, res) {
+  try {
+    const id = parseInt(req.params.id);
+    if (isNaN(id)) return res.status(400).json({ error: "Cliente inválido" });
+    const customer = await prisma.customer.findUnique({ where: { id } });
+    if (!customer) return res.status(404).json({ error: "Cliente no encontrado" });
+    res.json(withoutSecrets(customer));
+  } catch (err) {
+    console.error("Get customer error:", err);
+    res.status(500).json({ error: "Error al obtener el cliente" });
+  }
+}
+
 // Actualizar estado: PENDING → APPROVED o REJECTED (solo admin)
 async function updateStatus(req, res) {
   try {
@@ -319,6 +335,9 @@ async function getMe(req, res) {
       cuit:               customer.cuit,
       documentType:       customer.documentType,
       type:               customer.type,
+      // status: la tienda refresca el tipo y el estado de la cuenta con esto (01/12/2026); antes el tipo
+      // quedaba fijo desde el login y un mayorista recién aprobado seguía viendo precios de minorista.
+      status:             customer.status,
       unsubscribeRestock: customer.unsubscribeRestock,
       unsubscribeMarketing: customer.unsubscribeMarketing,
     });
@@ -739,6 +758,7 @@ async function changePassword(req, res) {
 }
 
 module.exports = {
+  getById, // GET /customers/:id (admin, 01/12/2026)
   register, customerLogin, getAll, updateStatus, updateType, updateCustomer, deleteCustomer,
   getMe, updateMe,
   requestEmailChange, getMyEmailChangeRequest,

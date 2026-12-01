@@ -10,10 +10,17 @@ export default function PaymentResult({ type }) {
   const orderId = searchParams.get("orderId");
   const [order, setOrder] = useState(null);
   const [checked, setChecked] = useState(!orderId); // ya se consultó el estado real del pedido
+  // La consulta del estado falló (01/12/2026). Antes, sin respuesta del servidor se mostraba lo que decía la
+  // dirección de vuelta de MP ("¡Pago exitoso!" o "Pago rechazado") sin ninguna confirmación.
+  const [checkFailed, setCheckFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0); // Reintentar vuelve a consultar
   const { clearCart } = useCart();
 
   useEffect(() => {
     if (orderId) {
+      let cancelled = false;
+      setChecked(false);
+      setCheckFailed(false);
       // MP devuelve payment_id en la URL al redirigir — lo pasamos al backend para
       // que sincronice el estado de la orden con MP en caso de que el webhook no haya llegado.
       const paymentId = searchParams.get("payment_id") || searchParams.get("collection_id");
@@ -21,6 +28,7 @@ export default function PaymentResult({ type }) {
       paymentsApi
         .getOrderStatus(orderId, paymentId, searchParams.get("k"))
         .then((res) => {
+          if (cancelled) return;
           setOrder(res.data);
           // Antes: if (type === "success" || res.data.status === "APPROVED") — la dirección de
           // "éxito" no garantiza que el pago esté aprobado. Igual el servidor saca lo comprado del
@@ -33,24 +41,35 @@ export default function PaymentResult({ type }) {
             if (res.data.total != null) pixelPurchase(res.data);
           }
         })
-        .catch(console.error)
-        .finally(() => setChecked(true));
+        // Antes: .catch(console.error) — y la pantalla caía en lo que decía la dirección de MP
+        .catch((err) => { console.error(err); if (!cancelled) setCheckFailed(true); })
+        .finally(() => { if (!cancelled) setChecked(true); });
+      return () => { cancelled = true; };
     }
-  }, [orderId]);
+  }, [orderId, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Qué se muestra: el estado REAL del pedido, no la dirección a la que volvió MercadoPago. Antes
   // salía solo de `type` (/pago/exitoso, /pago/fallido, /pago/pendiente) y una pestaña que volvía
   // por "fallido" mostraba "Pago rechazado" aunque el pedido ya estuviera pagado (ej. el cliente
   // pagó desde otro navegador). Mientras se consulta, "Verificando el pago…".
-  const shown = !checked
-    ? "checking"
-    : order?.status === "APPROVED"
-      ? "success"
-      : order?.status === "REJECTED" || order?.status === "CANCELLED"
-        ? "failure"
-        : order && type === "success"
-          ? "pending" // MP dijo que salió bien pero todavía no se confirmó: se está procesando
-          : type;
+  // 01/12/2026: sin respuesta del servidor (o sin número de pedido en la dirección) ya no se usa `type`
+  // solo: "No pudimos verificar el pago". Aprobado o rechazado se dicen únicamente con el estado del
+  // servidor. Antes, como último caso: `: type;`
+  const shown = !orderId
+    ? "unknown"
+    : !checked
+      ? "checking"
+      : checkFailed || !order
+        ? "unverified"
+        : order.status === "APPROVED"
+          ? "success"
+          : order.status === "REJECTED" || order.status === "CANCELLED"
+            ? "failure"
+            : type === "failure"
+              // El servidor confirma que no está pagado y MP volvió por "fallido": ese intento no salió
+              ? "failure"
+              // Pendiente: MP dijo que salió bien (o que está en proceso) pero todavía no se acreditó
+              : "pending";
 
   const configs = {
     checking: {
@@ -84,6 +103,24 @@ export default function PaymentResult({ type }) {
       border: "border-yellow-200",
       title: "Pago pendiente",
       message: "Tu pago está siendo procesado. Te notificaremos cuando se confirme.",
+    },
+    // 01/12/2026: el servidor no respondió. No se dice ni aprobado ni rechazado.
+    unverified: {
+      icon: "📡",
+      color: "text-slate-700",
+      bg: "bg-white",
+      border: "border-slate-200",
+      title: "No pudimos verificar el pago",
+      message: "No pudimos consultar el estado de tu pago. Si ya pagaste, no vuelvas a pagar: probá verificar de nuevo en un momento o revisá Mis pedidos.",
+    },
+    // Volvió de MP sin número de pedido en la dirección: no hay qué consultar
+    unknown: {
+      icon: "📄",
+      color: "text-slate-700",
+      bg: "bg-white",
+      border: "border-slate-200",
+      title: "Revisá el estado de tu pago",
+      message: "No pudimos identificar el pedido de este pago. En Mis pedidos vas a ver si se acreditó.",
     },
   };
 
@@ -130,6 +167,17 @@ export default function PaymentResult({ type }) {
             {/* Antes: (type === "success" || order?.status === "APPROVED") */}
             {shown === "success" && (
               <Link to="/pedidos" className="btn-primary text-center">
+                Ver mis pedidos
+              </Link>
+            )}
+            {/* Sin respuesta del servidor: volver a consultar (01/12/2026) */}
+            {shown === "unverified" && (
+              <button onClick={() => setAttempt((n) => n + 1)} className="btn-primary text-center">
+                Reintentar
+              </button>
+            )}
+            {(shown === "unverified" || shown === "unknown") && (
+              <Link to="/pedidos" className="btn-secondary text-center">
                 Ver mis pedidos
               </Link>
             )}

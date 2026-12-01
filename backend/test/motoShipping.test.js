@@ -459,6 +459,8 @@ class FakePrismaClient {
     };
     this.productVariant = { count: async () => 0, findMany: async () => [], findUnique: async () => null };
     this.coupon = { findUnique: async () => db.coupon || null, findFirst: async () => null };
+    // Sin promos vigentes (antes, sin este modelo, la consulta fallaba y se tomaba como "sin promo")
+    this.cartPromo = { findMany: async () => [] };
     this.customer = { findUnique: async () => null };
     this.cart = { findUnique: async () => null };
     this.cartItem = { deleteMany: async () => ({ count: 0 }) };

@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link, Navigate } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import FitText from "../../components/FitText";
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import { useAuth } from "../../context/AuthContext";
 import { ordersApi, gastosApi } from "../../services/api";
 import { formatPrice as formatMoney } from "../../utils/formatPrice";
@@ -34,11 +35,17 @@ export default function AdminDashboard() {
   const [gastosUsdPrev, setGastosUsdPrev] = useState([]);
   const [statsUsdYear, setStatsUsdYear] = useState(null);
   const [gastosUsdYear, setGastosUsdYear] = useState([]);
+  // loadError (01/12/2026): antes el catch solo hacía console.error y el tablero quedaba sin los cuadros
+  // y con "no hay órdenes recientes", como si no hubiera habido ventas. Ahora: "No se pudo — Reintentar".
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     // Sin "finanzas" la pantalla redirige: no pedir los datos (el backend los rechaza, ver A2).
     // Antes se pedían igual y se descartaban.
     if (!canSeeFinances) return;
+    setLoading(true);
+    setLoadError(false);
     const now = new Date();
 
     // Mes actual
@@ -90,9 +97,10 @@ export default function AdminDashboard() {
         setStatsUsdYear(statsUsdYearRes.data);
         setGastosUsdYear(gastosUsdYearRes.data);
       })
-      .catch(console.error)
+      // Antes: .catch(console.error)
+      .catch((err) => { console.error(err); setLoadError(true); })
       .finally(() => setLoading(false));
-  }, [canSeeFinances]);
+  }, [canSeeFinances, reloadKey]);
 
   const formatPrice    = (price) => formatMoney(price, "ARS");
   const formatPriceUsd = (price) => formatMoney(price, "USD");
@@ -152,6 +160,8 @@ export default function AdminDashboard() {
         <div className="flex items-center justify-center h-64">
           <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600" />
         </div>
+      ) : loadError ? (
+        <LoadErrorRetry message="No se pudo cargar el resumen" onRetry={() => setReloadKey((k) => k + 1)} />
       ) : (
         <div className="space-y-8">
           {/* Resumen financiero del mes actual — solo visible si el admin tiene permiso "finanzas" */}

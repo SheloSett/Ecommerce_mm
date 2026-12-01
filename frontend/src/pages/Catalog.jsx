@@ -141,6 +141,9 @@ export default function Catalog() {
   const [activeOffers, setActiveOffers] = useState([]); // campañas vigentes, para filtrar por campaña
   const [pagination, setPagination] = useState(null);
   const [loading, setLoading] = useState(true);
+  // El último pedido de productos falló (01/12/2026). Antes: .catch(console.error) y, en la primera carga,
+  // la grilla decía "No se encontraron productos" aunque el problema fuera la conexión.
+  const [loadError, setLoadError] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false); // mobile drawer
   // storageGet: con el almacenamiento bloqueado, localStorage directo tiraba acá y el catálogo entero moría
   const [viewMode, setViewMode] = useState(() => (storageGet("catalog-view") === "list" ? "list" : "grid"));
@@ -206,6 +209,7 @@ export default function Catalog() {
     const requestId = ++productsRequest.current;
     const isCurrent = () => requestId === productsRequest.current;
     setLoading(true);
+    setLoadError(false);
     // Antes: limit: 20 — el cliente pidió 40 productos por página
     const params = { page: currentPage, limit: 40, visibleFor };
     if (currentCategory) params.category = currentCategory;
@@ -230,7 +234,8 @@ export default function Catalog() {
           trackSearch(currentSearch, res.data.pagination?.total ?? res.data.products.length);
         }
       })
-      .catch(console.error)
+      // Antes: .catch(console.error)
+      .catch((err) => { console.error(err); if (isCurrent()) setLoadError(true); })
       .finally(() => { if (isCurrent()) setLoading(false); });
   }, [currentCategory, currentSearch, currentPage, currentOnSale, currentLowStock, currentOfferId, visibleFor, attrsParam, currentSortOrder, currentSortPrice]);
 
@@ -623,7 +628,8 @@ export default function Catalog() {
                       ? `${selectedCategorySlugs.length} categorías seleccionadas`
                       : "Catálogo completo"}
                   </h1>
-                  {pagination && (
+                  {/* Antes: {pagination && ( — con un error se seguía viendo la cantidad del filtro anterior */}
+                  {pagination && !loadError && (
                     <p className="text-sm text-[#565e74] mt-0.5">
                       {pagination.total} producto{pagination.total !== 1 ? "s" : ""}
                       {totalAttrFilters > 0 && (
@@ -758,6 +764,22 @@ export default function Catalog() {
                     </div>
                   )
                 ))}
+              </div>
+            ) : loadError ? (
+              /* No se pudieron traer los productos (01/12/2026). Va antes que "No se encontraron productos": antes
+                 una falla se veía como un catálogo vacío, y si ya había productos de otro filtro, quedaban esos
+                 en pantalla como si fueran el resultado del filtro nuevo. */
+              <div className="flex flex-col items-center justify-center py-24 text-[#565e74] text-center">
+                <span className="material-symbols-outlined text-[80px] text-[#bdcaba] mb-4">cloud_off</span>
+                <p className="text-lg font-semibold text-[#0b1c30] mb-2">No pudimos cargar los productos</p>
+                <p className="text-sm mb-4">Revisá tu conexión y probá de nuevo.</p>
+                <button
+                  onClick={fetchProducts}
+                  className="flex items-center gap-2 px-6 py-2.5 bg-[#00873a] text-white font-semibold rounded-[10px] hover:brightness-110 transition-all text-sm"
+                >
+                  <span className="material-symbols-outlined text-[18px]">refresh</span>
+                  Reintentar
+                </button>
               </div>
             ) : products.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-24 text-[#565e74]">

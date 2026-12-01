@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { settingsApi } from "../../services/api";
 import { useSiteConfig } from "../../context/SiteConfigContext";
 import toast from "react-hot-toast";
+import LoadErrorRetry from "./LoadErrorRetry";
 
 // Admin → Configuración → Meta / Instagram.
 // Tres piezas, cada una se puede usar sola:
@@ -34,9 +35,18 @@ export default function MetaSectionContent() {
       setToken("");
     });
 
-  useEffect(() => {
-    load().catch(console.error).finally(() => setLoading(false));
-  }, []);
+  // loadError (01/12/2026): antes un error al leer solo hacía console.error y quedaba el ID del Pixel
+  // en blanco; "Guardar" mandaba metaPixelId "" y borraba el Pixel de la tienda. Ahora: Reintentar.
+  const [loadError, setLoadError] = useState(false);
+
+  const firstLoad = () => {
+    setLoading(true);
+    setLoadError(false);
+    // Antes: load().catch(console.error).finally(() => setLoading(false));
+    load().catch((err) => { console.error(err); setLoadError(true); }).finally(() => setLoading(false));
+  };
+
+  useEffect(() => { firstLoad(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSave = async () => {
     const id = pixelId.trim();
@@ -107,6 +117,14 @@ export default function MetaSectionContent() {
     <div className="flex justify-center py-10">
       <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600" />
     </div>
+  );
+
+  if (loadError) return (
+    <LoadErrorRetry
+      message="No se pudo cargar la configuración de Meta"
+      detail="No se muestra el formulario para no borrar el Pixel guardado al tocar Guardar."
+      onRetry={firstLoad}
+    />
   );
 
   const pixelOk = /^\d{5,20}$/.test(pixelId.trim());

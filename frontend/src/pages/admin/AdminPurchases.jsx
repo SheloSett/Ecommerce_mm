@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import AdminLayout from "../../components/AdminLayout";
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import { purchasesApi, productsApi, suppliersApi } from "../../services/api";
 import toast from "react-hot-toast";
 import { localDay, formatDateOnly } from "../../utils/localDate";
@@ -53,8 +54,15 @@ export default function AdminPurchases() {
   // { open, title, products:[{productId,productName}], decisions:{[id]:"delete"|"keep"}, onConfirm }
   const [decisionModal, setDecisionModal] = useState(null);
 
+  // loadError (01/12/2026): antes el catch solo hacía console.error: abajo decía "No hay compras
+  // registradas todavía" y, peor, sin la lista de productos cada SKU del formulario figuraba como
+  // "nuevo producto" (al guardar se creaban duplicados). Ahora se avisa con Reintentar y no se deja
+  // cargar una compra hasta que la lista esté.
+  const [loadError, setLoadError] = useState(false);
+
   const load = useCallback(() => {
     setLoading(true);
+    setLoadError(false);
     Promise.all([
       purchasesApi.getAll(),
       // Antes: { limit: 500 } — solo los 500 más nuevos. El SKU de un producto más viejo aparecía como
@@ -67,7 +75,8 @@ export default function AdminPurchases() {
         setProducts(prodRes.data.products || prodRes.data || []);
         setSuppliers(supRes.data || []);
       })
-      .catch(console.error)
+      // Antes: .catch(console.error)
+      .catch((err) => { console.error(err); setLoadError(true); })
       .finally(() => setLoading(false));
   }, []);
 
@@ -216,6 +225,8 @@ export default function AdminPurchases() {
   // confirmación por los productos creados que quedan huérfanos antes de enviar.
   const handleSubmit = (e) => {
     e.preventDefault();
+    // Sin la lista de productos cada SKU se toma como "nuevo producto" y se crearían duplicados
+    if (loadError) return toast.error("No se pudo cargar la lista de productos: tocá Reintentar antes de guardar");
     if (!supplier.trim()) return toast.error("Elegí un proveedor");
     const items = buildItemsOrError();
     if (!items) return;
@@ -360,12 +371,22 @@ export default function AdminPurchases() {
           {!showForm && (
             <button
               onClick={() => setShowForm(true)}
-              className="flex-shrink-0 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700 transition-colors"
+              disabled={loading || loadError}
+              title={loadError ? "No se pudo cargar la lista de productos: tocá Reintentar" : undefined}
+              className="flex-shrink-0 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
             >
               + Nueva Compra
             </button>
           )}
         </div>
+
+        {loadError && (
+          <LoadErrorRetry
+            message="No se pudieron cargar las compras, los productos o los proveedores"
+            detail="Sin la lista de productos no se puede saber qué SKU ya existe: no se deja guardar una compra hasta que cargue."
+            onRetry={load}
+          />
+        )}
 
         {/* Formulario nueva compra */}
         {showForm && (
@@ -596,13 +617,16 @@ export default function AdminPurchases() {
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
             <h2 className="font-bold text-slate-800">Historial de compras</h2>
-            <span className="text-sm text-slate-400">{purchases.length} registros</span>
+            <span className="text-sm text-slate-400">{loadError ? "—" : `${purchases.length} registros`}</span>
           </div>
 
           {loading ? (
             <div className="flex justify-center py-12">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
             </div>
+          ) : loadError ? (
+            // El aviso con Reintentar está arriba; acá no se dice "No hay compras"
+            <p className="py-12 text-center text-sm text-red-600">No se pudo cargar el historial de compras.</p>
           ) : purchases.length === 0 ? (
             <div className="py-12 text-center text-slate-400">
               <p className="text-4xl mb-2">📦</p>

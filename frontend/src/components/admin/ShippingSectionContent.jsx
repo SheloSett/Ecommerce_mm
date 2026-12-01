@@ -3,6 +3,7 @@ import { shippingApi } from "../../services/api";
 import { motoDeliveryText } from "../../utils/shipping";
 import { formatPrice } from "../../utils/formatPrice";
 import toast from "react-hot-toast";
+import LoadErrorRetry from "./LoadErrorRetry";
 
 // Admin → Configuración → Envíos: precios por zona de la moto, hora de corte, días de reparto y qué códigos
 // postales entran en cada zona. El checkout cotiza con esto y createOrder lo vuelve a calcular.
@@ -25,11 +26,26 @@ export default function ShippingSectionContent() {
   const [test, setTest] = useState({ postalCode: "", provinceCode: "B", city: "" });
   const [testResult, setTestResult] = useState(null);
 
-  useEffect(() => {
+  // loadError (01/12/2026): antes un error solo avisaba con un toast y la ruedita quedaba girando para
+  // siempre (config seguía en null). Ahora se muestra "No se pudo cargar — Reintentar".
+  const [loadError, setLoadError] = useState(false);
+
+  const load = () => {
+    setLoadError(false);
     shippingApi.getMotoConfig()
       .then((res) => setConfig(res.data))
-      .catch(() => toast.error("Error al cargar la configuración de envíos"));
-  }, []);
+      // Antes: .catch(() => toast.error("Error al cargar la configuración de envíos"));
+      .catch(() => {
+        setLoadError(true);
+        toast.error("Error al cargar la configuración de envíos", { id: "moto-config-load" });
+      });
+  };
+
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!config && loadError) {
+    return <LoadErrorRetry message="No se pudo cargar la configuración de envíos" onRetry={load} />;
+  }
 
   if (!config) {
     return (

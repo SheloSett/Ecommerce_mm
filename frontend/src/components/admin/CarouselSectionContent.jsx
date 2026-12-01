@@ -6,6 +6,7 @@ import { bannerToggled, bannersChanged } from "../../utils/announcementBanners";
 import { BANNER_THEMES, bannerTheme } from "../../utils/bannerTheme";
 import { BannerRow } from "../AnnouncementBar";
 import toast from "react-hot-toast";
+import LoadErrorRetry from "./LoadErrorRetry";
 
 // ── Constantes para el banner de anuncio ───────────────────────────────────────
 const BG_OPTIONS = [
@@ -203,8 +204,21 @@ export default function CarouselSectionContent() {
   // ── Tab activo dentro de la sección ────────────────────────────────────────
   const [tab, setTab] = useState("slides");
 
+  // Errores de carga (01/12/2026). Antes un error al leer los banners solo hacía console.error y la lista
+  // quedaba vacía ("No hay banners"): al agregar uno y tocar "Guardar banners" se borraban los que ya
+  // estaban. Y si fallaban los slides se veía "No hay slides creados" y el slide nuevo se numeraba como
+  // si fuera el primero. Ahora se muestra "No se pudo cargar — Reintentar" en lugar de la lista.
+  const [slidesError, setSlidesError]   = useState(false);
+  const [bannersError, setBannersError] = useState(false);
+
   useEffect(() => {
     loadSlides();
+    loadBanners();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function loadBanners() {
+    setLoadingBanners(true);
+    setBannersError(false);
     settingsApi.get().then((res) => {
       let loaded = [];
       if (res.data.announcementBanners) {
@@ -223,16 +237,19 @@ export default function CarouselSectionContent() {
       }
       setBanners(loaded);
       setSavedBanners(loaded);
-    }).catch(console.error).finally(() => setLoadingBanners(false));
-  }, []);
+    // Antes: .catch(console.error) — ver bannersError arriba
+    }).catch((err) => { console.error(err); setBannersError(true); }).finally(() => setLoadingBanners(false));
+  }
 
   // ── Slides: funciones ────────────────────────────────────────────────────────
   async function loadSlides() {
     setLoadingSlides(true);
+    setSlidesError(false);
     try {
       const res = await slidesApi.getAll({ all: "true" });
       setSlides(res.data);
-    } catch { toast.error("Error al cargar slides"); }
+    // Antes: catch { toast.error("Error al cargar slides"); } — y abajo decía "No hay slides creados"
+    } catch { toast.error("Error al cargar slides"); setSlidesError(true); }
     finally { setLoadingSlides(false); }
   }
 
@@ -465,13 +482,17 @@ export default function CarouselSectionContent() {
         <>
           <div className="flex items-center justify-between">
             <p className="text-slate-500 text-sm">
-              {slides.length} slide{slides.length !== 1 ? "s" : ""} · se muestran en el carrusel del inicio
+              {/* Antes: siempre "{slides.length} slides" (decía "0 slides" si no se pudieron leer) */}
+              {slidesError ? "Los slides no se pudieron leer" : `${slides.length} slide${slides.length !== 1 ? "s" : ""}`} · se muestran en el carrusel del inicio
             </p>
-            <button onClick={openCreate} className="btn-primary">+ Nuevo slide</button>
+            {/* Sin la lista no se sabe qué número de orden le toca al nuevo: se crea cuando cargue */}
+            <button onClick={openCreate} disabled={slidesError || loadingSlides} className="btn-primary disabled:opacity-50">+ Nuevo slide</button>
           </div>
 
           {loadingSlides ? (
             <div className="text-center py-12 text-slate-400">Cargando...</div>
+          ) : slidesError ? (
+            <LoadErrorRetry message="No se pudieron cargar los slides" onRetry={loadSlides} />
           ) : sorted.length === 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-12 text-center text-slate-400">
               <p className="text-4xl mb-3">🖼️</p>
@@ -572,6 +593,13 @@ export default function CarouselSectionContent() {
 
           {loadingBanners ? (
             <div className="text-center py-12 text-slate-400">Cargando...</div>
+          ) : bannersError ? (
+            // Sin los banners guardados no se muestra la lista ni "Guardar banners": guardar borraría los que hay
+            <LoadErrorRetry
+              message="No se pudieron cargar los banners de anuncio"
+              detail="No se muestra la lista para no guardar encima de los banners que ya están."
+              onRetry={loadBanners}
+            />
           ) : (
             <>
               {banners.length === 0 && (

@@ -14,7 +14,10 @@ import { costoSobrePrecio } from "../../utils/costCheck";
 import { deliveryAddressOf, formatDeliveryDate, shippingAddressLines } from "../../utils/shipping";
 import { priceParts } from "../../utils/productPrice";
 // Descuento por monto (Black Friday): casilla "Aplicar promo" de "Modificar pedido"
-import { useCartPromos } from "../../hooks/useCartPromos";
+// Antes: import { useCartPromos } from "../../hooks/useCartPromos"; (si fallaba, la casilla no aparecía)
+import { useCartPromosState } from "../../hooks/useCartPromos";
+// 01/12/2026: un pedido que falla se avisa con Reintentar en vez de verse como "no hay"
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import { promoAppliesTo, promoForCustomer, promoTierFor, promoBaseAmount } from "../../utils/cartPromo";
 import toast from "react-hot-toast";
 import { photoSizeCss, photoSizeControlsHtml, PHOTO_SIZE_KEYS } from "../../utils/printPhotoSize";
@@ -128,7 +131,12 @@ export default function AdminOrderDetail() {
   // "Aplicar promo" (descuento por monto) mientras se modifica el pedido. Arranca tildada si el pedido
   // ya la tiene. livePromos: las vigentes, para poder agregársela a un pedido que no la tenía.
   const [editPromo, setEditPromo] = useState(false);
-  const livePromos = useCartPromos();
+  // Antes: const livePromos = useCartPromos(); — se leían una vez al entrar y, si fallaban, la casilla no
+  // aparecía (como si no hubiera promo). Ahora se releen al entrar a "Modificar pedido" y un error se ve.
+  const { promos: livePromos, error: promosError, reload: reloadPromos } = useCartPromosState();
+  // Falló la lista de proveedores o la búsqueda de productos para agregar (no es "no hay", 01/12/2026)
+  const [suppliersError, setSuppliersError] = useState(false);
+  const [searchError, setSearchError] = useState(false);
   // Etiqueta de envío abierta: { initial, others, fromOrder } (ver openShippingLabel)
   const [labelModal, setLabelModal] = useState(null);
   const [loadingLabel, setLoadingLabel] = useState(false);
@@ -290,6 +298,11 @@ export default function AdminOrderDetail() {
     }
   };
 
+  const loadSuppliers = () => {
+    setSuppliersError(false);
+    suppliersApi.getAll().then((r) => setSuppliers(r.data || [])).catch(() => setSuppliersError(true));
+  };
+
   const enterEditMode = () => {
     setEditItems((order.items || []).map((i) => ({
       itemId:       i.id,
@@ -325,9 +338,10 @@ export default function AdminOrderDetail() {
     // Mismo orden que se estaba viendo. Se ordena acá y al cambiar el criterio, no en cada render:
     // si no, una fila se movería de lugar mientras se escribe su precio o se elige su proveedor.
     setEditItems((rows) => sortOrderItems(rows, itemSort, editSortOpts));
-    if (suppliers.length === 0) {
-      suppliersApi.getAll().then((r) => setSuppliers(r.data || [])).catch(() => {});
-    }
+    // Antes: .catch(() => {}) — sin aviso; el selector de proveedor quedaba solo con el de cada línea
+    if (suppliers.length === 0) loadSuppliers();
+    // Promos vigentes releídas al entrar a modificar (pueden haber empezado o terminado desde que se abrió)
+    reloadPromos();
     setEditInvoice(!!order.wantsInvoice);
     setEditPromo(!!order.promoRule);
     setEditDiscount({
@@ -411,6 +425,7 @@ export default function AdminOrderDetail() {
 
   const handleProductSearch = useCallback((q) => {
     setProductSearch(q);
+    setSearchError(false);
     clearTimeout(searchTimer.current);
     if (!q.trim()) { setSearchResults([]); return; }
     searchTimer.current = setTimeout(async () => {
@@ -422,7 +437,11 @@ export default function AdminOrderDetail() {
         // así que se traen todas las coincidencias (con un techo), igual que en la venta a mano.
         const res = await productsApi.getAllAdmin({ search: q, limit: 100, excludePaused: true });
         setSearchResults(res.data.products || []);
-      } catch { /* silent */ } finally {
+      } catch {
+        // Antes: /* silent */ — quedaban los resultados de la búsqueda anterior, sin aviso (01/12/2026)
+        setSearchResults([]);
+        setSearchError(true);
+      } finally {
         setSearching(false);
       }
     }, 300);
@@ -1082,6 +1101,11 @@ export default function AdminOrderDetail() {
                   </div>
                 </div>
 
+                {/* 01/12/2026: lista de proveedores que no se pudo leer (antes: sin aviso) */}
+                {suppliersError && (
+                  <LoadErrorRetry compact message="No se pudo cargar la lista de proveedores (cada línea muestra el que ya tenía)" onRetry={loadSuppliers} />
+                )}
+
                 {/* Items editables */}
                 <div className="space-y-2">
                   {editItems.map((item, idx) => (
@@ -1274,6 +1298,9 @@ export default function AdminOrderDetail() {
                       <span className="w-4 h-4 border-2 border-orange-400 border-t-transparent rounded-full animate-spin inline-block" />
                     </div>
                   )}
+                  {searchError && !searching && (
+                    <LoadErrorRetry compact className="mt-1" message="No se pudo buscar el producto" onRetry={() => handleProductSearch(productSearch)} />
+                  )}
                   {searchResults.length > 0 && (
                     <div className="absolute z-20 top-full left-0 right-0 bg-white border border-slate-200 rounded-xl shadow-lg mt-1 overflow-hidden max-h-52 overflow-y-auto">
                       {searchResults.map((p) => (
@@ -1343,6 +1370,11 @@ export default function AdminOrderDetail() {
 
                 {/* Promo por monto (Black Friday): se ve si el pedido ya la tiene (para poder sacarla) o si
                     hay una vigente para este tipo de cliente (para agregarla, ej. una venta por WhatsApp). */}
+                {/* 01/12/2026: si no se pudieron leer las promos vigentes se avisa (antes la casilla no
+                    aparecía en un pedido sin promo, como si no hubiera ninguna vigente) */}
+                {promosError && !order.promoRule && (
+                  <LoadErrorRetry compact className="mt-3" message="No se pudieron leer las promos vigentes" onRetry={reloadPromos} />
+                )}
                 {(order.promoRule || livePromos.some((p) => promoAppliesTo(p, order.customerType))) && (
                   <label className="flex items-start gap-2 mt-3 cursor-pointer select-none">
                     <input

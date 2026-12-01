@@ -1760,10 +1760,12 @@ async function sendPasswordResetEmail(customer, resetUrl, opts = {}) {
 // Se envía desde el cron job cuando el cliente lleva X días sin comprar.
 // Incluye link de desuscripción (opt-out) al pie.
 // ---------------------------------------------------------------------------
+// Devuelve true si salió y false si el SMTP no está configurado; si el envío falla, tira error. Antes
+// devolvía undefined en los dos casos y el cron marcaba como enviado un email que nunca salió (01/12/2026).
 async function sendMayoristaRestockEmail(customer, unsubscribeUrl) {
   try {
     const transporter = createTransporter();
-    if (!transporter) return;
+    if (!transporter) return false;
 
     const storeName = process.env.STORE_NAME || "IGWT Store";
     const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
@@ -1814,6 +1816,7 @@ async function sendMayoristaRestockEmail(customer, unsubscribeUrl) {
       html,
     });
     console.log(`[EMAIL] Restock email enviado a ${customer.email}`);
+    return true;
   } catch (err) {
     console.error("[EMAIL ERROR] sendMayoristaRestockEmail:", err.message);
     throw err;
@@ -1826,10 +1829,11 @@ async function sendMayoristaRestockEmail(customer, unsubscribeUrl) {
 // ---------------------------------------------------------------------------
 // unsubscribeUrl: link para darse de baja de los emails promocionales (ver broadcast.service.js).
 // Antes este email no tenía forma de darse de baja.
+// Devuelve true si salió y false sin SMTP configurado (ver sendMayoristaRestockEmail)
 async function sendMinoristaRecommendationEmail(customer, products, unsubscribeUrl = "") {
   try {
     const transporter = createTransporter();
-    if (!transporter) return;
+    if (!transporter) return false;
 
     const storeName = process.env.STORE_NAME || "IGWT Store";
     const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
@@ -1958,6 +1962,7 @@ async function sendMinoristaRecommendationEmail(customer, products, unsubscribeU
       ...(unsubscribeUrl ? { headers: { "List-Unsubscribe": `<${unsubscribeUrl}>` } } : {}),
     });
     console.log(`[EMAIL] Recomendaciones enviadas a ${customer.email}`);
+    return true;
   } catch (err) {
     console.error("[EMAIL ERROR] sendMinoristaRecommendationEmail:", err.message);
     throw err;

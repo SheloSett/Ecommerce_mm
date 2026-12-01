@@ -33,6 +33,14 @@ export default function ProductDetail() {
   const { id } = useParams();
   const [product, setProduct] = useState(null);
   const [loading, setLoading] = useState(true);
+  // Por qué no hay producto (01/12/2026): "notFound" (el servidor respondió 404) o "error" (cualquier otra
+  // falla: sin conexión, servidor caído). Antes cualquier error mostraba "Producto no encontrado" con
+  // noindex, y Google podía sacar de su índice un producto que existe por una caída de un minuto.
+  const [loadError, setLoadError] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0); // Reintentar
+  // Productos ya contados en las analíticas (vista, Pixel): Reintentar o un cambio de tipo de cliente
+  // vuelven a pedir el producto, y no tienen que contar otra visita.
+  const trackedIds = useRef(new Set());
   const [selectedImage, setSelectedImage] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [selectedTier, setSelectedTier] = useState(null); // tier de descuento seleccionado
@@ -138,6 +146,7 @@ export default function ProductDetail() {
     let cancelled = false;
 
     setLoading(true);
+    setLoadError(null);
     setProduct(null);
     setRelatedProducts([]);
     setSelectedImage(0);
@@ -169,19 +178,23 @@ export default function ProductDetail() {
         }
         setProduct(res.data);
         saveRecent(res.data);
-        // Analíticas: vista de producto + "está mirando <producto>" en el panel En vivo
-        trackProductView(res.data.id);
         setPresenceLabel(`Producto · ${res.data.name}`);
         pingPresence();
-        // Meta Pixel: vio este producto (precio minorista vigente, el mismo del feed del catálogo)
-        pixelViewContent({
-          id: res.data.id,
-          name: res.data.name,
-          price: res.data.priceHidden ? 0 : (res.data.salePrice && res.data.salePrice < res.data.price ? res.data.salePrice : res.data.price),
-          currency: res.data.currency,
-          hasVariants: (res.data.attributes || []).length > 0,
-          category: res.data.categories?.[0]?.name,
-        });
+        // Una vez por producto en esta visita (ver trackedIds). Antes se contaba en cada carga.
+        if (!trackedIds.current.has(res.data.id)) {
+          trackedIds.current.add(res.data.id);
+          // Analíticas: vista de producto + "está mirando <producto>" en el panel En vivo
+          trackProductView(res.data.id);
+          // Meta Pixel: vio este producto (precio minorista vigente, el mismo del feed del catálogo)
+          pixelViewContent({
+            id: res.data.id,
+            name: res.data.name,
+            price: res.data.priceHidden ? 0 : (res.data.salePrice && res.data.salePrice < res.data.price ? res.data.salePrice : res.data.price),
+            currency: res.data.currency,
+            hasVariants: (res.data.attributes || []).length > 0,
+            category: res.data.categories?.[0]?.name,
+          });
+        }
         // Auto-seleccionar la primera variante DISPONIBLE (con stock) — ya ordenada según el admin.
         const variants = res.data.variants || [];
         if (variants.length > 0) {
@@ -231,11 +244,20 @@ export default function ProductDetail() {
         };
         fetchRelated().catch(() => {});
       })
-      .catch((err) => { if (!cancelled) console.error(err); })
+      // Antes: .catch((err) => { if (!cancelled) console.error(err); }) — y la pantalla decía "no encontrado"
+      .catch((err) => {
+        if (cancelled) return;
+        console.error(err);
+        setLoadError(err.response?.status === 404 ? "notFound" : "error");
+      })
       .finally(() => { if (!cancelled) setLoading(false); });
 
     return () => { cancelled = true; };
-  }, [id]);
+  // Antes: [id]. customer?.type (01/12/2026): las variantes que se ven dependen del tipo de cliente
+  // (visibleFor), que ahora se refresca desde el servidor; reloadKey: Reintentar.
+  // visibleFor y no customer?.type: al restaurar la sesión el tipo pasa de undefined a "MINORISTA" y el
+  // producto se pedía dos veces; así solo se vuelve a pedir si cambia lo que se ve (mayorista o no).
+  }, [id, customer?.type === "MAYORISTA", reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const navigate = useNavigate();
   const routerLocation = useLocation(); // para volver acá después del login (utils/returnTo.js)
@@ -398,6 +420,32 @@ export default function ProductDetail() {
     );
   }
 
+  // No se pudo cargar por un error que no es 404 (01/12/2026): no se dice "no encontrado" ni se pide a
+  // Google que lo saque del índice; se ofrece Reintentar.
+  if (!product && loadError === "error") {
+    return (
+      <div className="storefront min-h-screen flex flex-col bg-[#f8f9ff]">
+        <Navbar />
+        <div className="flex-1 flex flex-col items-center justify-center gap-4 px-6 text-center">
+          <span className="material-symbols-outlined text-[72px] text-[#bdcaba]">cloud_off</span>
+          <p className="text-xl font-semibold text-[#0b1c30]">No pudimos cargar el producto</p>
+          <p className="text-sm text-[#565e74]">Revisá tu conexión y probá de nuevo.</p>
+          <button
+            onClick={() => setReloadKey((n) => n + 1)}
+            className="flex items-center gap-2 px-6 py-2.5 bg-[#00873a] text-white font-semibold rounded-[10px] hover:brightness-110 transition-all text-sm"
+          >
+            <span className="material-symbols-outlined text-[18px]">refresh</span>
+            Reintentar
+          </button>
+          <Link to="/catalogo" className="text-sm text-[#006b2c] hover:underline font-medium">
+            Volver al catálogo
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  // Antes: if (!product) — también por cualquier error. Ahora solo con 404 (loadError === "notFound").
   if (!product) {
     return (
       <div className="storefront min-h-screen flex flex-col bg-[#f8f9ff]">

@@ -9,7 +9,11 @@ import toast from "react-hot-toast";
 // Props:
 //  - form / setForm: estado del formulario del producto (usa form.supplierId, form.module, form.shelf)
 //  - suppliers / setSuppliers: lista de proveedores (setSuppliers se usa para refrescar tras crear uno nuevo)
-export default function WarehouseSupplierFields({ form, setForm, suppliers, setSuppliers }) {
+//  - suppliersError / onRetrySuppliers (01/12/2026, opcionales): la lista no se pudo leer. Se avisa con
+//    Reintentar y el proveedor que ya tiene el producto se sigue viendo (antes parecía "Sin proveedor").
+export default function WarehouseSupplierFields({ form, setForm, suppliers, setSuppliers, suppliersError = false, onRetrySuppliers }) {
+  // El proveedor guardado no está en la lista (no se pudo leer): opción propia para no mostrar "Sin proveedor"
+  const missingSupplier = form.supplierId && !suppliers.some((s) => String(s.id) === String(form.supplierId));
   // Mini-formulario inline "Nuevo proveedor" (igual patrón que el de categorías)
   const [showNewSupplier, setShowNewSupplier] = useState(false);
   const [newSupplierName, setNewSupplierName] = useState("");
@@ -53,6 +57,9 @@ export default function WarehouseSupplierFields({ form, setForm, suppliers, setS
               className="input flex-1 bg-white"
             >
               <option value="">Sin proveedor</option>
+              {missingSupplier && (
+                <option value={form.supplierId}>Proveedor #{form.supplierId} (no se pudo leer la lista)</option>
+              )}
               {suppliers.map((s) => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
@@ -100,6 +107,12 @@ export default function WarehouseSupplierFields({ form, setForm, suppliers, setS
               </button>
             </div>
           </div>
+        )}
+        {suppliersError && (
+          <p className="mt-1 text-xs text-red-600" role="alert">
+            No se pudo cargar la lista de proveedores.
+            {onRetrySuppliers && <>{" "}<button type="button" onClick={onRetrySuppliers} className="font-semibold underline">Reintentar</button></>}
+          </p>
         )}
       </div>
 

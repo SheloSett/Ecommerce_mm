@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import AdminLayout from "../../components/AdminLayout";
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import FitText from "../../components/FitText";
 import { ordersApi, gastosApi, getImageUrl } from "../../services/api";
 
@@ -18,22 +19,37 @@ export default function AdminMetrics() {
   const [gastos,   setGastos]   = useState([]);
   const [data,     setData]     = useState(null);
   const [loading,  setLoading]  = useState(true);
+  // loadError (01/12/2026): antes un error solo hacía console.error y quedaban los números del período
+  // anterior debajo de las fechas nuevas (parecía que el período nuevo daba igual). Ahora al pedir se
+  // borran los números, y si falla se muestra "No se pudieron cargar — Reintentar".
+  const [loadError, setLoadError] = useState(false);
+  // reqRef: si se cambian las fechas rápido, solo cuenta la respuesta del último pedido (una vieja que
+  // llega tarde no pisa los números del período elegido)
+  const reqRef = useRef(0);
 
   const fetchAll = useCallback(async () => {
+    const id = ++reqRef.current;
     setLoading(true);
+    setLoadError(false);
+    setStats(null);
+    setGastos([]);
+    setData(null);
     try {
       const [statsRes, gastosRes, metricsRes] = await Promise.all([
         ordersApi.getStats({ dateFrom, dateTo }),
         gastosApi.getAll({ dateFrom, dateTo }),
         ordersApi.getMetrics({ dateFrom, dateTo }),
       ]);
+      if (id !== reqRef.current) return;
       setStats(statsRes.data);
       setGastos(gastosRes.data);
       setData(metricsRes.data);
     } catch (err) {
+      // Antes: solo console.error(err)
       console.error(err);
+      if (id === reqRef.current) setLoadError(true);
     } finally {
-      setLoading(false);
+      if (id === reqRef.current) setLoading(false);
     }
   }, [dateFrom, dateTo]);
 
@@ -100,6 +116,8 @@ export default function AdminMetrics() {
           <div className="flex justify-center py-24">
             <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600" />
           </div>
+        ) : loadError ? (
+          <LoadErrorRetry message="No se pudieron cargar las métricas de este período" onRetry={fetchAll} />
         ) : (
           <>
             {/* ── Resumen financiero ─────────────────────────────────────────── */}

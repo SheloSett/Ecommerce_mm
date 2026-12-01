@@ -1,7 +1,9 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import AdminLayout from "../../components/AdminLayout";
 import { gastosApi, productsApi } from "../../services/api";
 import toast from "react-hot-toast";
+// 01/12/2026: un pedido que falla se avisa con Reintentar en vez de verse como "no hay"
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import { formatPrice } from "../../utils/formatPrice";
 import { localDay, formatDateOnly } from "../../utils/localDate";
 
@@ -63,25 +65,35 @@ export default function AdminCaja() {
   const [rmaVariantId, setRmaVariantId] = useState("");
   const [rmaVariants, setRmaVariants]   = useState([]);
   const [loadingVariants, setLoadingVariants] = useState(false);
+  // Falló la lectura de las variantes del producto elegido (no es "no tiene variantes", 01/12/2026)
+  const [rmaVariantsError, setRmaVariantsError] = useState(false);
+  // Número de lectura: si se cambia de producto rápido, las variantes del anterior no pisan a las nuevas
+  const rmaVariantsSeq = useRef(0);
+  // Fallaron los productos del RMA / la lista de gastos (no es "no hay")
+  const [productsError, setProductsError] = useState(false);
+  const [gastosError, setGastosError] = useState(false);
   // Cantidad para RMA (afecta el monto: costo × qty)
   const [rmaQty, setRmaQty] = useState(1);
 
   const fetchGastos = async () => {
     setLoading(true);
+    setGastosError(false);
     try {
       const res = await gastosApi.getAll();
       setGastos(res.data);
     } catch {
       toast.error("Error al cargar gastos");
+      // Antes solo el aviso: se veía "No hay gastos registrados" y el total en $ 0 (01/12/2026)
+      setGastosError(true);
     } finally {
       setLoading(false);
     }
   };
 
-  // Cargar productos al cambiar a RMA
-  useEffect(() => {
-    if (subtype !== "RMA" || products.length > 0) return;
+  // Productos del RMA (solo los que tienen costo cargado)
+  const loadRmaProducts = () => {
     setLoadingProds(true);
+    setProductsError(false);
     // Antes: { limit: 500 } — solo los 500 productos más nuevos; uno más viejo no se podía devolver.
     // all=true trae el catálogo completo (sin excludePaused: un producto pausado también se puede devolver).
     productsApi.getAllAdmin({ all: true })
@@ -90,27 +102,57 @@ export default function AdminCaja() {
         const withCost = (res.data.products || res.data).filter((p) => p.cost > 0);
         setProducts(withCost);
       })
-      .catch(() => toast.error("Error al cargar productos"))
+      .catch(() => {
+        toast.error("Error al cargar productos");
+        setProductsError(true);
+      })
       .finally(() => setLoadingProds(false));
-  }, [subtype, products.length]);
+  };
+
+  // Cargar productos al cambiar a RMA. 01/12/2026: cada vez que se abre el RMA, no solo la primera
+  // (antes: if (subtype !== "RMA" || products.length > 0) return;). El monto del RMA sale del costo del
+  // producto, y con la página abierta desde antes se calculaba con un costo viejo.
+  useEffect(() => {
+    if (subtype !== "RMA") return;
+    loadRmaProducts();
+  }, [subtype]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Variantes activas del producto del RMA
+  const loadRmaVariants = async (id) => {
+    const seq = ++rmaVariantsSeq.current;
+    setLoadingVariants(true);
+    setRmaVariantsError(false);
+    try {
+      const res = await productsApi.getById(id);
+      if (seq !== rmaVariantsSeq.current) return;
+      setRmaVariants(res.data.variants || []);
+    } catch {
+      if (seq !== rmaVariantsSeq.current) return;
+      // Antes: setRmaVariants([]) — "no tiene variantes": el selector desaparecía, la pantalla dejaba
+      // guardar y el servidor respondía "Elegí la variante de X que se devuelve" (01/12/2026).
+      setRmaVariants([]);
+      setRmaVariantsError(true);
+    } finally {
+      if (seq === rmaVariantsSeq.current) setLoadingVariants(false);
+    }
+  };
 
   // Al seleccionar un producto en RMA, auto-rellenar el monto y cargar variantes si tiene
   const handleRmaProduct = async (id) => {
     setRmaProductId(id);
     setRmaVariantId("");
     setRmaVariants([]);
+    setRmaVariantsError(false);
+    rmaVariantsSeq.current += 1; // descarta una lectura de variantes en curso del producto anterior
+    setLoadingVariants(false);
     const product = products.find((p) => String(p.id) === String(id));
     if (product) {
       // El monto sale del costo del producto → la moneda del gasto es la del producto, no se elige a mano.
       // (Si tiene variantes, al elegir la variante se recalcula con el costo de la variante.)
       setForm((f) => ({ ...f, amount: String(unitCost(product, null) * rmaQty), currency: product.currency || "ARS" }));
       if ((product._count?.variants ?? 0) > 0) {
-        setLoadingVariants(true);
-        try {
-          const res = await productsApi.getById(id);
-          setRmaVariants(res.data.variants || []);
-        } catch { setRmaVariants([]); }
-        finally { setLoadingVariants(false); }
+        // Antes: try { getById } catch { setRmaVariants([]); } — ver loadRmaVariants
+        await loadRmaVariants(id);
       }
     }
   };
@@ -146,6 +188,14 @@ export default function AdminCaja() {
     e.preventDefault();
     if (subtype === "RMA") {
       if (!rmaProductId) { toast.error("Seleccioná un producto"); return; }
+      // Producto con variantes cuyas variantes no se leyeron (todavía, o falló): no se sabe cuál elegir.
+      // Antes pasaba la validación (rmaVariants vacío) y el servidor respondía "Elegí la variante…" (01/12/2026).
+      const conVariantes = (products.find((p) => String(p.id) === String(rmaProductId))?._count?.variants ?? 0) > 0;
+      if (conVariantes && loadingVariants) { toast.error("Esperá que carguen las variantes"); return; }
+      if (conVariantes && rmaVariantsError) {
+        toast.error("No se pudieron cargar las variantes de este producto: tocá «Reintentar» y elegí la devuelta");
+        return;
+      }
       if (rmaVariants.length > 0 && !rmaVariantId) { toast.error("Seleccioná la variante devuelta"); return; }
       if (!form.amount)  { toast.error("El monto es requerido"); return; }
     } else {
@@ -188,6 +238,7 @@ export default function AdminCaja() {
       setRmaSearch("");
       setRmaVariantId("");
       setRmaVariants([]);
+      setRmaVariantsError(false);
       setRmaQty(1);
       fetchGastos();
     } catch (err) {
@@ -341,7 +392,12 @@ export default function AdminCaja() {
                       Costo unitario: {formatPrice(unitCost(rmaProduct, rmaVariants.find((v) => String(v.id) === String(rmaVariantId))), rmaProduct.currency)}
                     </p>
                   )}
-                  {!rmaProduct && rmaSearch.trim() && (
+                  {/* 01/12/2026: si los productos no se pudieron leer se avisa (antes: "Ningún producto con costo
+                      cargado coincide" o el buscador vacío, como si no hubiera) */}
+                  {productsError && !loadingProds && (
+                    <LoadErrorRetry compact message="No se pudieron cargar los productos" onRetry={loadRmaProducts} />
+                  )}
+                  {!rmaProduct && rmaSearch.trim() && !productsError && (
                     <div className="border border-slate-200 rounded-lg bg-white max-h-64 overflow-y-auto">
                       <div className="sticky top-0 bg-slate-50 border-b border-slate-200 px-3 py-1 text-[11px] text-slate-500">
                         {rmaMatches.length === 0
@@ -365,6 +421,14 @@ export default function AdminCaja() {
                     </div>
                   )}
                 </div>
+                {/* Variantes: leyéndose, o que no se pudieron leer (01/12/2026: antes en los dos casos no se
+                    veía nada y se podía guardar sin variante) */}
+                {rmaProduct && loadingVariants && rmaVariants.length === 0 && (
+                  <p className="text-xs text-slate-400">Cargando variantes...</p>
+                )}
+                {rmaProduct && rmaVariantsError && !loadingVariants && (
+                  <LoadErrorRetry compact message="No se pudieron cargar las variantes de este producto" onRetry={() => loadRmaVariants(rmaProductId)} />
+                )}
                 {/* Variante — aparece solo si el producto tiene variantes */}
                 {rmaVariants.length > 0 && (
                   <div className="flex flex-col gap-1">
@@ -443,9 +507,10 @@ export default function AdminCaja() {
           <div>
             <p className="text-sm text-slate-500 font-medium">{activeTab.label}</p>
             <p className={`text-3xl font-extrabold ${tab === "NEGOCIO" ? "text-blue-700" : "text-purple-700"}`}>
-              {formatPrice(totalArs)}
+              {/* Sin la lista no hay total (antes: $ 0, 01/12/2026) */}
+              {gastosError ? "—" : formatPrice(totalArs)}
             </p>
-            {totalUsd > 0 && (
+            {!gastosError && totalUsd > 0 && (
               <p className={`text-xl font-extrabold ${tab === "NEGOCIO" ? "text-blue-700" : "text-purple-700"}`}>
                 {formatPrice(totalUsd, "USD")}
               </p>
@@ -460,6 +525,9 @@ export default function AdminCaja() {
             <div className="p-8 flex justify-center">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
             </div>
+          ) : gastosError ? (
+            // 01/12/2026: antes un error caía en "No hay gastos registrados"
+            <div className="p-4"><LoadErrorRetry message="No se pudieron cargar los gastos" onRetry={fetchGastos} /></div>
           ) : filtered.length === 0 ? (
             <div className="p-10 text-center text-slate-400">
               <p className="text-4xl mb-2">📭</p>

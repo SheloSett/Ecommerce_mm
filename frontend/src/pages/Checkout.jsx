@@ -13,7 +13,9 @@ import { formatPrice as formatPriceWithCurrency } from "../utils/formatPrice";
 // Fotos de producto al tamaño justo y con carga diferida (ver components/ProductImage.jsx)
 import ProductImage from "../components/ProductImage";
 // Descuento por monto (Black Friday): el descuento y el "Sumá $X y llevás 10% off"
-import { useCartPromos } from "../hooks/useCartPromos";
+// Antes: import { useCartPromos } — ahora con el estado: el checkout las pide de nuevo al entrar y avisa si
+// no se pudieron leer (01/12/2026)
+import { useCartPromosState } from "../hooks/useCartPromos";
 import { cartPromoSummary, promoLinesFromCart } from "../utils/cartPromo";
 import CartPromoNotice from "../components/CartPromoNotice";
 import { PROVINCES, formatDeliveryDate, motoDeliveryText, shippingAddressLines } from "../utils/shipping";
@@ -44,8 +46,10 @@ function IconTransfer() {
 
 export default function Checkout() {
   // totalPrice removido: el subtotal ahora siempre se calcula directamente desde items.price
-  const { items, /* totalPrice, */ clearCart } = useCart();
-  const { customer } = useCustomerAuth();
+  // Antes: const { items, /* totalPrice, */ clearCart } = useCart();
+  // loaded/loadError/reload (01/12/2026): un carrito que no se pudo cargar no se muestra como "vacío"
+  const { items, /* totalPrice, */ clearCart, loaded: cartLoaded, loadError: cartLoadError, reload: reloadCart } = useCart();
+  const { customer, loadingCustomer } = useCustomerAuth();
   const { mayoristaMinimoCompra } = useSiteConfig();
   const navigate = useNavigate();
 
@@ -109,6 +113,15 @@ export default function Checkout() {
   const [paymentMethod, setPaymentMethod] = useState(
     isMayorista ? "COTIZACION" : "MERCADOPAGO"
   );
+  // El tipo de cliente ahora se refresca desde el servidor (CustomerAuthContext, 01/12/2026): si cambió con
+  // el checkout abierto, el método de pago vuelve al que corresponde al tipo nuevo. Antes el estado quedaba
+  // con el del tipo con el que se abrió la página (un ex mayorista podía mandar COTIZACION).
+  const prevIsMayorista = useRef(isMayorista);
+  useEffect(() => {
+    if (prevIsMayorista.current === isMayorista) return;
+    prevIsMayorista.current = isMayorista;
+    setPaymentMethod(isMayorista ? "COTIZACION" : "MERCADOPAGO");
+  }, [isMayorista]);
 
   // Método de envío: "RETIRO" = retirar en el local, "ENVIO" = acordar por WhatsApp,
   // "CORREO_ARGENTINO" = a domicilio por correo (todo el país), "MOTO" = en el día o al siguiente (CABA y GBA)
@@ -155,7 +168,11 @@ export default function Checkout() {
   // promo sobre los pesos, después el cupón sobre lo que quedó. Acá solo se MUESTRA: el total que se
   // cobra lo calcula el servidor al crear el pedido.
   // Antes: cartPromoSummary(useCartPromos(), subtotalArs, ...). Ahora con las líneas (promos de algunos productos).
-  const promoInfo     = cartPromoSummary(useCartPromos(), promoLinesFromCart(items), isMayorista ? "MAYORISTA" : "MINORISTA");
+  // Antes: cartPromoSummary(useCartPromos(), ...) con lo guardado hasta 5 minutos, y si el pedido había
+  // fallado, guardado como "no hay promos": el total se mostraba sin el descuento sin ningún aviso. Ahora se
+  // piden de nuevo al entrar al checkout (fresh) y, si fallan, se avisa con Reintentar (01/12/2026).
+  const { promos, error: promosError, loading: promosLoading, reload: reloadPromos } = useCartPromosState({ fresh: true });
+  const promoInfo     = cartPromoSummary(promos, promoLinesFromCart(items), isMayorista ? "MAYORISTA" : "MINORISTA");
   const promoDiscount = promoInfo.discount;
   const despuesPromo  = Math.max(0, subtotalArs - promoDiscount);
 
@@ -393,10 +410,16 @@ export default function Checkout() {
         setSuccessOrder(order);
       }
     } catch (err) {
-      const msg = err.response?.data?.error || "Error al procesar el pedido";
+      const status = err.response?.status;
+      // 503 (01/12/2026): el servidor no pudo leer las promociones vigentes y no crea el pedido (antes lo
+      // cobraba sin la promo). Se avisa y se vuelven a pedir las promos para que el resumen quede al día.
+      // Antes: const msg = err.response?.data?.error || "Error al procesar el pedido";
+      const msg = err.response?.data?.error
+        || (status === 503 ? "No pudimos verificar las promociones vigentes. Probá de nuevo en un momento." : "Error al procesar el pedido");
       toast.error(msg);
+      if (status === 503) reloadPromos();
       // 409: cambió el precio del envío mientras compraba. Se vuelve a cotizar para mostrarle el nuevo.
-      if (err.response?.status === 409) setMotoQuoteRetry((n) => n + 1);
+      if (status === 409) setMotoQuoteRetry((n) => n + 1);
     } finally {
       setLoading(false);
       submittingRef.current = false;
@@ -558,6 +581,41 @@ export default function Checkout() {
             </div>
           </div>
         </main>
+        <Footer />
+      </div>
+    );
+  }
+
+  // ── Carrito que todavía no llegó, o que no se pudo cargar (01/12/2026) ─────────
+  // Antes caían los dos en "Tu carrito está vacío" (abajo): un error de red reemplazaba el formulario por
+  // ese cartel y el cliente creía que había perdido lo que eligió.
+  if (items.length === 0 && (loadingCustomer || !cartLoaded)) {
+    return (
+      <div className="storefront min-h-screen flex flex-col bg-[#f8f9ff]">
+        <Navbar />
+        <div className="flex-1 flex items-center justify-center py-32" aria-busy="true">
+          <div className="w-8 h-8 border-4 border-[#00873a] border-t-transparent rounded-full animate-spin" />
+        </div>
+        <Footer />
+      </div>
+    );
+  }
+  if (items.length === 0 && cartLoadError) {
+    return (
+      <div className="storefront min-h-screen flex flex-col bg-[#f8f9ff]">
+        <Navbar />
+        <div className="flex-1 flex flex-col items-center justify-center py-32 px-6 text-center">
+          <span className="material-symbols-outlined text-[80px] text-[#bdcaba] mb-6">cloud_off</span>
+          <p className="text-2xl font-bold text-[#0b1c30] mb-2">No pudimos cargar tu carrito</p>
+          <p className="text-[#565e74] mb-8">Revisá tu conexión y probá de nuevo. Tus productos no se perdieron.</p>
+          <button
+            onClick={reloadCart}
+            className="flex items-center gap-2 px-8 py-3 bg-[#00873a] text-white font-bold rounded-[10px] hover:brightness-110 transition-all"
+          >
+            <span className="material-symbols-outlined text-[20px]">refresh</span>
+            Reintentar
+          </button>
+        </div>
         <Footer />
       </div>
     );
@@ -1301,6 +1359,36 @@ export default function Checkout() {
                       </div>
                     )}
                     <CartPromoNotice summary={promoInfo} />
+                    {/* No se pudieron leer las promos vigentes (01/12/2026). Antes no se avisaba y el total
+                        se mostraba sin el descuento como si no hubiera ninguna promo. */}
+                    {promosError && (
+                      <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                        <span className="material-symbols-outlined text-[16px] flex-shrink-0 mt-0.5">sell</span>
+                        <span>
+                          No pudimos verificar las promociones vigentes: el total puede no incluir algún descuento.{" "}
+                          <button
+                            type="button"
+                            onClick={reloadPromos}
+                            disabled={promosLoading}
+                            className="font-semibold underline underline-offset-2 disabled:opacity-60"
+                          >
+                            {promosLoading ? "Verificando…" : "Reintentar"}
+                          </button>
+                        </span>
+                      </div>
+                    )}
+                    {/* Hay productos pero el último pedido del carrito falló: puede estar desactualizado */}
+                    {cartLoadError && (
+                      <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                        <span className="material-symbols-outlined text-[16px] flex-shrink-0 mt-0.5">cloud_off</span>
+                        <span>
+                          No pudimos actualizar tu carrito: puede que algún precio o stock haya cambiado.{" "}
+                          <button type="button" onClick={reloadCart} className="font-semibold underline underline-offset-2">
+                            Reintentar
+                          </button>
+                        </span>
+                      </div>
+                    )}
 
                     {(couponDiscount > 0 || couponDiscountUsd > 0) && (
                       <div className="flex justify-between items-start text-sm text-[#006b2c] font-semibold">

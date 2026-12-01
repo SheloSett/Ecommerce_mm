@@ -28,6 +28,7 @@ const ALLOWED = {
   ],
   [path.join("routes", "cart.routes.js")]: [
     "stock:          product.stock,",   // respuesta del carrito (lo que hay para mostrar), no una escritura
+    "stock:          variant.stock,",   // ídem, el de la variante de la línea (01/12/2026)
   ],
   // El publicador (01/12/2026) crea el producto de la web desde la ficha: nace con su stock inicial, igual que
   // createProduct, y queda en el historial con recordInitial.

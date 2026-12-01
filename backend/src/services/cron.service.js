@@ -111,16 +111,22 @@ async function runMayoristaRestock() {
       const token = buildUnsubscribeToken(customer.id);
       const unsubscribeUrl = `${process.env.FRONTEND_URL}/unsubscribe/restock?token=${token}&id=${customer.id}`;
 
-      await sendMayoristaRestockEmail(customer, unsubscribeUrl).catch((e) =>
-        console.error(`[CRON] Error enviando restock email a customer ${customer.id}:`, e.message)
-      );
+      // Antes: el error se tragaba y el contador avanzaba igual: con el SMTP caído (o sin configurar) la
+      // secuencia de recordatorios seguía sin que el cliente recibiera nada (01/12/2026). Ahora, si no
+      // salió y tampoco va por WhatsApp, no se cuenta y se reintenta en la próxima pasada (como
+      // cartReminder.service).
+      const emailOk = await sendMayoristaRestockEmail(customer, unsubscribeUrl).catch((e) => {
+        console.error(`[CRON] Error enviando restock email a customer ${customer.id}:`, e.message);
+        return false;
+      });
+      if (!emailOk && !(wa?.restock && customer.phone)) continue;
 
       await prisma.customer.update({
         where: { id: customer.id },
         data: { restockEmailCount: count + 1, restockEmailSentAt: now },
       });
 
-      console.log(`[CRON] Restock email #${count + 1} enviado a ${customer.email}`);
+      console.log(`[CRON] Restock #${count + 1} a ${customer.email}${emailOk ? "" : " (solo WhatsApp: el email no salió)"}`);
 
       if (wa?.restock && customer.phone) {
         waMessages.push({
@@ -239,9 +245,13 @@ async function runMinoristaRecommendations() {
 
       if (products.length === 0) continue;
 
-      await sendMinoristaRecommendationEmail(customer, products, unsubscribeUrls(customer.id).page).catch((e) =>
-        console.error(`[CRON] Error enviando recomendaciones a customer ${customer.id}:`, e.message)
-      );
+      // Antes: el error se tragaba y se guardaba lastRecommendationEmail igual (01/12/2026). Ahora, si no
+      // salió, no se marca y se reintenta en la próxima pasada.
+      const recOk = await sendMinoristaRecommendationEmail(customer, products, unsubscribeUrls(customer.id).page).catch((e) => {
+        console.error(`[CRON] Error enviando recomendaciones a customer ${customer.id}:`, e.message);
+        return false;
+      });
+      if (!recOk) continue;
 
       await prisma.customer.update({
         where: { id: customer.id },

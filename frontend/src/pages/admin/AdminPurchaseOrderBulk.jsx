@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import PurchaseRoutePanel, { orderGroupsByRoute, stopPrefix, stopWalk, routeSummaryHtml, useCostVisibility } from "../../components/admin/PurchaseRoutePanel";
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import { ordersApi, getImageUrl } from "../../services/api";
 import toast from "react-hot-toast";
 import { formatPrice } from "../../utils/formatPrice";
@@ -61,17 +62,42 @@ export default function AdminPurchaseOrderBulk() {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(() => new Set()); // claves de línea consolidada tildadas
+  // failedIds (01/12/2026): pedidos que no se pudieron leer. Antes se descartaban con un toast pasajero
+  // ("Algunas órdenes no se pudieron cargar", sin decir cuáles) y la hoja se imprimía con menos unidades
+  // de las que había que comprar. Ahora quedan en un aviso fijo con Reintentar y no se deja imprimir
+  // hasta que estén todos. Solo fallas de red o del servidor: los borrados (404) van en missingIds.
+  const [failedIds, setFailedIds] = useState([]);
+  // missingIds (01/12/2026): pedidos del ?ids= que el servidor dice que no existen (404, se borraron).
+  // Antes caían en failedIds y la impresión quedaba trabada para siempre (Reintentar nunca los trae).
+  // Ahora se listan aparte ("#12 ya no existe"), no traban la impresión y no entran en la hoja.
+  const [missingIds, setMissingIds] = useState([]);
+  const [retrying, setRetrying] = useState(false);
+
+  // Pide cada pedido por separado: { ok: [pedidos leídos], failed: [ids que fallaron (red / 5xx)],
+  // missing: [ids que no existen (404)] }
+  // Antes: .catch(() => null) y { ok, failed } — un 404 contaba como falla
+  const fetchOrders = (idsToLoad) =>
+    Promise.all(idsToLoad.map((id) => ordersApi.getById(id)
+      .then((r) => ({ order: r.data }))
+      .catch((e) => ({ missing: e.response?.status === 404 }))))
+      .then((results) => ({
+        ok: results.filter((r) => r.order).map((r) => r.order),
+        failed: idsToLoad.filter((_, i) => !results[i].order && !results[i].missing),
+        missing: idsToLoad.filter((_, i) => results[i].missing),
+      }));
 
   useEffect(() => {
     let alive = true;
     if (ids.length === 0) { setLoading(false); return; }
     setLoading(true);
-    Promise.all(ids.map((id) => ordersApi.getById(id).then((r) => r.data).catch(() => null)))
-      .then((results) => {
+    // Antes: Promise.all(ids.map(... .catch(() => null))) y `if (ok.length < ids.length) toast.error(...)`
+    fetchOrders(ids)
+      .then(({ ok, failed, missing }) => {
         if (!alive) return;
-        const ok = results.filter(Boolean);
         setOrders(ok);
-        if (ok.length < ids.length) toast.error("Algunas órdenes no se pudieron cargar");
+        setFailedIds(failed);
+        setMissingIds(missing);
+        if (failed.length) toast.error(`No se pudieron cargar los pedidos ${failed.map((id) => `#${id}`).join(", ")}`);
         // Por defecto todas las líneas seleccionadas
         const keys = new Set();
         for (const o of ok) for (const it of (o.items || [])) keys.add(mergeKey(it));
@@ -79,7 +105,54 @@ export default function AdminPurchaseOrderBulk() {
       })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [ids]);
+  }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Reintentar solo los que fallaron y sumarlos a los que ya están (en el orden de la URL). Sus líneas
+  // nuevas entran tildadas; las que ya estaban en pantalla quedan como el usuario las dejó.
+  const retryFailed = () => {
+    if (failedIds.length === 0 || retrying) return;
+    setRetrying(true);
+    const prevKeys = new Set(orders.flatMap((o) => (o.items || []).map(mergeKey)));
+    fetchOrders(failedIds)
+      .then(({ ok, failed, missing }) => {
+        setOrders((prev) => {
+          const byId = new Map([...prev, ...ok].map((o) => [o.id, o]));
+          return ids.map((id) => byId.get(id)).filter(Boolean);
+        });
+        setSelected((prev) => {
+          const n = new Set(prev);
+          for (const o of ok) for (const it of (o.items || [])) { const k = mergeKey(it); if (!prevKeys.has(k)) n.add(k); }
+          return n;
+        });
+        setFailedIds(failed);
+        // Los que al reintentar resultan borrados pasan al aviso de "ya no existe" (no traban)
+        if (missing.length) setMissingIds((prev) => ids.filter((id) => prev.includes(id) || missing.includes(id)));
+        if (failed.length) toast.error(`Siguen sin cargar: ${failed.map((id) => `#${id}`).join(", ")}`);
+        // Antes: else toast.success("Ya están todos los pedidos")
+        else toast.success(missing.length ? "Ya están todos los pedidos que existen" : "Ya están todos los pedidos");
+      })
+      .finally(() => setRetrying(false));
+  };
+
+  // Aviso fijo con los pedidos que faltan (arriba de todo, y en lugar de la pantalla si no cargó ninguno)
+  const failedBanner = failedIds.length > 0 && (
+    <LoadErrorRetry
+      message={`No se pudieron cargar ${failedIds.length === 1 ? "el pedido" : "los pedidos"} ${failedIds.map((id) => `#${id}`).join(", ")}`}
+      detail={retrying
+        ? "Reintentando…"
+        : "Sus productos no están sumados abajo: no se puede imprimir la orden combinada hasta que carguen (si no, salen menos unidades de las que hay que comprar)."}
+      onRetry={retrying ? undefined : retryFailed}
+    />
+  );
+  // Aviso (no traba) de los pedidos borrados: se listan para que se sepa que no están en la hoja
+  const missingBanner = missingIds.length > 0 && (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800" role="status">
+      <p className="font-semibold">
+        {missingIds.map((id) => `#${id}`).join(", ")} ya no {missingIds.length === 1 ? "existe" : "existen"}
+      </p>
+      <p className="mt-0.5 text-xs text-amber-700">Se borraron: sus productos no están sumados abajo ni salen en la hoja impresa.</p>
+    </div>
+  );
 
   // Consolidar: por proveedor → por producto/variante (sumando cantidades y anotando de qué pedidos viene).
   const groups = useMemo(() => {
@@ -156,6 +229,11 @@ export default function AdminPurchaseOrderBulk() {
   // ── Impresión (consolidada, agrupada por proveedor) ──────────────────────────
   const handlePrint = () => {
     if (selectedCount === 0) return;
+    // Con pedidos sin cargar la hoja saldría con menos unidades (ver failedIds)
+    if (failedIds.length > 0) {
+      toast.error(`Faltan cargar los pedidos ${failedIds.map((id) => `#${id}`).join(", ")}: tocá Reintentar`);
+      return;
+    }
     // En el orden elegido (alfabético o recorrido). Antes: const printGroups = groups
     const printGroups = orderedGroups
       .map((g) => ({ ...g, lines: g.lines.filter((l) => selected.has(l.key)) }))
@@ -304,10 +382,27 @@ export default function AdminPurchaseOrderBulk() {
     );
   }
 
+  // Antes: si fallaban todos, decía "No hay órdenes para combinar"
+  if (orders.length === 0 && failedIds.length > 0) {
+    return (
+      <AdminLayout>
+        <div className="max-w-4xl mx-auto px-4 py-6 space-y-4">
+          {failedBanner}
+          {missingBanner}
+          <button onClick={() => navigate("/admin/ordenes")} className="text-blue-600 hover:underline text-sm">
+            ← Volver a pedidos
+          </button>
+        </div>
+      </AdminLayout>
+    );
+  }
+
   if (orders.length === 0) {
     return (
       <AdminLayout>
         <div className="text-center py-32 text-slate-400">
+          {/* 01/12/2026: si estaban todos borrados, dice cuáles */}
+          {missingBanner && <div className="max-w-xl mx-auto px-4 mb-6 text-left">{missingBanner}</div>}
           <p className="text-lg">No hay órdenes para combinar</p>
           <button onClick={() => navigate("/admin/ordenes")} className="mt-4 text-blue-600 hover:underline text-sm">
             ← Volver a pedidos
@@ -340,9 +435,11 @@ export default function AdminPurchaseOrderBulk() {
               </p>
             </div>
           </div>
+          {/* Antes: disabled={selectedCount === 0} — ahora también mientras falte algún pedido */}
           <button
             onClick={handlePrint}
-            disabled={selectedCount === 0}
+            disabled={selectedCount === 0 || failedIds.length > 0}
+            title={failedIds.length > 0 ? "Faltan cargar pedidos: tocá Reintentar en el aviso rojo" : undefined}
             className="flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl transition-colors"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -351,6 +448,9 @@ export default function AdminPurchaseOrderBulk() {
             Imprimir OC combinada
           </button>
         </div>
+
+        {failedBanner}
+        {missingBanner}
 
         {/* Toolbar */}
         <div className="flex items-center justify-between gap-3 flex-wrap bg-white dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-3">

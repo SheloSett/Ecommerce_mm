@@ -290,107 +290,107 @@ async function createPreference(req, res) {
   }
 }
 
-// Pasa el pedido a APPROVED solo si todavía no lo estaba, en UNA operación de la base. El aviso de MP
-// (webhook) y la consulta desde la pantalla de resultado pueden llegar a la vez, y MP a veces manda
-// el mismo aviso dos veces: antes cada uno leía "pendiente" por su lado, los dos aprobaban y el
-// stock se descontaba dos o tres veces. Devuelve true solo para el que lo aprobó, que es el único
-// que después corre applyMpApproval.
-async function claimApproval(orderId, paymentId, mpStatus) {
-  const { count } = await prisma.order.updateMany({
-    where: { id: orderId, status: { not: "APPROVED" } },
-    data:  { status: "APPROVED", mpPaymentId: String(paymentId), mpStatus },
-  });
-  return count === 1;
-}
+// Aprueba un pago de MP: pasa el pedido a APPROVED, descuenta su stock y registra el cupón, TODO en una
+// sola transacción: o pasan las tres cosas o ninguna (01/12/2026).
+// Antes eran dos pasos: claimApproval marcaba APPROVED aparte y después applyMpApproval descontaba el
+// stock en otra transacción. Si esa segunda fallaba (un candado de una compra grande, un reinicio por
+// deploy en el medio), el pedido quedaba "Abonado" con el stock sin descontar PARA SIEMPRE: el aviso
+// repetido de MP, la pantalla de resultado y el "Abonado" del panel lo veían ya aprobado y no hacían
+// nada (se podía sobrevender, el cupón no se contaba y no salía ningún aviso).
+// Sigue siendo el que "reclama" la aprobación: el aviso de MP (webhook) y la consulta de la pantalla de
+// resultado pueden llegar a la vez y MP a veces manda el mismo aviso dos veces; con la condición
+// status != APPROVED solo uno gana. Devuelve true solo para ese, que después corre afterMpApproval.
+async function approveMpPayment(orderId, paymentId, mpStatus) {
+  const order = await prisma.order.findUnique({ where: { id: orderId }, include: { items: true } });
+  if (!order) return false;
+  const ref = { type: "order", id: orderId };
 
-// Todo lo que pasa cuando MP aprueba un pago: descontar stock, registrar el cupón, limpiar el carrito,
-// avisar a Meta y mandar los emails. Lo usan el webhook y la consulta de la pantalla de resultado,
-// siempre después de ganar claimApproval. Antes cada camino tenía su copia y la de la pantalla de
-// resultado no registraba el cupón ni mandaba los emails.
-async function applyMpApproval(orderId, paymentId) {
-  const order = await prisma.order.findUnique({
-    where: { id: orderId },
-    include: { items: { include: { product: true } }, coupon: true },
-  });
-  if (!order) return;
+  return stockService.transaction(async (tx) => {
+    const { count } = await tx.order.updateMany({
+      where: { id: orderId, status: { not: "APPROVED" } },
+      data:  { status: "APPROVED", mpPaymentId: String(paymentId), mpStatus },
+    });
+    if (count !== 1) return false;
 
-  // stockDeducted: la orden ya tiene el stock descontado por otro camino — una venta manual
-  // (descuenta al registrarse) o una cotización vieja, de cuando reservaban stock al crearse.
-  // Sin este chequeo se descontaba dos veces. Una cotización de ahora llega con esto en false:
-  // no reserva nada, así que su stock sale acá, al confirmarse el pago.
-  if (order.stockDeducted) {
-    console.log(`[MP] Orden #${orderId}: el stock ya estaba descontado, no se toca`);
-  } else {
+    // stockDeducted: la orden ya tiene el stock descontado por otro camino — una venta manual
+    // (descuenta al registrarse) o una cotización vieja, de cuando reservaban stock al crearse.
+    // Sin este chequeo se descontaba dos veces. Una cotización de ahora llega con esto en false:
+    // no reserva nada, así que su stock sale acá, al confirmarse el pago.
     // El descuento se reclama con stockDeducted en UNA operación con condición, igual que el "Abonado"
-    // del panel (updateOrderStatus), y va en la misma transacción que todos los movimientos. Antes se
-    // decidía con la lectura de arriba y la marca se ponía al final: si el admin marcaba el pedido
-    // abonado justo cuando llegaba el pago, los dos descontaban.
-    // Cada línea pasa por el servicio de stock: no baja de 0, no toca los ilimitados y queda en el
-    // historial con el número de pedido. Siempre en el mismo orden, y la publicación se decide al final.
-    const ref = { type: "order", id: orderId };
-    const claimed = await stockService.transaction(async (tx) => {
-      const { count } = await tx.order.updateMany({ where: { id: orderId, stockDeducted: false }, data: { stockDeducted: true } });
-      if (count !== 1) return false;
-
+    // del panel (updateOrderStatus): si el admin marcaba el pedido abonado justo cuando llegaba el
+    // pago, antes los dos descontaban.
+    const { count: stockClaim } = await tx.order.updateMany({ where: { id: orderId, stockDeducted: false }, data: { stockDeducted: true } });
+    if (stockClaim === 1) {
+      // Cada línea pasa por el servicio de stock: no baja de 0, no toca los ilimitados y queda en el
+      // historial con el número de pedido. Siempre en el mismo orden, y la publicación se decide al final.
       const touched = new Set();
       for (const item of sortUnits(order.items)) {
         // Ítems libres (productId null): no existen en el catálogo, no hay stock que descontar.
         if (!item.productId) continue;
-        // FIX variantes: si el ítem tiene variante, el stock vive en la VARIANTE, no en el
-        // producto base. Antes este loop descontaba siempre del producto base, así que en
-        // pagos por MercadoPago la variante nunca perdía stock (y el producto base perdía
-        // stock que no correspondía). Mismo criterio que updateOrderStatus en order.controller.
+        // Con variante, el stock vive en la VARIANTE, no en el producto base (mismo criterio que
+        // updateOrderStatus en order.controller).
         if (item.variantId) {
           const r = await adjustStock({ variantId: item.variantId, delta: -item.quantity, reason: REASONS.VENTA, ref, actor: "Mercado Pago", tx, visibility: "none" });
           if (r.ok) touched.add(r.productId);
           continue;
         }
-
         // Línea sin variante de un producto CON variantes (surtido de una cotización, repartido entre
-        // variantes al aprobarla): su stock vive en las variantes y el del producto es 0. Antes se
-        // descontaba igual de ese 0 y el producto se DESPUBLICABA aunque sus variantes tuvieran
-        // unidades. Mismo criterio que updateOrderStatus (order.controller.js).
+        // variantes al aprobarla): su stock vive en las variantes y el del producto es 0. Descontar de
+        // ese 0 despublicaba el producto aunque sus variantes tuvieran unidades.
         const variantCount = await tx.productVariant.count({ where: { productId: item.productId, active: true } });
         if (variantCount > 0) continue;
-
         // Producto sin variante: descontar del stock base (nunca baja de 0).
-        // Antes: decrement (podía quedar negativo un instante) y después stock: 0 + active: false.
         const r = await adjustStock({ productId: item.productId, delta: -item.quantity, reason: REASONS.VENTA, ref, actor: "Mercado Pago", tx, visibility: "none" });
         if (r.ok) touched.add(item.productId);
       }
       // Si quedó sin nada para vender (el producto, o su última variante con stock), se despublica.
-      // Antes, con variante, acá no se miraba la publicación y quedaba publicado sin stock.
       for (const pid of [...touched].sort((a, b) => a - b)) {
         await syncProductVisibility(pid, tx);
       }
-      return true;
-    });
-    if (!claimed) console.log(`[MP] Orden #${orderId}: el stock ya lo descontó otro camino (el panel), no se toca`);
-  }
+    } else {
+      console.log(`[MP] Orden #${orderId}: el stock ya estaba descontado (venta a mano, cotización vieja o el panel), no se toca`);
+    }
 
-  // Registrar el uso del cupón AHORA que el pago está confirmado (no al crear la orden).
-  // Antes el uso se registraba al crear la orden y un pago rechazado/abandonado igual consumía
-  // el cupón (los de un solo uso quedaban inutilizables). Idempotente: el findFirst evita
-  // duplicar el registro si MercadoPago reenvía el webhook.
-  if (order.couponId) {
-    try {
-      const already = await prisma.couponUsage.findFirst({ where: { orderId: order.id } });
+    // Uso del cupón: ahora que el pago está confirmado (no al crear la orden, así un pago rechazado no
+    // consume el cupón). En la misma transacción: antes iba aparte con el error tragado, y un cupón de
+    // un solo uso podía quedar sin contar y volver a usarse. findFirst: idempotente si MP reenvía.
+    if (order.couponId) {
+      const already = await tx.couponUsage.findFirst({ where: { orderId: order.id } });
       if (!already) {
-        await prisma.couponUsage.create({
-          data: {
-            couponId:      order.couponId,
-            orderId:       order.id,
-            customerEmail: (order.customerEmail || "").toLowerCase(),
-          },
+        await tx.couponUsage.create({
+          data: { couponId: order.couponId, orderId: order.id, customerEmail: (order.customerEmail || "").toLowerCase() },
         });
       }
-    } catch (err) { console.error("[MP] Error registrando uso de cupón:", err.message); }
+    }
+    return true;
+  });
+}
+
+// Lo que sigue a un pago aprobado (después de ganar approveMpPayment): sacar lo comprado del carrito,
+// avisar a Meta y mandar los emails y el WhatsApp. Nada de esto deshace el pago, así que nunca tira
+// error: si algo falla, se anota y se sigue.
+// Antes (applyMpApproval) también descontaba el stock y registraba el cupón, ver approveMpPayment.
+async function afterMpApproval(orderId, paymentId) {
+  let order;
+  try {
+    order = await prisma.order.findUnique({
+      where: { id: orderId },
+      include: { items: { include: { product: true } }, coupon: true },
+    });
+  } catch (err) {
+    reportError("Mercado Pago", `Pedido #${orderId}: pago aprobado, pero no se pudo leer el pedido para los avisos`, err.message);
+    return;
   }
+  if (!order) return;
 
   // Lo comprado sale del carrito del cliente acá, cuando el pago se aprueba, y no en el
   // navegador: MP a veces devuelve al cliente en otro navegador (sin su sesión) y el carrito
   // quedaba cargado. Ver utils/cartCleanup.js.
-  await removeOrderedItemsFromCart(prisma, order.id);
+  try {
+    await removeOrderedItemsFromCart(prisma, order.id);
+  } catch (err) {
+    console.error(`[MP] Orden #${orderId}: no se pudo limpiar el carrito:`, err.message);
+  }
 
   // Meta: Purchase a la API de conversiones (si está configurada). El navegador manda el mismo
   // evento con el mismo event_id al volver de MercadoPago; Meta lo cuenta una sola vez.
@@ -411,6 +411,9 @@ async function applyMpApproval(orderId, paymentId) {
 // POST /api/payments/webhook
 // MercadoPago notifica aquí cuando cambia el estado de un pago
 async function handleWebhook(req, res) {
+  // Para el aviso de error de abajo: qué pago y qué pedido (se completan adentro del try)
+  let paymentIdForAlert = null;
+  let orderIdForAlert = null;
   try {
     // FIX: index.js monta express.raw() en esta ruta, por lo que req.body llega como Buffer
     // crudo, NUNCA como objeto JSON. Todos los accesos req.body?.type / req.body?.data?.id
@@ -479,12 +482,25 @@ async function handleWebhook(req, res) {
     }
 
     console.log("[MP WEBHOOK] procesando paymentId:", paymentId);
+    paymentIdForAlert = paymentId;
 
     // Consultar el pago en MercadoPago para obtener el estado real
     const paymentClient = new Payment(mp);
-    const payment = await paymentClient.get({ id: paymentId });
+    let payment;
+    try {
+      payment = await paymentClient.get({ id: paymentId });
+    } catch (err) {
+      // Un pago que MP dice que no existe (sus avisos de prueba usan ids inventados) no es una falla:
+      // 200 para que no lo reintente. Cualquier otro error sigue al catch de abajo (500 → reintenta).
+      if (err?.status === 404 || err?.cause?.[0]?.code === 2000) {
+        console.log(`[MP WEBHOOK] el pago ${paymentId} no existe en MP, se ignora`);
+        return res.sendStatus(200);
+      }
+      throw err;
+    }
 
     const orderId = parseInt(payment.external_reference);
+    orderIdForAlert = orderId || null;
     if (!orderId || isNaN(orderId)) {
       return res.sendStatus(200);
     }
@@ -552,12 +568,13 @@ async function handleWebhook(req, res) {
     }
 
     // Si el pago fue aprobado: pasar a APPROVED y, solo si este aviso fue el que lo aprobó, descontar
-    // stock, registrar el cupón, mandar los emails, etc. (ver claimApproval y applyMpApproval).
+    // stock, registrar el cupón, mandar los emails, etc. (ver approveMpPayment y afterMpApproval).
     // if (newStatus === "APPROVED") {
     // ↑ Comentado: sin el chequeo de estado previo, un webhook repetido descontaba stock de nuevo.
     if (newStatus === "APPROVED" && !wasAlreadyApproved) {
-      if (await claimApproval(orderId, paymentId, payment.status)) {
-        await applyMpApproval(orderId, paymentId);
+      // Antes: claimApproval + applyMpApproval (aprobaba y después, aparte, descontaba el stock)
+      if (await approveMpPayment(orderId, paymentId, payment.status)) {
+        await afterMpApproval(orderId, paymentId);
       }
     } else {
       // Actualizar la orden con el resultado del pago
@@ -579,9 +596,15 @@ async function handleWebhook(req, res) {
 
     res.sendStatus(200);
   } catch (err) {
-    console.error("Webhook error:", err);
-    // Devolvemos 200 de todas formas para que MP no reintente
-    res.sendStatus(200);
+    // Antes: 200 "para que MP no reintente". Pero si fallaba la consulta a MP o la base al llegar la
+    // aprobación (un pago en efectivo, o un cliente que no vuelve a la tienda), el pedido quedaba
+    // Pendiente aunque estuviera cobrado, sin ningún aviso. Ahora 500: MP reintenta, y es seguro porque
+    // la aprobación es idempotente (approveMpPayment). Los avisos que se ignoran a propósito (otro
+    // tipo, sin pago, sin pedido) siguen respondiendo 200 más arriba.
+    reportError("Mercado Pago",
+      `Falló el aviso del pago ${paymentIdForAlert ?? "?"}${orderIdForAlert ? ` (pedido #${orderIdForAlert})` : ""}: Mercado Pago lo va a reintentar`,
+      "Si se repite, el pedido puede figurar Pendiente aunque esté cobrado: revisalo en el panel. " + (err?.stack || err?.message || String(err)));
+    res.sendStatus(500);
   }
 }
 
@@ -671,8 +694,12 @@ async function getOrderPaymentStatus(req, res) {
               // Mismo camino que el webhook. Antes este lado descontaba stock pero NO registraba el
               // cupón ni mandaba los emails: si el cliente volvía de MP antes que el aviso, el pedido
               // quedaba aprobado sin email al admin ni al cliente y con el cupón sin contar.
-              if (await claimApproval(orderIdInt, payment.id, payment.status)) {
-                await applyMpApproval(orderIdInt, payment.id);
+              // Antes: claimApproval + applyMpApproval (ver approveMpPayment)
+              if (await approveMpPayment(orderIdInt, payment.id, payment.status)) {
+                // Sin await: los emails (con su PDF) pueden tardar más que lo que espera la pantalla de
+                // resultado (12 s), y el cliente veía "No pudimos verificar el pago" con el pago aprobado.
+                // afterMpApproval nunca tira error. El webhook sí lo espera (no hay nadie mirando).
+                afterMpApproval(orderIdInt, payment.id);
               }
             } else {
               await prisma.order.update({

@@ -212,8 +212,13 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
   // carrito con variantId null igual. En ese caso se le pide solo la cantidad: el pedido entra como
   // cotización y el admin le asigna la variante al aprobarla (OrderItem.variantByAdmin).
   const modalHasAttrs = fullProduct?.attributes?.length > 0 && (fullProduct?.variants?.length ?? 0) > 0;
+  // Datos del producto para el modal: la ficha recién pedida (fullProduct) apenas llega; mientras tanto, el
+  // resumen de la tarjeta. Antes el precio, el subtotal y el stock del modal salían siempre de `product`, que
+  // puede ser viejo (la grilla cargada hace rato, o un favorito guardado en el navegador) (01/12/2026).
+  const modalProduct = fullProduct || product;
   // Tope de cantidad para productos SIN variantes (lo que queda de stock menos lo ya carriteado)
-  const noVariantMax = product.stockUnlimited ? null : Math.max(0, (product.stock || 0) - cartQty);
+  // Antes: product.stockUnlimited ? null : Math.max(0, (product.stock || 0) - cartQty)
+  const noVariantMax = modalProduct.stockUnlimited ? null : Math.max(0, (modalProduct.stock || 0) - cartQty);
   // Tope de cantidad CON variante elegida: su stock menos lo que ya hay de ESA variante en el carrito
   // (se busca por variantId para no frenar otras variantes del mismo producto). Mismo criterio que
   // ProductDetail (availableStock): sin tope si la variante es ilimitada o si compra un mayorista (va como
@@ -248,13 +253,15 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
     : !fullProduct);
 
   // Precio unitario efectivo del producto (según tipo de cliente, con oferta si aplica)
+  // Antes leía `product` (el resumen de la tarjeta); ahora modalProduct: la ficha fresca apenas llega (01/12/2026)
   const productEffectivePrice = (() => {
-    if (isMayorista && product.wholesalePrice) {
-      return (product.wholesaleSalePrice && product.wholesaleSalePrice < product.wholesalePrice)
-        ? product.wholesaleSalePrice
-        : product.wholesalePrice;
+    const p = modalProduct;
+    if (isMayorista && p.wholesalePrice) {
+      return (p.wholesaleSalePrice && p.wholesaleSalePrice < p.wholesalePrice)
+        ? p.wholesaleSalePrice
+        : p.wholesalePrice;
     }
-    return (product.salePrice && product.salePrice < product.price) ? product.salePrice : product.price;
+    return (p.salePrice && p.salePrice < p.price) ? p.salePrice : p.price;
   })();
 
   // Precio unitario dentro del modal: el de la variante elegida (si define precio propio) o el del producto
@@ -342,7 +349,8 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
           </div>
         </div>
         <span className="text-xs text-slate-400 whitespace-nowrap">
-          {product.stockUnlimited ? "Stock disponible" : `Stock: ${noVariantMax}`}
+          {/* Antes: product.stockUnlimited — ahora la ficha fresca (modalProduct) */}
+          {modalProduct.stockUnlimited ? "Stock disponible" : `Stock: ${noVariantMax}`}
         </span>
       </div>
       {/* Precio unitario + subtotal según la cantidad elegida */}

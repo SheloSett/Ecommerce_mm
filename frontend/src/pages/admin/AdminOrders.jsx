@@ -16,7 +16,10 @@ import { photoSizeCss, photoSizeControlsHtml, PHOTO_SIZE_KEYS } from "../../util
 import { locationCss, locationControlsHtml, LOCATION_KEYS } from "../../utils/printLocation";
 import { sortOrderItems, loadOrderItemSort, itemSupplier } from "../../utils/orderItemSort";
 // Descuento por monto (Black Friday): casilla "Aplicar promo" de la venta manual
-import { useCartPromos } from "../../hooks/useCartPromos";
+// Antes: import { useCartPromos } from "../../hooks/useCartPromos"; (si fallaba, la casilla no aparecía)
+import { useCartPromosState } from "../../hooks/useCartPromos";
+// 01/12/2026: un pedido que falla se avisa con Reintentar en vez de verse como "no hay"
+import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import { cartPromoSummary } from "../../utils/cartPromo";
 // Datos del pedido en la hoja de impresión: escapados (el cliente escribe nombre, teléfono y nota)
 import { escapeHtml as esc } from "../../utils/escapeHtml";
@@ -75,6 +78,9 @@ export default function AdminOrders() {
   const [orders, setOrders] = useState([]);
   const [pagination, setPagination] = useState(null);
   const [loading, setLoading] = useState(true);
+  // Falló la lista (no es "no hay órdenes") y número de pedido para descartar respuestas viejas (01/12/2026)
+  const [ordersError, setOrdersError] = useState(false);
+  const ordersSeq = useRef(0);
   const [filterStatus, setFilterStatus] = useState("");
   const [filterSearch, setFilterSearch] = useState("");
   const [filterSort, setFilterSort] = useState("desc"); // "desc" = más nuevo, "asc" = más viejo
@@ -117,6 +123,7 @@ export default function AdminOrders() {
   const [updatingProductPrice, setUpdatingProductPrice] = useState(false);
   // ── Vista de cotizaciones: proveedor por ítem + agregar producto ─────────────
   const [suppliers, setSuppliers] = useState([]);           // lista para el select de proveedor
+  const [suppliersError, setSuppliersError] = useState(false); // falló la lista (no es "no hay")
   const [savingSupplier, setSavingSupplier] = useState(null); // id de la línea en guardado (antes: productId)
   // addProductSel: { [orderId]: { product, search, quantity } } — buscador de "agregar producto"
   const [addProductSel, setAddProductSel] = useState({});
@@ -204,8 +211,14 @@ export default function AdminOrders() {
   // ── Modal Nueva Venta Manual ─────────────────────────────────────────────────
   const [manualModal, setManualModal] = useState(false);
   const [allProducts, setAllProducts] = useState([]);  // cache de productos para el selector
+  // Lectura del catálogo: "idle" | "loading" | "ok" | "error" (01/12/2026). Antes se leía una sola vez
+  // por sesión y un error quedaba en silencio (buscador vacío, como si no hubiera productos).
+  const [catalogStatus, setCatalogStatus] = useState("idle");
+  const catalogSeq = useRef(0);
   // Promos de descuento por monto vigentes (desde el panel llegan las de los dos tipos de cliente)
-  const livePromos = useCartPromos();
+  // Antes: const livePromos = useCartPromos(); — se leían una vez al entrar y, si fallaban, la casilla
+  // "Aplicar promo" no aparecía (como si no hubiera promo). Ahora se releen al abrir la venta y un error se ve.
+  const { promos: livePromos, error: promosError, loading: promosLoading, reload: reloadPromos } = useCartPromosState();
   const [manualForm, setManualForm] = useState({
     customerId: null,
     customerName: "", customerEmail: "", customerPhone: "",
@@ -251,16 +264,29 @@ export default function AdminOrders() {
   const [customerResults, setCustomerResults] = useState([]);
   const [searchingCustomers, setSearchingCustomers] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
+  // Falló la búsqueda de clientes (no es "no se encontraron")
+  const [customerSearchError, setCustomerSearchError] = useState(false);
+  const customerSearchSeq = useRef(0);
 
   const searchCustomers = async (q) => {
     setCustomerSearch(q);
-    if (q.length < 2) { setCustomerResults([]); return; }
+    setCustomerSearchError(false);
+    const seq = ++customerSearchSeq.current; // tipeando rápido, la respuesta vieja no pisa a la nueva
+    if (q.length < 2) { setCustomerResults([]); setSearchingCustomers(false); return; }
     setSearchingCustomers(true);
     try {
       const res = await customersApi.getAll({ search: q, status: "APPROVED" });
+      if (seq !== customerSearchSeq.current) return;
       setCustomerResults((res.data || []).slice(0, 8));
-    } catch { setCustomerResults([]); }
-    finally { setSearchingCustomers(false); }
+    } catch {
+      // Antes: setCustomerResults([]) → "No se encontraron clientes" y el vendedor daba de alta un
+      // cliente nuevo (duplicado) o vendía como MINORISTA a un mayorista. Ahora: "No se pudo buscar".
+      if (seq !== customerSearchSeq.current) return;
+      setCustomerResults([]);
+      setCustomerSearchError(true);
+    } finally {
+      if (seq === customerSearchSeq.current) setSearchingCustomers(false);
+    }
   };
 
   const selectExistingCustomer = (cust) => {
@@ -309,19 +335,48 @@ export default function AdminOrders() {
   // teléfono (sin caracteres que se confundan). El vendedor la puede cambiar antes de guardar.
   const sugerirPassword = () => "igwt" + Math.floor(1000 + Math.random() * 9000);
 
+  // Lee el catálogo para el buscador (venta manual y "agregar producto" de cotizaciones). Mientras lee
+  // se sigue mostrando la lista anterior; si falla queda catalogStatus "error" y se avisa con Reintentar.
+  const loadAllProducts = () => {
+    const seq = ++catalogSeq.current;
+    setCatalogStatus("loading");
+    // Antes: { limit: 500, active: true } — el tope de 500 dejaba productos afuera del buscador
+    // (y "active" el backend de /products/admin/all no lo usa). all=true trae el catálogo completo,
+    // igual que en cotizaciones. excludePaused: lo que el admin despublicó a mano no se ofrece.
+    return productsApi.getAllAdmin({ all: true, excludePaused: true })
+      .then((res) => {
+        if (seq !== catalogSeq.current) return;
+        setAllProducts(res.data.products || res.data || []);
+        setCatalogStatus("ok");
+      })
+      .catch(() => {
+        if (seq !== catalogSeq.current) return;
+        setCatalogStatus("error");
+        toast.error("No se pudo actualizar el catálogo de productos. Tocá «Reintentar» en la venta.", { id: "catalogo-venta" });
+      });
+  };
+
   const openManualModal = async (kind = "SALE") => {
     setManualKind(kind);
     setManualForm((p) => ({ ...p, cuentaPassword: sugerirPassword() }));
     setManualModal(true);
-    if (allProducts.length === 0) {
-      try {
-        // Antes: { limit: 500, active: true } — el tope de 500 dejaba productos afuera del buscador
-        // (y "active" el backend de /products/admin/all no lo usa). all=true trae el catálogo completo,
-        // igual que en cotizaciones. excludePaused: lo que el admin despublicó a mano no se ofrece.
-        const res = await productsApi.getAllAdmin({ all: true, excludePaused: true });
-        setAllProducts(res.data.products || res.data || []);
-      } catch { /* silencioso */ }
+    // 01/12/2026: el catálogo se vuelve a leer CADA VEZ que se abre la venta (antes solo si la lista
+    // estaba vacía: con la pantalla abierta desde la mañana, los precios se autocompletaban de un
+    // producto viejo). Mientras lee, el buscador de la venta queda apagado ("Actualizando catálogo…").
+    // Antes (unas horas): mientras lee, el buscador sigue con la lista anterior.
+    // Antes: if (allProducts.length === 0) { try { ...getAllAdmin... } catch { /* silencioso */ } }
+    loadAllProducts();
+    // Variantes: se descartan las leídas antes (una variante repuesta desde entonces aparecía
+    // "— sin stock" y deshabilitada). Se conservan solo las de las cotizaciones abiertas en pantalla,
+    // que comparten este caché y no se vuelven a pedir hasta que se expanden de nuevo.
+    const enUso = new Set();
+    for (const o of orders) {
+      if (!expandedOrders.has(o.id)) continue;
+      for (const it of o.items || []) if (!it.variantId && it.productId) enUso.add(String(it.productId));
     }
+    setVariantOptionsCache((prev) => Object.fromEntries(Object.entries(prev).filter(([pid]) => enUso.has(String(pid)))));
+    // Promos vigentes: releídas al abrir (pueden haber empezado o terminado desde que se entró)
+    reloadPromos();
   };
 
   // Viene de "+ Nueva cotización" de la pestaña Cotizaciones: abre el modal ya en modo cotización
@@ -615,6 +670,14 @@ export default function AdminOrders() {
       toast.error(`Cargando las variantes de "${sinCargar.productName}": elegí una en la línea y volvé a guardar`);
       return;
     }
+    // Precios y costos de las líneas salen del catálogo: si no se pudo releer al abrir la venta, pueden
+    // ser de una lectura vieja (01/12/2026). No se guarda hasta tenerlo al día.
+    if (catalogStatus !== "ok" && manualForm.items.some((it) => !it.isCustom && it.productId)) {
+      toast.error(catalogStatus === "error"
+        ? "No se pudo actualizar el catálogo: tocá «Reintentar» arriba de los productos antes de guardar (los precios pueden estar viejos)"
+        : "Esperá que termine de actualizarse el catálogo de productos");
+      return;
+    }
 
     // Costo por ítem: si el admin lo modificó respecto al de la base, preguntar si quiere
     // actualizar también el costo del producto/variante en la base de datos (cartel por ítem).
@@ -773,16 +836,30 @@ export default function AdminOrders() {
       if (filterType)     params.customerType = filterType;
     }
 
+    setOrdersError(false);
+    // Si se cambia de filtro dos veces seguidas, la respuesta vieja que llega tarde no pisa a la nueva
+    const seq = ++ordersSeq.current;
     ordersApi
       .getAll(params)
       .then((res) => {
+        if (seq !== ordersSeq.current) return;
         setOrders(res.data.orders);
         setPagination(res.data.pagination);
         setCheckedIds([]);
         setEditingQty({});
       })
-      .catch(console.error)
-      .finally(() => setLoading(false));
+      // Antes: .catch(console.error) — se veía "No hay órdenes con este filtro" (o, al cambiar de filtro,
+      // la lista anterior como si fuera la del filtro nuevo, con las casillas tildadas). Ahora se vacía
+      // (nada de lo que se ve corresponde al filtro pedido) y se avisa con Reintentar (01/12/2026).
+      .catch((err) => {
+        console.error(err);
+        if (seq !== ordersSeq.current) return;
+        setOrders([]);
+        setCheckedIds([]);
+        setOrdersError(true);
+        toast.error(isCotizaciones ? "No se pudieron cargar las cotizaciones" : "No se pudieron cargar los pedidos", { id: "pedidos-lista" });
+      })
+      .finally(() => { if (seq === ordersSeq.current) setLoading(false); });
   };
 
   useEffect(() => {
@@ -791,16 +868,16 @@ export default function AdminOrders() {
 
   // En la vista de cotizaciones necesitamos proveedores (select por ítem) y el catálogo
   // (buscador de "agregar producto"). Se cargan una sola vez al entrar a esa vista.
+  // Antes: los dos con .catch(() => {}): si fallaban, el select de proveedor quedaba en "Sin proveedor"
+  // y el buscador de "agregar producto" sin resultados, sin aviso (01/12/2026).
+  const loadSuppliers = () => {
+    setSuppliersError(false);
+    suppliersApi.getAll().then((res) => setSuppliers(res.data || [])).catch(() => setSuppliersError(true));
+  };
   useEffect(() => {
     if (!isCotizaciones) return;
-    if (suppliers.length === 0) {
-      suppliersApi.getAll().then((res) => setSuppliers(res.data || [])).catch(() => {});
-    }
-    if (allProducts.length === 0) {
-      productsApi.getAllAdmin({ all: true, excludePaused: true }) // sin los despublicados a mano
-        .then((res) => setAllProducts(res.data.products || res.data || []))
-        .catch(() => {});
-    }
+    if (suppliers.length === 0) loadSuppliers();
+    if (allProducts.length === 0) loadAllProducts(); // sin los despublicados a mano
   }, [isCotizaciones]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Al expandir una cotización PENDING, auto-cargar variantes de cada item sin variantId asignada.
@@ -1564,7 +1641,12 @@ ${pagesHtml}
             </div>
           )}
 
-          {!loading && orders.length === 0 && (
+          {/* 01/12/2026: un error ya no cae en "No hay cotizaciones pendientes" */}
+          {!loading && ordersError && (
+            <LoadErrorRetry message="No se pudieron cargar las cotizaciones" onRetry={fetchOrders} />
+          )}
+
+          {!loading && !ordersError && orders.length === 0 && (
             <div className="text-center py-16 text-slate-400">
               <p className="text-4xl mb-3">📋</p>
               <p className="text-lg">No hay cotizaciones pendientes</p>
@@ -1725,12 +1807,19 @@ ${pagesHtml}
                                         : "Cambia el proveedor del producto (afecta la orden de compra)"}
                                     >
                                       <option value="">{primera}</option>
+                                      {/* El proveedor actual aunque la lista no se haya podido leer (antes se veía "Sin proveedor") */}
+                                      {actual && !suppliers.some((s) => String(s.id) === String(actual.id)) && (
+                                        <option value={actual.id}>{actual.name}</option>
+                                      )}
                                       {suppliers.map((s) => (
                                         <option key={s.id} value={s.id}>{s.name}</option>
                                       ))}
                                     </select>
                                     {src !== "producto" && (
                                       <span className="text-[11px] text-blue-600">{src === "linea" ? "solo este pedido" : "de la variante"}</span>
+                                    )}
+                                    {suppliersError && (
+                                      <LoadErrorRetry compact message="No se pudo cargar la lista de proveedores" onRetry={loadSuppliers} />
                                     )}
                                     {savingSupplier === item.id && (
                                       <span className="text-xs text-slate-400">guardando...</span>
@@ -1994,6 +2083,10 @@ ${pagesHtml}
                         return (
                           <div className="border-2 border-dashed border-slate-300 rounded-xl p-3 space-y-2">
                             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Agregar producto</p>
+                            {/* 01/12/2026: catálogo que no se pudo leer (antes: buscador sin resultados, sin aviso) */}
+                            {catalogStatus === "error" && (
+                              <LoadErrorRetry compact message="No se pudo cargar el catálogo de productos" onRetry={loadAllProducts} />
+                            )}
                             <div className="flex gap-2 flex-wrap items-start">
                               <div className="relative flex-1 min-w-[14rem]">
                                 <input
@@ -2433,6 +2526,13 @@ ${pagesHtml}
                   <tr>
                     <td colSpan={11} className="px-6 py-12 text-center">
                       <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto" />
+                    </td>
+                  </tr>
+                ) : ordersError ? (
+                  // 01/12/2026: antes un error caía en "No hay órdenes con este filtro."
+                  <tr>
+                    <td colSpan={11} className="px-6 py-8">
+                      <LoadErrorRetry message="No se pudieron cargar los pedidos" detail="No es que no haya: el servidor no respondió." onRetry={fetchOrders} />
                     </td>
                   </tr>
                 ) : orders.length === 0 ? (
@@ -2899,7 +2999,17 @@ ${pagesHtml}
                             ))}
                           </div>
                         )}
-                        {customerSearch.length >= 2 && !searchingCustomers && customerResults.length === 0 && (
+                        {/* 01/12/2026: si la búsqueda falló no es "no se encontraron" (antes se veía eso y se
+                            terminaba creando un cliente duplicado o vendiendo como minorista a un mayorista) */}
+                        {customerSearch.length >= 2 && !searchingCustomers && customerSearchError && (
+                          <LoadErrorRetry
+                            compact
+                            className="mt-2 text-center"
+                            message="No se pudo buscar el cliente (no es que no exista)"
+                            onRetry={() => searchCustomers(customerSearch)}
+                          />
+                        )}
+                        {customerSearch.length >= 2 && !searchingCustomers && !customerSearchError && customerResults.length === 0 && (
                           <p className="text-xs text-slate-400 mt-2 text-center">No se encontraron clientes con ese nombre o email.</p>
                         )}
                       </div>
@@ -3000,6 +3110,26 @@ ${pagesHtml}
                     + Agregar línea
                   </button> */}
                 </div>
+                {/* Catálogo del buscador (01/12/2026): si no se pudo leer, se avisa (antes el buscador
+                    quedaba vacío o con la lista vieja, sin aviso). Mientras se relee se usa la anterior. */}
+                {/* 01/12/2026: el buscador se habilita recién con el catálogo leído ("ok"). Antes, mientras se
+                    releía (o si había fallado) se buscaba en la lista anterior: la línea quedaba con el precio y
+                    el costo viejos y, al terminar bien la lectura, la venta se guardaba igual con esos valores. */}
+                {catalogStatus === "error" && (
+                  <LoadErrorRetry
+                    compact
+                    className="mb-2"
+                    // Antes: "No se pudo actualizar el catálogo: los precios que se autocompletan pueden estar viejos"
+                    message={allProducts.length > 0
+                      ? "No se pudo actualizar el catálogo: el buscador queda apagado hasta que cargue (los precios estarían viejos)"
+                      : "No se pudo cargar el catálogo de productos"}
+                    onRetry={loadAllProducts}
+                  />
+                )}
+                {/* Antes: catalogStatus === "loading" && allProducts.length === 0 → "Cargando catálogo de productos…" */}
+                {catalogStatus === "loading" && (
+                  <p className="text-xs text-slate-400 mb-2">{allProducts.length === 0 ? "Cargando catálogo de productos…" : "Actualizando catálogo…"}</p>
+                )}
                 <div className="space-y-2">
                   {manualForm.items.map((item, idx) => {
                     // Antes: .filter(...).slice(0, 6) sin ordenar — las sugerencias salían en el
@@ -3106,10 +3236,13 @@ ${pagesHtml}
                               setManualItem(idx, "variantLabel", "");
                               setManualItem(idx, "cost", "");
                             }}
-                            placeholder="Buscar producto por nombre o SKU..."
-                            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            // Solo con el catálogo al día (ver el aviso de arriba). Antes: siempre habilitado
+                            disabled={catalogStatus !== "ok"}
+                            placeholder={catalogStatus === "ok" ? "Buscar producto por nombre o SKU..." : catalogStatus === "error" ? "Catálogo sin cargar: tocá Reintentar" : "Actualizando catálogo…"}
+                            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
                           />
-                          {filtered.length > 0 && !item.productId && (
+                          {/* Antes: filtered.length > 0 && !item.productId */}
+                          {catalogStatus === "ok" && filtered.length > 0 && !item.productId && (
                             /* max-h-48 → max-h-64 → max-h-80: las sugerencias incluyen foto y ya no
                                están limitadas a 6, así que conviene mostrar más antes de scrollear */
                             <div className="absolute top-full left-0 right-0 bg-white border border-slate-200 rounded-xl shadow-lg z-10 mt-1 max-h-80 overflow-y-auto">
@@ -3508,6 +3641,14 @@ ${pagesHtml}
 
               {/* Promo por monto (Black Friday): para los clientes de WhatsApp, que no pasan por el checkout.
                   Solo aparece si hay una promo vigente para este tipo de cliente. */}
+              {/* 01/12/2026: si no se pudieron leer las promos se avisa (antes la casilla no aparecía, como si
+                  no hubiera promo). Si había unas leídas antes, la casilla sigue con esas. */}
+              {promosError && (
+                <LoadErrorRetry compact message="No se pudieron leer las promos vigentes" onRetry={reloadPromos} />
+              )}
+              {!promosError && promosLoading && !manualPromo.available && (
+                <p className="text-xs text-slate-400">Buscando promos vigentes…</p>
+              )}
               {manualPromo.available && (
                 <label className="flex items-start gap-2 cursor-pointer select-none">
                   <input
