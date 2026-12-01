@@ -114,3 +114,13 @@ test("publicar: texto de la comisión", () => {
   assert.equal(feeText(null), null);
   assert.match(feeText({ fee: 5200, percent: 14, fixed: 1000, net: 24800 }), /se queda con \$5\.200 \(14 % \+ \$1\.000 fijo\): te quedan \$24\.800/);
 });
+
+// 01/12/2026: al descartar la última sugerencia, el producto no se va de "Con una publicación parecida"
+test("filterMissing: keep deja a la vista un producto que se quedó sin sugerencias", () => {
+  const products = [
+    { productId: 1, name: "Pendrive 128GB", candidates: [], qty: 0, stockUnlimited: true },
+    { productId: 2, name: "Mouse", candidates: [{ poolId: 9, listings: [] }], qty: 3 },
+  ];
+  assert.deepEqual(filterMissing(products, { filter: "parecido" }).map((p) => p.productId), [2]);
+  assert.deepEqual(filterMissing(products, { filter: "parecido", keep: new Set([1]) }).map((p) => p.productId), [1, 2]);
+});

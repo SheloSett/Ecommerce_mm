@@ -133,6 +133,7 @@ export default function MlMissingTab({ connected, mode, listingsAt, onLinked }) 
   const [limit, setLimit] = useState(PAGE);
   const [showSkipped, setShowSkipped] = useState(false);
   const [busyId, setBusyId] = useState(null);
+  const [kept, setKept] = useState(() => new Set()); // productos que quedan en la vista tras "No es"
   const [publishing, setPublishing] = useState(null); // producto con la ventana de publicar abierta
   const wasRunning = useRef(false);
 
@@ -189,13 +190,24 @@ export default function MlMissingTab({ connected, mode, listingsAt, onLinked }) 
       toast.error(errorText(err, "No se pudo vincular"));
     }
   });
-  const dismiss = (p, c) => busyRun(p.productId, async () => {
+  // "No es": se saca esa sugerencia ahí mismo, sin volver a cargar la lista. Antes recargaba, y el producto
+  // sin sugerencias se reordenaba (o salía del filtro "Con una publicación parecida"): desaparecía de la
+  // vista justo cuando había que publicarlo (01/12/2026). Queda en su lugar hasta cambiar de filtro.
+  const dismiss = async (p, c) => {
+    setBusyId(p.productId);
     try {
       await mlApi.dismissMatch(p.productId, c.poolId);
+      setKept((k) => new Set(k).add(p.productId));
+      setData((d) => d && ({
+        ...d,
+        products: d.products.map((x) => (x.productId === p.productId ? { ...x, candidates: x.candidates.filter((cc) => cc.poolId !== c.poolId) } : x)),
+      }));
     } catch (err) {
       toast.error(errorText(err, "No se pudo guardar"));
+    } finally {
+      setBusyId(null);
     }
-  });
+  };
   const skip = (p, value) => busyRun(p.productId, async () => {
     try {
       await mlApi.skipProduct(p.productId, value);
@@ -205,8 +217,8 @@ export default function MlMissingTab({ connected, mode, listingsAt, onLinked }) 
     }
   });
 
-  const shown = useMemo(() => filterMissing(data?.products, { filter, withStock, q }), [data, filter, withStock, q]);
-  useEffect(() => { setLimit(PAGE); }, [filter, withStock, q]);
+  const shown = useMemo(() => filterMissing(data?.products, { filter, withStock, q, keep: kept }), [data, filter, withStock, q, kept]);
+  useEffect(() => { setLimit(PAGE); setKept(new Set()); }, [filter, withStock, q]);
 
   if (!data) return <p className="text-sm text-slate-500">Cargando…</p>;
 

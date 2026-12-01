@@ -78,11 +78,13 @@ export function matchSource(candidate) {
 }
 
 // Filtros de la lista: "parecido" (tiene una publicación sugerida), "sin" (no tiene), con stock y texto.
-export function filterMissing(products, { filter = "todos", withStock = false, q = "" } = {}) {
+// keep: productos que se quedan aunque ya no cumplan "Con una publicación parecida" (01/12/2026: al descartar
+// la última sugerencia con "No es", el producto desaparecía justo cuando el dueño lo quería publicar).
+export function filterMissing(products, { filter = "todos", withStock = false, q = "", keep = null } = {}) {
   const text = String(q || "").trim().toLowerCase();
   return (products || []).filter((p) => {
     const has = (p.candidates?.length || 0) > 0;
-    if (filter === "parecido" && !has) return false;
+    if (filter === "parecido" && !has && !keep?.has(p.productId)) return false;
     if (filter === "sin" && has) return false;
     if (withStock && !p.stockUnlimited && !(p.qty > 0)) return false;
     if (!text) return true;
