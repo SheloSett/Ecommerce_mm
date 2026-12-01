@@ -514,6 +514,8 @@ funciona -> preguntar si esta bien que deje sumar mas del stock disponible... el
 
 248- Mercado Libre: la placa de IGWT al final de cada publicación (01/12/2026): pedido del dueño ("que suba automáticamente esta foto al final de la publicación"). La placa de confianza ("te trae lo mejor / ¡IMPORTADORES DIRECTOS! / Desde 2005 vendiendo tecnología / Factura A y B, Retiro en persona, Posventa, Stock propio", la misma que arma el publicador con gen_fotos.py confianza) quedó en frontend/public/ml/confianza-igwt.jpg y "Publicar en Mercado Libre" la agrega siempre como última foto (FRONTEND_URL + /ml/confianza-igwt.jpg; en una copia sin https no se agrega). Por eso el producto lleva hasta 9 fotos (antes 10). En la ventana de publicar se ve al final, marcada "siempre al final". Tests en mlPublish.test.js. Sin migración. ✅
 
+249- Venta a mano: "Elegí la variante" sin selector de variante (01/12/2026): pasando un pedido, el "CABLE DE STARLINK MINI" (3 variantes activas) no mostraba el selector y al guardar el servidor respondía "Elegí la variante de…". Si al elegir el producto fallaba el pedido de sus variantes (corte, o el servidor reiniciándose por un deploy), la pantalla guardaba [] = "no tiene variantes" y no volvía a preguntar hasta recargar la página. Ahora un error queda como error: la línea dice "No se pudieron cargar las variantes" con «Reintentar», Guardar no manda una línea sin variante de un producto que tiene (las vuelve a pedir y aparece el selector) y si el servidor igual responde "Elegí la variante", se piden las de las líneas sin variante. Lo mismo en Modificar pedido y en Cotizaciones (ahí además el panel de asignar variantes quedaba en "cargando" para siempre si fallaba y bloqueaba Aprobar). Solo pantalla, sin migración. ✅
+
 ##
 
 

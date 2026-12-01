@@ -434,8 +434,11 @@ export default function AdminOrderDetail() {
     productsApi.getById(productId)
       .then((res) => setVariantCache((prev) => ({ ...prev, [productId]: (res.data.variants || []).filter((v) => v.active) })))
       .catch(() => {
-        setVariantCache((prev) => ({ ...prev, [productId]: [] }));
-        toast.error(`No se pudieron cargar las variantes de "${productName}"`);
+        // "error", no []: [] es "no tiene variantes" y escondía el selector, la pantalla dejaba guardar y
+        // el servidor respondía "Elegí la variante de…" sin dónde elegirla (01/12/2026). Ver el botón
+        // «Reintentar» de la línea.
+        setVariantCache((prev) => ({ ...prev, [productId]: "error" }));
+        toast.error(`No se pudieron cargar las variantes de "${productName}". Tocá «Reintentar» en la línea.`, { id: `variantes-${productId}` });
       });
   };
 
@@ -444,7 +447,8 @@ export default function AdminOrderDetail() {
     setEditItems((prev) => prev.map((it, i) => {
       if (i !== idx) return it;
       const product = it.catalogProduct;
-      const variant = (variantCache[it.productId] || []).find((v) => String(v.id) === String(variantIdValue)) || null;
+      const cached = variantCache[it.productId];
+      const variant = (Array.isArray(cached) ? cached : []).find((v) => String(v.id) === String(variantIdValue)) || null;
       const combo = Array.isArray(variant?.combination) ? variant.combination : [];
       const cost = variant?.cost ?? product?.cost;
       // Proveedor de siempre: el de la variante si tiene uno propio, si no el del producto. La variante
@@ -498,7 +502,8 @@ export default function AdminOrderDetail() {
         // Solo en productos con variantes: muestra el selector y sirve para recalcular precio y costo.
         catalogProduct: hasVariants ? product : null,
       }]);
-      if (hasVariants && variantCache[product.id] === undefined) loadVariants(product.id, product.name);
+      // También si la carga anterior falló ("error"); antes solo si nunca se había pedido
+      if (hasVariants && (variantCache[product.id] === undefined || variantCache[product.id] === "error")) loadVariants(product.id, product.name);
     }
     setProductSearch("");
     setSearchResults([]);
@@ -533,9 +538,19 @@ export default function AdminOrderDetail() {
       return;
     }
     // Producto con variantes agregado sin elegir cuál (mientras cargan también cuenta como sin elegir).
-    const sinVariante = editItems.find((it) => it.catalogProduct && !it.variantId && (variantCache[it.productId]?.length ?? 1) > 0);
+    // Antes: (variantCache[id]?.length ?? 1) > 0 — con un error guardado como [] la línea pasaba.
+    const sinVariante = editItems.find((it) => {
+      if (!it.catalogProduct || it.variantId) return false;
+      const cached = variantCache[it.productId];
+      return !Array.isArray(cached) || cached.length > 0; // cargando, falló o tiene variantes
+    });
     if (sinVariante) {
-      toast.error(`Elegí la variante de "${sinVariante.name}"`);
+      const cached = variantCache[sinVariante.productId];
+      toast.error(cached === "error"
+        ? `No se pudieron cargar las variantes de "${sinVariante.name}". Tocá «Reintentar» en la línea.`
+        : !Array.isArray(cached)
+          ? `Esperá que carguen las variantes de "${sinVariante.name}"`
+          : `Elegí la variante de "${sinVariante.name}"`);
       return;
     }
     // Si cambió algún costo o proveedor, preguntar si se aplica también al producto (próximos pedidos).
@@ -1095,6 +1110,13 @@ export default function AdminOrderDetail() {
                         {item.catalogProduct ? (() => {
                           // Línea recién agregada de un producto con variantes: elegir cuál
                           const variants = variantCache[item.productId];
+                          // Falló la carga (no es "sin variantes"): avisar y dejar reintentar
+                          if (variants === "error") return (
+                            <p className="text-xs text-red-600 mt-1">
+                              No se pudieron cargar las variantes.{" "}
+                              <button type="button" onClick={() => loadVariants(item.productId, item.name)} className="font-semibold underline">Reintentar</button>
+                            </p>
+                          );
                           if (!Array.isArray(variants)) return <p className="text-xs text-slate-400 mt-1">Cargando variantes...</p>;
                           if (variants.length === 0) return null;
                           return (
