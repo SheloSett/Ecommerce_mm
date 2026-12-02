@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom"
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
 import { pubApi, mlApi, categoriesApi } from "../../services/api";
-import { STEPS, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, several, mlSearchLink, parseDecimal, showDecimal, attributeError, dimensionWithUnit } from "../../utils/publicador";
+import { STEPS, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, several, mlSearchLink, parseDecimal, showDecimal, attributeError, attributeWithUnit } from "../../utils/publicador";
 import { flattenTree, indentedLabel } from "../../utils/categoryTree";
 import { formatPrice } from "../../utils/formatPrice";
 import { shrink } from "./AdminPublicador";
@@ -208,7 +208,7 @@ function AttributeField({ spec, value, onChange, error }) {
   const id = `pub-attr-${spec.id}`;
   const description = error ? `${id}-error` : undefined;
   const message = error && <span id={description} className="block mt-1 text-xs font-semibold text-red-700">{error}</span>;
-  const label = `${spec.name}${spec.required ? " (la pide Mercado Libre)" : ""}${spec.number ? " · sólo el número" : ""}`;
+  const label = `${spec.name}${spec.required ? " (la pide Mercado Libre)" : ""}${spec.number ? " · sólo el número" : ""}${spec.defaultUnit ? ` · por defecto en ${spec.defaultUnit}` : ""}`;
   if (spec.multiple && spec.values?.length) {
     const picked = new Set(several(value));
     const toggle = (v) => {
@@ -232,8 +232,8 @@ function AttributeField({ spec, value, onChange, error }) {
   return (
     <label className="text-xs font-semibold text-slate-600">{label}
       <input id={id} aria-invalid={!!error} aria-describedby={description} value={value || ""} onChange={(e) => onChange(e.target.value)}
-        onBlur={() => { const next = dimensionWithUnit(spec, value); if (next !== value) onChange(next); }}
-        placeholder={spec.units?.length ? `Ej.: 7 ${spec.units.includes("cm") ? "cm" : spec.units[0]}` : undefined}
+        onBlur={() => { const next = attributeWithUnit(spec, value); if (next !== value) onChange(next); }}
+        placeholder={spec.defaultUnit ? "Ingresá el número" : undefined}
         list={spec.values?.length ? `opts-${spec.id}` : undefined} className={`${input} mt-1 font-normal ${error ? "ring-2 ring-red-600" : ""}`} />
       {message}
       {spec.values?.length > 0 && <datalist id={`opts-${spec.id}`}>{spec.values.map((v) => <option key={v} value={v} />)}</datalist>}
@@ -341,8 +341,8 @@ function StepDatos({ ficha, form, set, setAttr, cat, ai, similar, busy, onTitles
                 <option value="Nuevo">Nuevo</option><option value="Usado">Usado</option>
               </select>
             </label>
-            <label className="text-xs font-semibold text-slate-600">IVA<input value={attrs.VALUE_ADDED_TAX || ""} onChange={(e) => setAttr("VALUE_ADDED_TAX", e.target.value)} className={`${input} mt-1 font-normal`} /></label>
-            <label className="text-xs font-semibold text-slate-600">Impuesto interno<input value={attrs.IMPORT_DUTY || ""} onChange={(e) => setAttr("IMPORT_DUTY", e.target.value)} className={`${input} mt-1 font-normal`} /></label>
+            <AttributeField spec={{ id: "VALUE_ADDED_TAX", name: "IVA", defaultUnit: "%" }} value={attrs.VALUE_ADDED_TAX} onChange={(v) => setAttr("VALUE_ADDED_TAX", v)} />
+            <AttributeField spec={{ id: "IMPORT_DUTY", name: "Impuesto interno", defaultUnit: "%" }} value={attrs.IMPORT_DUTY} onChange={(v) => setAttr("IMPORT_DUTY", v)} />
             <label className="text-xs font-semibold text-slate-600">Por qué no tiene código de barras
               <select value={attrs.EMPTY_GTIN_REASON || ""} onChange={(e) => setAttr("EMPTY_GTIN_REASON", e.target.value)} className={`${input} mt-1 font-normal`}>
                 <option value="">—</option>{GTIN_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
@@ -563,7 +563,7 @@ function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, onZoom, busy,
             {(form.variants || []).length > 0 && <div className="text-xs text-slate-600">{form.variants.map((v) => v.value).filter(Boolean).join(" · ")}</div>}
             <div className="text-xs text-slate-500">Publicación Clásica · Retiro en persona{form.prep_days ? ` · ${form.prep_days} días de preparación` : ""}</div>
             {cat && <div className="text-xs text-slate-500">{cat.path} › {cat.name}</div>}
-            {shownAttrs.length > 0 && <ul className="text-xs text-slate-600 pt-1">{shownAttrs.map(([k, v]) => <li key={k}>{specs.get(k)?.name || k}: {locked ? v : dimensionWithUnit(specs.get(k), v)}</li>)}</ul>}
+            {shownAttrs.length > 0 && <ul className="text-xs text-slate-600 pt-1">{shownAttrs.map(([k, v]) => <li key={k}>{specs.get(k)?.name || k}: {locked ? v : attributeWithUnit(specs.get(k), v)}</li>)}</ul>}
           </div>
         </div>
         <pre className="whitespace-pre-wrap font-sans text-xs text-slate-700 bg-slate-50 rounded-xl p-3 max-h-64 overflow-y-auto">{form.description}</pre>

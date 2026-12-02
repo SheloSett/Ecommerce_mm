@@ -82,6 +82,15 @@ function unitsOf(product, linkedKeys, hasVariants = false) {
     });
 }
 
+function measureUnits(attribute) {
+  if (attribute.value_type !== "number_unit") return {};
+  const units = (attribute.allowed_units || []).map((u) => u.id).filter(Boolean);
+  // Los borradores anteriores interpretan alto, ancho y largo sin unidad como centímetros.
+  if (/^(?:(?:ITEM|PRODUCT)_)?(?:WIDTH|HEIGHT|LENGTH)$/.test(attribute.id) && units.includes("cm")) return { units, defaultUnit: "cm" };
+  if (attribute.default_unit && (!units.length || units.includes(attribute.default_unit))) return { units, defaultUnit: attribute.default_unit };
+  return { units, defaultUnit: units.includes("cm") ? "cm" : units[0] || null };
+}
+
 // Características que puede completar una persona o la IA (como el publicador): sin las propias, las
 // de solo lectura ni las que deduce Mercado Libre; primero las obligatorias.
 function categoryAttributes(raw) {
@@ -97,7 +106,7 @@ function categoryAttributes(raw) {
       values: (Array.isArray(a.values) ? a.values : []).slice(0, 25).map((v) => String(v?.name || "").slice(0, 60)).filter(Boolean),
       variation: !!tags.allow_variations,
       number: a.value_type === "number",
-      ...(a.value_type === "number_unit" ? { units: (a.allowed_units || []).map((u) => u.id).filter(Boolean) } : {}),
+      ...measureUnits(a),
       // Admite varios valores (01/12/2026, el publicador: se marcan con casillas y se mandan juntos)
       multiple: !!tags.multivalued,
     });

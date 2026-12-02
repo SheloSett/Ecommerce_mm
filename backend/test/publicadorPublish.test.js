@@ -155,10 +155,23 @@ describe("publicar una ficha", () => {
     assert.match(r.message, /Mercado Libre todavía no confirmó/);
   });
 
-  test("al publicar un borrador guardado con medidas sin unidad agrega cm sólo si corresponde", () => {
-    const part = { photos: [], attributes: { HEIGHT: "6", WIDTH: "7,5", LENGTH: "8 mm", WEIGHT: "5" } };
-    const specs = Object.keys(part.attributes).map((id) => ({ id, units: id === "WEIGHT" ? ["g"] : ["cm", "mm"] }));
-    assert.deepEqual(publisher.itemBody(part, {}, specs).attributes.map((a) => a.value_name), ["6 cm", "7.5 cm", "8 mm", "5"]);
+  test("valida y publica las medidas de un borrador con las unidades de su categoría", async () => {
+    const medida = (id, units, unit) => ({ id, value_type: "number_unit", allowed_units: units.map((id) => ({ id })), default_unit: unit });
+    ml.categories.set("MLA6070", { name: "Soportes", attributes: [
+      medida("HEIGHT", ["mm", "cm"], "mm"), medida("DIAMETER", ["mm", "cm"], "mm"), medida("LENGTH", ["mm", "cm"]),
+      medida("ROTATION_ANGLE", ["°"]), medida("MAX_SUPPORTED_WEIGHT", ["g", "kg"], "kg"),
+      { id: "PIECES", value_type: "number" },
+    ] });
+    ficha({ category: "MLA6070" });
+    Object.assign(row().data.attributes, { HEIGHT: "6", DIAMETER: "7,5", LENGTH: "8 mm", ROTATION_ANGLE: "180", MAX_SUPPORTED_WEIGHT: "5", PIECES: "10", IMPORT_DUTY: "0" });
+    const result = await publish();
+    assert.equal(result.ok, true, result.message);
+    const validation = JSON.parse(ml.calls.find((c) => c.path === "/items/validate").body);
+    for (const body of [validation, ml.created[0].body]) {
+      const attrs = Object.fromEntries(body.attributes.map((a) => [a.id, a.value_name]));
+      assert.deepEqual([attrs.HEIGHT, attrs.DIAMETER, attrs.LENGTH, attrs.ROTATION_ANGLE, attrs.MAX_SUPPORTED_WEIGHT, attrs.PIECES, attrs.IMPORT_DUTY],
+        ["6 cm", "7.5 mm", "8 mm", "180 °", "5 kg", "10", "0 %"]);
+    }
   });
 
   test("si no se puede consultar si ya está en Mercado Libre, no publica nada en ningún lado", async () => {

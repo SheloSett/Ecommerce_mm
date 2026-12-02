@@ -2,20 +2,26 @@
 // ficha se comporte igual. Funciones puras, con tests en publicador.test.js.
 
 // Mercado Libre distingue los números puros de las medidas que se envían con su unidad.
-export function dimensionWithUnit(spec, raw) {
-  const value = String(raw ?? "").trim();
-  if (/^(?:(?:ITEM|PRODUCT)_)?(?:WIDTH|HEIGHT|LENGTH)$/.test(spec?.id) && spec.units?.includes("cm") && /^\d+(?:[.,]\d+)?$/.test(value)) {
-    return withUnit(value, "cm");
-  }
-  return raw;
+export function attributeWithUnit(spec, raw) {
+  if (!spec?.defaultUnit) return raw;
+  const parts = spec.multiple ? several(raw) : [raw];
+  const values = parts.map((value) => /^[+-]?\d+(?:[.,]\d+)?$/.test(String(value).trim()) ? withUnit(value, spec.defaultUnit) : value);
+  return values.some((value, i) => value !== parts[i]) ? values.join(", ") : raw;
 }
 
 export function attributeError(spec, raw) {
-  const value = String(dimensionWithUnit(spec, raw) ?? "").trim();
+  if (spec.multiple && spec.units) {
+    for (const part of several(raw)) {
+      const error = attributeError({ ...spec, multiple: false }, part);
+      if (error) return error;
+    }
+    return "";
+  }
+  const value = String(attributeWithUnit(spec, raw) ?? "").trim();
   if (!value) return "";
   if (spec.number) return /^[+-]?\d+(?:[.,]\d+)?$/.test(value) ? "" : "Escribí sólo el número.";
   if (!Array.isArray(spec.units)) return "";
-  const exampleUnit = spec.units.includes("cm") ? "cm" : spec.units[0];
+  const exampleUnit = spec.defaultUnit || spec.units[0];
   const example = exampleUnit ? ` Por ejemplo, 7 ${exampleUnit}.` : "";
   const match = value.match(/^([+-]?\d+(?:[.,]\d+)?)\s*([^\d\s.,+-].*)$/u);
   if (!match) return "Escribí el número y la unidad." + example;

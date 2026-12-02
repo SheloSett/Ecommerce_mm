@@ -1,14 +1,13 @@
 import { test } from "node:test";
-import { attributeError, dimensionWithUnit } from "./publicador.js";
+import { attributeError, attributeWithUnit } from "./publicador.js";
 
 test("medidas del producto: completar centímetros y respetar unidades explícitas", () => {
   for (const [id, value] of [["WIDTH", "7"], ["HEIGHT", "6"], ["LENGTH", "8"]]) {
-    const spec = { id, units: ["mm", "cm"] };
+    const spec = { id, units: ["mm", "cm"], defaultUnit: "cm" };
     assert.equal(attributeError(spec, value), "");
-    assert.equal(dimensionWithUnit(spec, value), value + " cm");
-    assert.equal(dimensionWithUnit(spec, "2,5"), "2.5 cm");
-    assert.equal(dimensionWithUnit(spec, "20 mm"), "20 mm");
-    assert.ok(attributeError({ ...spec, units: ["mm"] }, value));
+    assert.equal(attributeWithUnit(spec, value), value + " cm");
+    assert.equal(attributeWithUnit(spec, "2,5"), "2.5 cm");
+    assert.equal(attributeWithUnit(spec, "20 mm"), "20 mm");
     assert.equal(attributeError(spec, value + " cm"), "");
     assert.match(attributeError(spec, value + " kg"), /mm, cm/);
     assert.equal(attributeError(spec, "6,5 mm"), "");
@@ -18,6 +17,24 @@ test("medidas del producto: completar centímetros y respetar unidades explícit
   assert.equal(attributeError({ id: "COUNT", number: true }, "7"), "");
   assert.ok(attributeError({ id: "COUNT", number: true }, "7 cm"));
   assert.equal(attributeError({ id: "MODEL" }, "GP40"), "");
+});
+
+test("ángulos, pesos y valores múltiples aceptan números solos y conservan unidades explícitas", () => {
+  const angle = { id: "ROTATION_ANGLE", units: ["°"], defaultUnit: "°" };
+  assert.equal(attributeWithUnit(angle, "180"), "180 °");
+  assert.equal(attributeWithUnit(angle, "180°"), "180°");
+  assert.equal(attributeWithUnit(angle, "0"), "0 °");
+  assert.equal(attributeWithUnit(angle, ""), "");
+  assert.equal(attributeError(angle, "180"), "");
+  assert.ok(attributeError(angle, "180 kg"));
+  const weight = { id: "MAX_SUPPORTED_WEIGHT", units: ["g", "kg"], defaultUnit: "kg" };
+  assert.equal(attributeWithUnit(weight, "1,5"), "1.5 kg");
+  assert.equal(attributeWithUnit(weight, "250 g"), "250 g");
+  const many = { ...angle, multiple: true };
+  assert.equal(attributeWithUnit(many, "-2,5; 90°"), "-2.5 °, 90°");
+  assert.equal(attributeError(many, "-2,5; 90°"), "");
+  assert.ok(attributeError(many, "-2,5; 90 kg"));
+  assert.equal(attributeWithUnit({ number: true }, "12"), "12");
 });
 import assert from "node:assert/strict";
 import { stepOf, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, withUnit, several, mlSearchLink, parseDecimal, showDecimal } from "./publicador.js";

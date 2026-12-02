@@ -65,15 +65,18 @@ const ATTRIBUTE_NAMES = { COLOR: "Color", SIZE: "Talle", MAIN_COLOR: "Color" };
 // El cuerpo de una publicación, como trastienda (ml.publicacion_desde_fila).
 function itemBody(part, data, specs) {
   const condition = { Nuevo: "new", Usado: "used" }[data.attributes?.ITEM_CONDITION];
-  const multiple = new Set(specs.filter((a) => a.multiple).map((a) => a.id));
+  const specById = new Map(specs.map((a) => [a.id, a]));
   const attributes = [];
   for (const [id, value] of Object.entries(part.attributes)) {
     if (value === "" || value == null) continue;
-    const values = multiple.has(id) ? rules.several(value) : [];
-    const bareDimension = /^(?:(?:ITEM|PRODUCT)_)?(?:WIDTH|HEIGHT|LENGTH)$/.test(id) && /^\d+(?:[.,]\d+)?$/.test(String(value).trim());
-    const valueName = bareDimension && specs.find((a) => a.id === id)?.units?.includes("cm")
-      ? String(value).trim().replace(",", ".") + " cm" : String(value);
-    attributes.push(values.length >= 2 ? { id, values: values.map((name) => ({ name })) } : { id, value_name: valueName });
+    const spec = specById.get(id);
+    const unit = spec?.defaultUnit || (["VALUE_ADDED_TAX", "IMPORT_DUTY"].includes(id) ? "%" : null);
+    const parts = spec?.multiple ? rules.several(value) : [value];
+    const names = parts.map((part) => {
+      const number = String(part).trim();
+      return unit && /^[+-]?\d+(?:[.,]\d+)?$/.test(number) ? number.replace(",", ".") + " " + unit : String(part);
+    });
+    if (names.length) attributes.push(names.length > 1 ? { id, values: names.map((name) => ({ name })) } : { id, value_name: names[0] });
   }
   const trust = mlRules.trustPhotoUrl();
   const body = {
