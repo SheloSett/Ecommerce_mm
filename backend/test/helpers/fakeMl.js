@@ -117,6 +117,7 @@ class FakeMl {
   // ─── fetch ────────────────────────────────────────────────────────────────
   async fetch(url, init = {}) {
     const u = new URL(url);
+    if (u.hostname === "res.cloudinary.com" && !init.headers?.Authorization) return new Response(new Blob(["foto"], { type: "image/jpeg" }));
     if (u.origin !== "https://api.mercadolibre.com") throw new Error(`fetch a un host inesperado: ${u.origin}`);
     const method = init.method || "GET";
     const body = init.body;
@@ -179,6 +180,8 @@ class FakeMl {
     this.descriptions = new Map();
     this.createdSeq = 0;
     this.noUserProduct = false;
+    this.familyProducts = new Map();
+    this.pictureSeq = 0;
     return this;
   }
 
@@ -202,6 +205,31 @@ class FakeMl {
       const a = this.validateAnswers.shift();
       return a ? response(a.status, a.body) : response(204);
     }
+    if (method === "GET" && (m = u.pathname.match(/^\/user-products\/(MLAU\d+)$/))) {
+      const product = this.familyProducts.get(m[1]);
+      return product ? response(200, product) : response(404, {});
+    }
+    if (method === "POST" && u.pathname === "/pictures/items/upload") {
+      return body.get("file") ? response(201, { id: `picture-${++this.pictureSeq}` }) : response(400, {});
+    }
+    if (method === "GET" && u.pathname === "/user-products-families/123456") {
+      return response(200, { child_attributes_ids: ["COLOR"] });
+    }
+    if (method === "POST" && u.pathname === "/user-products-families/123456/user-products") {
+      const payload = JSON.parse(body);
+      const id = `MLAU7${String(this.familyProducts.size + 1).padStart(6, "0")}`;
+      const product = { id, family_id: 123456, user_id: this.userId, attributes: payload.attributes };
+      this.familyProducts.set(id, product);
+      this.addUp(id, 0);
+      return response(201, product);
+    }
+    if (method === "POST" && (m = u.pathname.match(/^\/user-products\/(MLAU\d+)\/items$/))) {
+      if (!this.familyProducts.has(m[1])) return response(404, {});
+      const id = `MLA8${String(++this.createdSeq).padStart(8, "0")}`;
+      this.addItem(id, { up: m[1] });
+      this.created.push({ id, body: JSON.parse(body) });
+      return response(201, this.itemJson(id));
+    }
     if (method === "POST" && u.pathname === "/items") {
       const a = this.createAnswers.shift();
       if (a === "timeout") throw timeoutError();
@@ -211,6 +239,8 @@ class FakeMl {
       const id = `MLA9${String(this.createdSeq).padStart(8, "0")}`;
       const up = this.noUserProduct ? null : `MLAU9${String(this.createdSeq).padStart(6, "0")}`;
       if (up) this.addUp(up, payload.available_quantity);
+      if (up) this.familyProducts.set(up, { id: up, family_id: 123456, user_id: this.userId,
+        attributes: payload.attributes.map((a) => ({ id: a.id, values: a.values || [{ name: a.value_name }] })) });
       const sku = (payload.attributes || []).find((x) => x.id === "SELLER_SKU")?.value_name || null;
       this.addItem(id, { up, title: payload.family_name, sku });
       this.created.push({ id, body: payload });
@@ -240,6 +270,8 @@ class FakeMl {
 
     for (const fn of this.hooks.onPut.splice(0)) fn();
     const wanted = payload.available_quantity;
+    const sku = payload.attributes?.find((a) => a.id === "SELLER_SKU")?.value_name;
+    if (sku) item.sku = sku;
     const stored = this.putStore ?? wanted;
     this.putStore = null;
     for (const [id, other] of this.items) if (other.user_product_id === item.user_product_id) this.snapshot(id);

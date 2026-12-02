@@ -50,6 +50,7 @@ router.get("/categories", ...guard, wrap(async (req, who) => fichas.searchCatego
 router.get("/categories/:id", ...guard, wrap(async (req) => fichas.categoryInfo(req.params.id)));
 
 router.get("/fichas/:id/publish", ...guard, wrap(async (req) => publisher.preview(req.params.id)));
+router.get("/fichas/:id/ml-family", ...guard, wrap(async (req) => publisher.publishedFamily(req.params.id)));
 router.post("/fichas/:id/publish", ...guard, wrap(async (req, who) => publisher.publish(req.params.id, req.body || {}, who)));
 
 module.exports = router;

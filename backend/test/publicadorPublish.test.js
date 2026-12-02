@@ -111,14 +111,54 @@ describe("publicar una ficha", () => {
 
   test("con variantes, si un color ya está en Mercado Libre, publica solo los otros y la web con todos", async () => {
     ficha({ stock: 0, variants: [{ value: "Negro", stock: 2, price: 0, photos: ["foto-1"] }, { value: "Blanco", stock: 3, price: 0, photos: ["foto-2"] }], variant_attribute: "COLOR" });
-    ml.addItem("MLA1000088", { up: "MLAU88", sku: "AUR1-NEGRO" });
+    ml.addItem("MLA1000088", { up: "MLAU888", sku: "AUR1-NEGRO" });
+    ml.familyProducts.set("MLAU888", { id: "MLAU888", family_id: 123456, user_id: ml.userId, attributes: [{ id: "COLOR", values: [{ name: "Negro" }] }] });
     const r = await publish();
     await mlWorker.kick(ctx());
     assert.equal(r.ok, true, r.message);
-    assert.deepEqual(ml.created.map((c) => c.body.attributes.find((a) => a.id === "SELLER_SKU").value_name), ["AUR1-BLANCO"]);
+    assert.deepEqual(ml.created.map((c) => ml.items.get(c.id).sku), ["AUR1-BLANCO"]);
+    assert.equal(r.familyPermalink, "https://www.mercadolibre.com.ar/up/MLAU888");
     assert.deepEqual(db.productVariant.map((v) => [v.sku, v.stock]), [["AUR1-NEGRO", 2], ["AUR1-BLANCO", 3]]);
     assert.deepEqual(r.items.map((i) => [i.value, i.linked]), [["Blanco", true]]);
     assert.match(r.message, /Una parte ya estaba en Mercado Libre/);
+  });
+
+  test("cuatro colores comparten una ficha con fotos, precio, SKU y stock por variante", async () => {
+    const colors = ["Rojo", "Negro", "Blanco", "Azul"];
+    ficha({ channels: { ml: true, web: false } });
+    db.pubFoto.push({ ...db.pubFoto[0], id: "foto-4", position: 3, url: PHOTO(4) });
+    row().data.variants = colors.map((value, i) => ({ value, stock: i + 1, price: 30000 + i, photos: ["foto-" + (i + 1)] }));
+    const r = await publish();
+    assert.equal(r.ok, true, r.message);
+    assert.equal(ml.calls.filter((c) => c.method === "POST" && c.path === "/items").length, 1);
+    assert.equal(ml.calls.filter((c) => c.method === "POST" && c.path === "/user-products-families/123456/user-products").length, 3);
+    for (const [i, entry] of r.items.entries()) {
+      const item = ml.items.get(entry.itemId);
+      assert.equal(item.sku, "AUR1-" + colors[i].toUpperCase());
+      assert.equal(ml.qty(item.user_product_id), i + 1);
+      assert.equal(ml.created[i].body.price, 30000 + i);
+    }
+    assert.equal((await publisher.publishedFamily(FICHA, ctx())).permalink, r.familyPermalink);
+    const lastUp = ml.items.get(r.items[3].itemId).user_product_id;
+    ml.familyProducts.get(lastUp).family_id = 555;
+    await assert.rejects(publisher.publishedFamily(FICHA, ctx()), /Azul.*misma ficha/);
+  });
+
+  test("si ML no confirma la familia inicial, conserva el primer ítem y detiene los demás", async () => {
+    ficha({ variants: [{ value: "Rojo", stock: 1, photos: ["foto-1"] }, { value: "Negro", stock: 1, photos: ["foto-2"] }] });
+    ml.noUserProduct = true;
+    const r = await publish();
+    assert.equal(r.ok, false);
+    assert.equal(r.state, "partial");
+    assert.equal(ml.created.length, 1);
+    assert.equal(r.familyPermalink, undefined);
+    assert.match(r.message, /Mercado Libre todavía no confirmó/);
+  });
+
+  test("al publicar un borrador guardado con medidas sin unidad agrega cm sólo si corresponde", () => {
+    const part = { photos: [], attributes: { HEIGHT: "6", WIDTH: "7,5", LENGTH: "8 mm", WEIGHT: "5" } };
+    const specs = Object.keys(part.attributes).map((id) => ({ id, units: id === "WEIGHT" ? ["g"] : ["cm", "mm"] }));
+    assert.deepEqual(publisher.itemBody(part, {}, specs).attributes.map((a) => a.value_name), ["6 cm", "7.5 cm", "8 mm", "5"]);
   });
 
   test("si no se puede consultar si ya está en Mercado Libre, no publica nada en ningún lado", async () => {

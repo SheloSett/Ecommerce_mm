@@ -84,13 +84,13 @@ async function readCapped(res) {
  * Una llamada. path empieza con "/" y ya viene armado con identificadores validados.
  * @returns {Promise<{ok:true,status:number,data:any,headers:any}|{ok:false,kind:string,status:number,message:string,retryAfterMs?:number|null,data?:any}>}
  */
-async function call({ method = "GET", path, token, json, form, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS }) {
+async function call({ method = "GET", path, token, json, form, multipart, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS }) {
   if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) {
     return { ok: false, kind: "rejected", status: 0, message: "Dirección inválida" };
   }
   const headers = { Accept: "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
-  let body;
+  let body = multipart;
   if (json !== undefined) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(json);
@@ -121,7 +121,9 @@ async function call({ method = "GET", path, token, json, form, fetchImpl = globa
   let data = null;
   if (text.trim()) {
     try {
-      data = JSON.parse(text);
+      // Algunos family_id superan los 64 bits con signo. Conservar los dígitos originales (Node 22).
+      data = text.includes('"family_id"') ? JSON.parse(text, (key, value, context) =>
+        key === "family_id" && typeof value === "number" ? context.source : value) : JSON.parse(text);
     } catch {
       if (res.ok) return { ok: false, kind: "bad_response", status: res.status, message: "Respuesta inesperada de Mercado Libre" };
     }

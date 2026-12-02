@@ -186,6 +186,7 @@ export const pubApi = {
   categories:  (q) => api.get("/pub/categories", { params: { q } }),
   category:    (catId) => api.get(`/pub/categories/${catId}`, { timeout: 30000 }),
   preview:     (id) => api.get(`/pub/fichas/${id}/publish`, { timeout: 30000 }),
+  mlFamily:    (id) => api.get(`/pub/fichas/${id}/ml-family`, { timeout: 120000 }),
   publish:     (id, version) => api.post(`/pub/fichas/${id}/publish`, { version }, { timeout: 300000 }),
 };
 

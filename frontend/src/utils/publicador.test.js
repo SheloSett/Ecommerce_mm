@@ -1,10 +1,14 @@
 import { test } from "node:test";
-import { attributeError } from "./publicador.js";
+import { attributeError, dimensionWithUnit } from "./publicador.js";
 
-test("medidas del producto: los valores viejos sin unidad se marcan hasta corregir cada campo", () => {
+test("medidas del producto: completar centímetros y respetar unidades explícitas", () => {
   for (const [id, value] of [["WIDTH", "7"], ["HEIGHT", "6"], ["LENGTH", "8"]]) {
     const spec = { id, units: ["mm", "cm"] };
-    assert.match(attributeError(spec, value), /7 cm/);
+    assert.equal(attributeError(spec, value), "");
+    assert.equal(dimensionWithUnit(spec, value), value + " cm");
+    assert.equal(dimensionWithUnit(spec, "2,5"), "2.5 cm");
+    assert.equal(dimensionWithUnit(spec, "20 mm"), "20 mm");
+    assert.ok(attributeError({ ...spec, units: ["mm"] }, value));
     assert.equal(attributeError(spec, value + " cm"), "");
     assert.match(attributeError(spec, value + " kg"), /mm, cm/);
     assert.equal(attributeError(spec, "6,5 mm"), "");

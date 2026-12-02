@@ -2,8 +2,16 @@
 // ficha se comporte igual. Funciones puras, con tests en publicador.test.js.
 
 // Mercado Libre distingue los números puros de las medidas que se envían con su unidad.
-export function attributeError(spec, raw) {
+export function dimensionWithUnit(spec, raw) {
   const value = String(raw ?? "").trim();
+  if (/^(?:(?:ITEM|PRODUCT)_)?(?:WIDTH|HEIGHT|LENGTH)$/.test(spec?.id) && spec.units?.includes("cm") && /^\d+(?:[.,]\d+)?$/.test(value)) {
+    return withUnit(value, "cm");
+  }
+  return raw;
+}
+
+export function attributeError(spec, raw) {
+  const value = String(dimensionWithUnit(spec, raw) ?? "").trim();
   if (!value) return "";
   if (spec.number) return /^[+-]?\d+(?:[.,]\d+)?$/.test(value) ? "" : "Escribí sólo el número.";
   if (!Array.isArray(spec.units)) return "";

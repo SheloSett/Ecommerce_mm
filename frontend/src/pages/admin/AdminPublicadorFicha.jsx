@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom"
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
 import { pubApi, mlApi, categoriesApi } from "../../services/api";
-import { STEPS, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, several, mlSearchLink, parseDecimal, showDecimal, attributeError } from "../../utils/publicador";
+import { STEPS, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, several, mlSearchLink, parseDecimal, showDecimal, attributeError, dimensionWithUnit } from "../../utils/publicador";
 import { flattenTree, indentedLabel } from "../../utils/categoryTree";
 import { formatPrice } from "../../utils/formatPrice";
 import { shrink } from "./AdminPublicador";
@@ -232,6 +232,7 @@ function AttributeField({ spec, value, onChange, error }) {
   return (
     <label className="text-xs font-semibold text-slate-600">{label}
       <input id={id} aria-invalid={!!error} aria-describedby={description} value={value || ""} onChange={(e) => onChange(e.target.value)}
+        onBlur={() => { const next = dimensionWithUnit(spec, value); if (next !== value) onChange(next); }}
         placeholder={spec.units?.length ? `Ej.: 7 ${spec.units.includes("cm") ? "cm" : spec.units[0]}` : undefined}
         list={spec.values?.length ? `opts-${spec.id}` : undefined} className={`${input} mt-1 font-normal ${error ? "ring-2 ring-red-600" : ""}`} />
       {message}
@@ -495,16 +496,20 @@ function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, onZoom, busy,
   const byStep = problemsByStep(pending);
   const result = ficha.result;
   const locked = ["published", "partial", "uncertain", "publishing"].includes(ficha.state);
-  const specs = new Map((cat?.attributes || []).map((a) => [a.id, a.name]));
+  const specs = new Map((cat?.attributes || []).map((a) => [a.id, a]));
   const shownAttrs = Object.entries(form.attributes || {}).filter(([k, v]) => v && !FIXED.includes(k));
   return (
     <div className="space-y-4">
       {ficha.state === "published" && (
         <div className="rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-900 space-y-1">
           <b>Este producto ya está publicado.</b>
-          {(result?.items || []).map((it) => <div key={it.itemId}>Mercado Libre{it.value ? ` «${it.value}»` : ""}: {mlLink(it) ? <a href={mlLink(it)} target="_blank" rel="noopener noreferrer" className="underline">{it.itemId}</a> : it.itemId}{it.active ? " · comparte stock" : ""}</div>)}
-          {(result?.alreadyInMl || []).map((a) => <div key={a.sku}>Mercado Libre{a.value ? ` «${a.value}»` : ""}: ya estaba ({a.itemIds.join(", ")})</div>)}
-          {ficha.productId && <div>En la web: <Link to={`/admin/productos?search=${encodeURIComponent(ficha.sku)}`} className="underline">ver el producto</Link></div>}
+          {form.variants?.length > 1 && (result?.items?.length || result?.alreadyInMl?.length) ? (
+            <PublishedVariants key={ficha.id} fichaId={ficha.id} result={result} />
+          ) : <>
+            {(result?.items || []).map((it) => <div key={it.itemId}>Mercado Libre{it.value ? ` «${it.value}»` : ""}: {mlLink(it) ? <a href={mlLink(it)} target="_blank" rel="noopener noreferrer" className="underline">{it.itemId}</a> : it.itemId}{it.active ? " · comparte stock" : ""}</div>)}
+            {(result?.alreadyInMl || []).map((a) => <div key={a.sku}>Mercado Libre{a.value ? ` «${a.value}»` : ""}: ya estaba ({a.itemIds.join(", ")})</div>)}
+          </>}
+          {ficha.productId && <WebProductLinks productId={ficha.productId} sku={ficha.sku} />}
           <div className="text-xs">El video se sube desde Mercado Libre.</div>
         </div>
       )}
@@ -558,7 +563,7 @@ function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, onZoom, busy,
             {(form.variants || []).length > 0 && <div className="text-xs text-slate-600">{form.variants.map((v) => v.value).filter(Boolean).join(" · ")}</div>}
             <div className="text-xs text-slate-500">Publicación Clásica · Retiro en persona{form.prep_days ? ` · ${form.prep_days} días de preparación` : ""}</div>
             {cat && <div className="text-xs text-slate-500">{cat.path} › {cat.name}</div>}
-            {shownAttrs.length > 0 && <ul className="text-xs text-slate-600 pt-1">{shownAttrs.map(([k, v]) => <li key={k}>{specs.get(k) || k}: {v}</li>)}</ul>}
+            {shownAttrs.length > 0 && <ul className="text-xs text-slate-600 pt-1">{shownAttrs.map(([k, v]) => <li key={k}>{specs.get(k)?.name || k}: {locked ? v : dimensionWithUnit(specs.get(k), v)}</li>)}</ul>}
           </div>
         </div>
         <pre className="whitespace-pre-wrap font-sans text-xs text-slate-700 bg-slate-50 rounded-xl p-3 max-h-64 overflow-y-auto">{form.description}</pre>
@@ -631,7 +636,7 @@ function PublishModal({ preview, busy, onConfirm, onClose }) {
             {preview.listings.map((l, i) => (l.existing
               ? <div key={i} className="text-amber-800">{l.value ? `«${l.value}»: ya` : "Ya"} está en Mercado Libre ({l.existing.permalink ? <a href={l.existing.permalink} target="_blank" rel="noopener noreferrer" className="underline">{l.existing.itemId}</a> : l.existing.itemId}{l.existing.status === "paused" ? ", pausada" : ""}): no se publica otra vez.</div>
               : <div key={i}>{l.value ? `«${l.value}»: ` : ""}{formatPrice(l.price)} · {l.stock} unidades · {l.photos} fotos + la placa de IGWT</div>))}
-            {fresh.length > 1 && <div className="text-xs text-slate-600">Sale una publicación por variante, unidas en la misma página.</div>}
+            {preview.listings.length > 1 && <div className="text-xs text-slate-600">Los compradores eligen la variante desde una ficha. Mercado Libre asigna un código a cada opción.</div>}
             {fresh.length > 0 && <div className="text-xs text-slate-600">Clásica, sin envío gratis, con retiro en persona.</div>}
             {fresh.length > 0 && preview.mlMode !== "OBSERVAR" && preview.mlMode !== "ACTIVO" && <div className="text-xs text-red-700 font-semibold">Mercado Libre está en {preview.mlMode === "APAGADO" ? "Apagado" : "desconectado"}: pasalo a Observar en Configuración → Mercado Libre para poder publicar.</div>}
             {!web && !fresh.length && <div className="text-xs text-red-700 font-semibold">Ya está todo en Mercado Libre y no marcaste la web: no hay nada para publicar.</div>}
@@ -658,6 +663,35 @@ function PublishModal({ preview, busy, onConfirm, onClose }) {
 const mlLink = (it) => it.permalink || (/^MLA\d+$/.test(it.itemId || "") ? `https://articulo.mercadolibre.com.ar/MLA-${it.itemId.slice(3)}` : null);
 
 // Lo que salió al publicar, con los links.
+function WebProductLinks({ productId, sku }) {
+  return <div className="flex flex-col items-start gap-1">
+    <Link to={`/producto/${encodeURIComponent(productId)}`} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline">Ver ficha en el catálogo</Link>
+    <Link to={`/admin/productos?search=${encodeURIComponent(sku)}`} className="text-blue-700 underline">Ver en el panel de administración</Link>
+  </div>;
+}
+
+function PublishedVariants({ result, fichaId }) {
+  const [link, setLink] = useState(result.familyPermalink);
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState("");
+  const check = async () => {
+    setChecking(true);
+    setError("");
+    try { setLink((await pubApi.mlFamily(fichaId)).data.permalink); }
+    catch (err) { setError(errorText(err, "No se pudo comprobar la agrupación en Mercado Libre.")); }
+    finally { setChecking(false); }
+  };
+  return <div className="space-y-1">
+    {link ? <a className="text-blue-700 underline" href={link} target="_blank" rel="noopener noreferrer">Ver ficha con variantes en Mercado Libre</a>
+      : <button type="button" disabled={checking} onClick={check} className="underline">{checking ? "Consultando…" : "Comprobar si las variantes están juntas en Mercado Libre"}</button>}
+    {error && <p role="alert" className="text-red-700">{error}</p>}
+    <details className="text-xs"><summary>Detalle de las variantes</summary>
+      {result.items?.map((it) => <div key={it.itemId}>{it.value} · {it.itemId}{it.active ? " · comparte stock" : it.linked ? " · vinculada" : ""}</div>)}
+      {result.alreadyInMl?.map((a) => <div key={a.sku}>{a.value} · {a.itemIds.join(", ")} · ya estaba publicada</div>)}
+    </details>
+  </div>;
+}
+
 function DoneModal({ result, sku, onClose }) {
   const items = result.items || [];
   return (
@@ -665,17 +699,18 @@ function DoneModal({ result, sku, onClose }) {
       <div className="w-full max-w-lg bg-white rounded-2xl shadow-xl p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
         <h3 className="font-bold text-slate-800">{result.ok ? "✅ Publicado" : "⚠ Hay que revisar"}</h3>
         {result.message && <p className="text-sm text-slate-700">{result.message}</p>}
-        {items.map((it) => (
+        {result.familyPermalink && <div className="rounded-xl bg-yellow-50 border border-yellow-200 p-3 text-sm"><PublishedVariants result={result} /></div>}
+        {!result.familyPermalink && items.map((it) => (
           <div key={it.itemId} className="rounded-xl bg-yellow-50 border border-yellow-200 p-3 text-sm">
             <b>🤝 Mercado Libre{it.value ? ` «${it.value}»` : ""}:</b>{" "}
             {mlLink(it) ? <a href={mlLink(it)} target="_blank" rel="noopener noreferrer" className="text-blue-700 underline break-all">{mlLink(it)}</a> : it.itemId}
             <div className="text-xs text-slate-600">{it.itemId}{it.active ? " · comparte stock con la web" : it.linked ? " · vinculada (falta activar el stock compartido)" : " · sin vincular"}</div>
           </div>
         ))}
-        {(result.alreadyInMl || []).map((a) => <div key={a.sku} className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm">Mercado Libre{a.value ? ` «${a.value}»` : ""}: ya estaba ({a.itemIds.join(", ")}), no se publicó otra vez.</div>)}
+        {!result.familyPermalink && (result.alreadyInMl || []).map((a) => <div key={a.sku} className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm">Mercado Libre{a.value ? ` «${a.value}»` : ""}: ya estaba ({a.itemIds.join(", ")}), no se publicó otra vez.</div>)}
         {result.productId && (
           <div className="rounded-xl bg-blue-50 border border-blue-200 p-3 text-sm">
-            <b>🌐 La web:</b> <Link to={`/admin/productos?search=${encodeURIComponent(sku)}`} className="text-blue-700 underline">ver el producto</Link>
+            <b>🌐 La web</b><WebProductLinks productId={result.productId} sku={sku} />
           </div>
         )}
         {(result.warnings || []).length > 0 && <ul className="text-xs text-amber-900 list-disc pl-5">{result.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}

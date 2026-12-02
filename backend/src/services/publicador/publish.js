@@ -16,6 +16,7 @@
 const prisma = require("../../lib/prisma");
 const rules = require("./rules");
 const fichas = require("./fichas");
+const mlFamily = require("./mlFamily");
 const api = require("../ml/mlApi");
 const mlRules = require("../ml/mlPublishRules");
 const mlPublish = require("../ml/mlPublish");
@@ -69,7 +70,10 @@ function itemBody(part, data, specs) {
   for (const [id, value] of Object.entries(part.attributes)) {
     if (value === "" || value == null) continue;
     const values = multiple.has(id) ? rules.several(value) : [];
-    attributes.push(values.length >= 2 ? { id, values: values.map((name) => ({ name })) } : { id, value_name: String(value) });
+    const bareDimension = /^(?:(?:ITEM|PRODUCT)_)?(?:WIDTH|HEIGHT|LENGTH)$/.test(id) && /^\d+(?:[.,]\d+)?$/.test(String(value).trim());
+    const valueName = bareDimension && specs.find((a) => a.id === id)?.units?.includes("cm")
+      ? String(value).trim().replace(",", ".") + " cm" : String(value);
+    attributes.push(values.length >= 2 ? { id, values: values.map((name) => ({ name })) } : { id, value_name: valueName });
   }
   const trust = mlRules.trustPhotoUrl();
   const body = {
@@ -188,6 +192,24 @@ async function unitsOfExisting(productId, d) {
   return units;
 }
 
+function familyEntries(items, already, axis) {
+  return [...already.map(({ itemIds, value }) => {
+    if (itemIds.length !== 1) throw new Problem(`Hay varias publicaciones para «${value}». Revisalas en Mercado Libre.`, 409);
+    return { itemId: itemIds[0], value, axis };
+  }), ...items.map(({ itemId, value }) => ({ itemId, value, axis }))];
+}
+
+async function publishedFamily(id, rawCtx = {}) {
+  const f = await fichas.loadFicha(id);
+  const entries = familyEntries(f.result?.items || [], f.result?.alreadyInMl || [], f.data.variant_attribute || "COLOR");
+  if (entries.length < 2 || entries.length !== f.data.variants?.length) throw new Problem("Faltan variantes publicadas para comprobar la ficha.");
+  const ctx = makeCtx(rawCtx);
+  const s = await mlPublish.session(ctx);
+  if (!s.ok) throw new Problem(s.error, s.status || 400);
+  const family = await mlFamily.commonFamily(entries, s, ctx);
+  return { permalink: family.permalink };
+}
+
 /** Publicar: { version }. La persona ya confirmó en la pantalla. */
 async function publish(id, { version } = {}, actor, rawCtx = {}) {
   const ctx = makeCtx(rawCtx);
@@ -206,6 +228,10 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
   let s = null;
   const parts = [];
   const already = []; // las que ya estaban en Mercado Libre con ese SKU: no se publican otra vez
+  const grouped = toMl && d.variants?.length > 1;
+  const axis = d.variant_attribute || "COLOR";
+  let family = null;
+  const pictureCache = new Map();
   let bodies = [];
   if (toMl) {
     s = await mlPublish.session(ctx);
@@ -224,6 +250,9 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
     }
     if (!parts.length && !toWeb) {
       throw new Problem(`Ya está publicado en Mercado Libre (${already.flatMap((a) => a.itemIds).join(", ")}) y no elegiste la web: no hay nada para publicar.`, 409);
+    }
+    if (grouped && already.length) {
+      family = await mlFamily.commonFamily(familyEntries([], already, axis), s, ctx);
     }
     bodies = parts.map((p) => itemBody(p, d, info.attributes));
     for (let i = 0; i < parts.length; i++) {
@@ -263,6 +292,7 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
     result.warnings.push(`${a.value ? `«${a.value}» ya` : "Ya"} estaba en Mercado Libre con el SKU ${a.sku} (${a.itemIds.join(", ")}): no se publicó otra vez ahí.${toWeb ? " Para que comparta el stock con la web, vinculala desde Productos → Mercado Libre." : ""}`);
   }
   let created = 0;
+  let uncertain = false;
   try {
     // 2. La web.
     let units = new Map([["", null]]);
@@ -287,8 +317,15 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       const named = part.value ? ` «${part.value}»` : "";
-      let r = await api.createItem(s.token, bodies[i], { fetchImpl: ctx.fetchImpl });
-      if (!r.ok && r.kind === "auth") {
+      const inFamily = grouped && !!family;
+      let r = inFamily ? await mlFamily.addVariant({
+        family, axis, body: bodies[i], session: s, ctx, pictures: pictureCache,
+        recordProduct: async (userProductId) => {
+          (result.familyVariants ||= []).push({ value: part.value, userProductId });
+          await prisma.pubFicha.update({ where: { id: f.id }, data: { result } });
+        },
+      }) : await api.createItem(s.token, bodies[i], { fetchImpl: ctx.fetchImpl });
+      if (!inFamily && !r.ok && r.kind === "auth") {
         const again = await getAccessToken({ now: ctx.now, cfg: ctx.cfg, fetchImpl: ctx.fetchImpl, force: true });
         if (again.ok) { s.token = again.token; r = await api.createItem(s.token, bodies[i], { fetchImpl: ctx.fetchImpl }); }
       }
@@ -296,7 +333,10 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
         const rej = r.ok ? null : mlRules.rejection(r);
         const why = rej ? rej.reasons.join(" | ") : (r.ok ? "respuesta rara" : r.message);
         result.message = `${created ? `Quedaron publicadas ${created} de ${parts.length}. ` : "No se publicó nada en Mercado Libre. "}Mercado Libre no aceptó la publicación${named}: ${why}`;
-        if (!rej && !(r.kind === "auth" || r.kind === "forbidden")) result.message += " (no se sabe si llegó a crearse: revisá en Mercado Libre antes de volver a probar)";
+        if (!rej && !(r.kind === "auth" || r.kind === "forbidden")) {
+          uncertain = true;
+          result.message += " (no se sabe si llegó a crearse: revisá en Mercado Libre antes de volver a probar)";
+        }
         if (r.kind === "rate_limit") await brake(ctx, r.retryAfterMs);
         break;
       }
@@ -307,6 +347,16 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
       const entry = { itemId: item.id, permalink: mlPublish.safePermalink(item.permalink) || `https://articulo.mercadolibre.com.ar/MLA-${String(item.id).slice(3)}`, value: part.value, linked: false, active: false };
       result.items.push(entry);
       await prisma.pubFicha.update({ where: { id: f.id }, data: { result } }); // anotado al momento
+      if (inFamily) {
+        const expected = result.familyVariants.at(-1).userProductId;
+        if (item.user_product_id !== expected || String(item.seller_id) !== String(s.account.mlUserId)) throw new Problem(`Revisá el vínculo de ${item.id} con «${part.value}».`);
+        const configured = await api.call({ method: "PUT", path: `/items/${item.id}`, token: s.token, fetchImpl: ctx.fetchImpl,
+          json: { attributes: r.extraAttributes, available_quantity: part.stock } });
+        if (!configured.ok || configured.data?.available_quantity !== part.stock) {
+          throw new Problem(`Revisá las características y el stock de «${part.value}» (${item.id}). ${configured.message || ""}`);
+        }
+      }
+      if (grouped && !family) family = await mlFamily.commonFamily([{ itemId: item.id, value: part.value, axis }], s, ctx);
       const desc = await api.setDescription(s.token, item.id, d.description, { fetchImpl: ctx.fetchImpl });
       if (!desc.ok) result.warnings.push(`No se cargó la descripción de ${item.id}${named}: cargala a mano en Mercado Libre.`);
       if (!toWeb) continue;
@@ -325,14 +375,19 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
       if (act.ok) entry.active = true;
       else result.warnings.push(`${item.id}${named} quedó vinculada; para compartir el stock, activala en Productos → Mercado Libre (${act.error}).`);
     }
+    if (grouped && !result.message) {
+      const verified = await mlFamily.commonFamily(familyEntries(result.items, already, axis), s, ctx);
+      result.familyPermalink = verified.permalink;
+    }
   } catch (err) {
     console.error("[publicador] publicar:", err);
-    result.message = `${result.message ? `${result.message} ` : ""}Algo falló a mitad de camino: revisá la web y Mercado Libre antes de volver a probar.`;
+    uncertain = !!err.uncertain;
+    result.message = err instanceof Problem ? err.message : "Algo falló a mitad de camino: revisá la web y Mercado Libre antes de volver a probar.";
   }
 
   const everything = (!toMl || created === parts.length) && !result.message;
-  const anything = created > 0 || result.webCreated;
-  const state = everything ? "published" : anything ? "partial" : "draft";
+  const anything = created > 0 || result.webCreated || result.familyVariants?.length;
+  const state = everything ? "published" : anything ? "partial" : uncertain ? "uncertain" : "draft";
   if (everything) {
     const newMl = toMl && parts.length > 0;
     const where = newMl && toWeb ? "Publicado en Mercado Libre y en la web." : newMl ? "Publicado en Mercado Libre." : "Publicado en la web.";
@@ -342,4 +397,4 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
   return { ok: everything, state, ...result };
 }
 
-module.exports = { preview, publish, itemBody, squareUrl, plainToHtml, createWebProduct };
+module.exports = { preview, publish, publishedFamily, itemBody, squareUrl, plainToHtml, createWebProduct };
