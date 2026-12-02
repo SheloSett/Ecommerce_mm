@@ -97,6 +97,7 @@ function categoryAttributes(raw) {
       values: (Array.isArray(a.values) ? a.values : []).slice(0, 25).map((v) => String(v?.name || "").slice(0, 60)).filter(Boolean),
       variation: !!tags.allow_variations,
       number: a.value_type === "number",
+      ...(a.value_type === "number_unit" ? { units: (a.allowed_units || []).map((u) => u.id).filter(Boolean) } : {}),
       // Admite varios valores (01/12/2026, el publicador: se marcan con casillas y se mandan juntos)
       multiple: !!tags.multivalued,
     });

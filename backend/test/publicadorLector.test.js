@@ -77,6 +77,27 @@ describe("leer las fotos y armar la ficha", () => {
     assert.equal(d.confidence, "alta");
   });
 
+  test("la ficha GP40 usa las medidas del producto aun si Claude no las repite en atributos", async () => {
+    const paper = {
+      ...team0, unidades: 5, producto: { largo_cm: 6, ancho_cm: 7, alto_cm: 8, peso_g: 48 },
+      paquete: { largo_cm: 7, ancho_cm: 20, alto_cm: 20, peso_g: 70 },
+    };
+    const attributes = [
+      { id: "LENGTH", units: ["cm"] }, { id: "WIDTH", units: ["mm"] }, { id: "HEIGHT", units: ["cm"] },
+      { id: "WEIGHT", units: ["kg"] }, { id: "MAIN_COLOR", values: ["Blanco", "Azul"] }, { id: "IS_WATERPROOF", values: ["Sí", "No"] },
+    ];
+    const read = (patch) => lector.draft(fakeClaude(() => ({ json: { ...DRAFT, color: "Blanco", atributos: [], datos_del_equipo: paper, ...patch } })),
+      { sku: "GP40", urls: urls(1), category: "Accesorios", attributes });
+    const d = await read({});
+    assert.deepEqual(attributes.map((a) => d.attributes[a.id]), ["6 cm", "70 mm", "8 cm", "0.048 kg", "Blanco", undefined]);
+    assert.deepEqual(Object.values(d.package).map((p) => p.value), ["7 cm", "20 cm", "20 cm", "70 g"]);
+    const partial = await read({ datos_del_equipo: { ...paper, producto: team0.producto }, color: "Azul, Blanco",
+      atributos: [{ id: "IS_WATERPROOF", valor: "Si", confirmado: true }] });
+    assert.equal(partial.attributes.IS_WATERPROOF, "Sí");
+    assert.equal(partial.attributes.HEIGHT, undefined);
+    assert.equal(partial.attributes.MAIN_COLOR, undefined);
+  });
+
   test("en varios colores: el pedido lo dice y el color no se carga", async () => {
     const c = fakeClaude(() => ({ json: { ...DRAFT, datos_del_equipo: team0 } }));
     const d = await lector.draft(c, { sku: "GP178", urls: urls(2), colors: ["Negro", "Rojo"] });

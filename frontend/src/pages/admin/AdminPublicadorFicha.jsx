@@ -856,13 +856,18 @@ export default function AdminPublicadorFicha() {
         const keep = (ids) => (ids || []).filter((x) => alive.has(x)); // las que se quitaron mientras leía, no
         const pkg = {};
         for (const [field] of PKG) if (r.package?.[field] && !base.attributes?.[field]) pkg[field] = r.package[field].value;
+        // Al releer, completar las características vacías sin pisar las revisadas en la ficha.
+        const attributes = { ...r.attributes };
+        for (const id of Object.keys(r.attributeNames || {})) {
+          if (String(base.attributes?.[id] ?? "").trim()) delete attributes[id];
+        }
         const prev = new Map((base.variants || []).map((v) => [v.value.toLowerCase(), v]));
         const next = {
           ...base,
           title: r.title,
           description: r.description,
           category: r.category?.id || r.categories?.[0]?.id || base.category,
-          attributes: { ...base.attributes, ...r.attributes, ...pkg },
+          attributes: { ...base.attributes, ...attributes, ...pkg },
           skip_photos: [...new Set([...keep(base.skip_photos), ...keep(r.paperPhotos)])],
         };
         if (r.variants?.length > 1) {

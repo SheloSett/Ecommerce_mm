@@ -155,6 +155,33 @@ const measures = (raw) => {
   return { length: r.largo_cm, width: r.ancho_cm, height: r.alto_cm, weight: r.peso_g };
 };
 
+// Solo dimensiones del artículo entero: por ejemplo MAX_HEIGHT y PACKAGE_HEIGHT son otros datos.
+const PRODUCT_MEASURES = {
+  HEIGHT: "height", WIDTH: "width", LENGTH: "length", WEIGHT: "weight",
+};
+function productMeasure(spec, product) {
+  const key = PRODUCT_MEASURES[spec.id.replace(/^(?:ITEM|PRODUCT)_/, "")];
+  const value = product[key];
+  if (!Number.isFinite(value) || value <= 0) return "";
+  const units = key === "weight" ? { g: 1, kg: 0.001, mg: 1000 } : { cm: 1, mm: 10, m: 0.01 };
+  const base = Object.keys(units)[0];
+  if (spec.number) {
+    // Un campo sin unidad sólo es inequívoco si la etiqueta la indica.
+    const unit = spec.name?.match(/\b(cm|mm|m|kg|mg|g)\b/i)?.[1]?.toLowerCase();
+    return unit && units[unit] ? String(Number((value * units[unit]).toPrecision(12))) : "";
+  }
+  const unit = spec.units?.length ? Object.keys(units).find((u) => spec.units.includes(u)) : base;
+  return unit ? `${Number((value * units[unit]).toPrecision(12))} ${unit}` : "";
+}
+
+const fold = (text) => text.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+function categoryValue(spec, value) {
+  if (!spec.values?.length || spec.units) return value;
+  const parts = spec.multiple ? rules.several(value) : [value];
+  const matches = parts.map((part) => spec.values.find((v) => fold(v) === fold(part))).filter(Boolean);
+  return [...new Set(matches)].join(", ");
+}
+
 /**
  * La ficha a partir de las fotos (el draft de trastienda). category: nombre de la categoría de ML; attributes: las
  * de la categoría [{ id, name, required, values, multiple }]; colors: nombres si se publica en varios colores.
@@ -167,12 +194,13 @@ async function draft(client, { sku, urls, notes = "", category = null, attribute
   if (String(notes || "").trim()) request += `\n\nNota del equipo:\n${String(notes).trim()}`;
   const allowed = new Map(attributes.map((a) => [a.id, a]));
   if (category && allowed.size) {
-    request += `\n\nCategoría de Mercado Libre: ${category}.\nCaracterísticas de la categoría:`;
+    request += `\n\nCategoría de Mercado Libre: ${category}. Completá también las características opcionales confirmadas, aunque ya cites el dato en la descripción. Usá las medidas del producto para Altura, Ancho, Largo y Peso. Si el papel indica tres dimensiones sin etiquetas, leelas en orden largo × ancho × alto y anotá en dudas que se revise el orden. Cuando la nota enumera varios colores disponibles, no elijas uno como principal salvo que puedas identificar el de esta unidad. Para afirmar o negar que es a prueba de agua hace falta una indicación explícita del equipo o del fabricante.\nCaracterísticas de la categoría:`;
     for (const a of allowed.values()) {
       request += `\n- ${a.id} | ${a.name}`;
       if (a.required) request += " | obligatoria";
       if (a.multiple) request += " | admite varios valores: poné todos los confirmados, separados por coma y espacio";
-      if (a.values?.length) request += ` | opciones: ${a.values.join(", ")}`;
+      if (a.units?.length) request += ` | unidades: ${a.units.join(", ")}`;
+      if (!a.units && a.values?.length) request += ` | opciones: ${a.values.join(", ")}`;
     }
   }
   request += "\n\nPrepará el borrador de la ficha a partir de estas fotos.";
@@ -194,13 +222,8 @@ async function draft(client, { sku, urls, notes = "", category = null, attribute
     IMPORT_DUTY: "0 %",
     SELLER_SKU: sku,
   };
-  let color = colors.length ? "" : clean(data.color, 60);
+  const color = colors.length ? "" : clean(data.color, 60);
   if (color && !allowed.size) attrs.COLOR = color;
-  else if (color && allowed.has("COLOR")) {
-    const options = allowed.get("COLOR").values || [];
-    color = options.length ? options.find((v) => v.toLowerCase() === color.toLowerCase()) || "" : color;
-    if (color) attrs.COLOR = color;
-  }
   const doubts = (Array.isArray(data.dudas) ? data.dudas : []).filter((d) => typeof d === "string").map((d) => clean(d, 400));
   // El código leído en la caja vale solo si su dígito verificador da bien.
   const barcode = clean(data.codigo_de_barras, 40).replace(/\D/g, "");
@@ -208,26 +231,27 @@ async function draft(client, { sku, urls, notes = "", category = null, attribute
   else if (barcode) doubts.push(`El código de barras leído en la foto (${barcode}) no da bien: copialo del envase.`);
   for (const item of Array.isArray(data.atributos) ? data.atributos : []) {
     if (!item || typeof item !== "object" || !allowed.has(item.id)) continue;
-    if (item.confirmado === false || (colors.length && (item.id === "COLOR" || item.id === "MAIN_COLOR"))) continue;
+    if (item.confirmado !== true || (colors.length && (item.id === "COLOR" || item.id === "MAIN_COLOR"))) continue;
     const spec = allowed.get(item.id);
-    let value = clean(item.valor, 200);
-    if (spec.values?.length) {
-      const picked = [];
-      for (const part of spec.multiple ? rules.several(value) : [value]) {
-        const match = spec.values.find((v) => v.toLowerCase() === part.toLowerCase());
-        if (match && !picked.includes(match)) picked.push(match);
-      }
-      value = picked.join(", ");
-    }
+    const value = categoryValue(spec, clean(item.valor, 200));
     if (value) attrs[spec.id] = value;
   }
+  const team = data.datos_del_equipo || {};
+  const product = measures(team.producto);
   for (const spec of allowed.values()) {
+    const measured = productMeasure(spec, product);
+    if (measured) attrs[spec.id] = measured;
+    if (!attrs[spec.id] && color && (spec.id === "COLOR" || spec.id === "MAIN_COLOR")) {
+      const isSingle = !/[,;/]|\s+y\s+/i.test(color);
+      const value = (spec.multiple || isSingle) && categoryValue(spec, color);
+      if (value) attrs[spec.id] = value;
+    }
     if (spec.required && !attrs[spec.id]) doubts.push(`Mercado Libre pide «${spec.name}» y no se pudo confirmar con las fotos.`);
   }
   if (DOUBT_WORDS.test(body)) doubts.unshift("La descripción quedó con una frase de duda: corregila antes de publicar.");
 
   const shown = content.length - 1;
-  const team = data.datos_del_equipo && typeof data.datos_del_equipo === "object" ? data.datos_del_equipo : {};
+
   const paperPhotos = [...new Set((Array.isArray(team.fotos_del_papel) ? team.fotos_del_papel : []).filter((n) => isInt(n) && n >= 1 && n <= shown))].sort((a, b) => a - b);
   const photoIssues = (Array.isArray(data.fotos_con_problemas) ? data.fotos_con_problemas : [])
     .filter((i) => i && isInt(i.foto) && i.foto >= 1 && i.foto <= shown && clean(i.motivo, 200))
@@ -236,7 +260,7 @@ async function draft(client, { sku, urls, notes = "", category = null, attribute
   const units = team.unidades;
   return {
     stock: isInt(units) && units > 0 && units <= 100000 ? units : 0,
-    package: rules.packageProposal(measures(team.producto), measures(team.paquete)),
+    package: rules.packageProposal(product, measures(team.paquete)),
     paperText: clean(team.texto, 1500),
     paperPhotos,
     photoIssues,

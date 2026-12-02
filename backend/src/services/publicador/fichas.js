@@ -352,11 +352,16 @@ async function aiDraft(id, { notes = "" } = {}, actor, rawCtx = {}) {
   const { ctx, s } = await mlSession(rawCtx);
   if (s.ok) {
     try {
-      const idf = await lector.identify(client, pickedUrls, note);
-      query = idf.query;
-      categories = query ? await mlPublish.suggestCategories(s.token, query, ctx) : [];
-      if (categories[0]) {
-        const info = await categoryInfo(categories[0].id, rawCtx).catch(() => null);
+      let categoryId = f.data.category;
+      if (!categoryId) {
+        const idf = await lector.identify(client, pickedUrls, note);
+        query = idf.query;
+        categories = query ? await mlPublish.suggestCategories(s.token, query, ctx) : [];
+        categoryId = categories[0]?.id;
+      }
+      if (categoryId) {
+        const info = await categoryInfo(categoryId, rawCtx).catch(() => null);
+        if (!info) mlError = true;
         if (info) {
           category = info;
           attributes = info.attributes;
