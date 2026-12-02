@@ -235,8 +235,11 @@ function AttributeField({ spec, value, onChange }) {
 
 function StepDatos({ ficha, form, set, setAttr, cat, ai, similar, busy, onTitles, titles, onCategory }) {
   const attrs = form.attributes || {};
-  const visible = (cat?.attributes || []).filter((a) => a.required || attrs[a.id]);
-  const optional = (cat?.attributes || []).filter((a) => !a.required && !attrs[a.id]);
+  // Separar según la ficha guardada, no según cada tecla: mover un campo entre estas
+  // secciones lo desmonta y pierde el foco al escribir o borrar. Se reagrupan al guardar.
+  const savedAttrs = ficha.data.attributes || {};
+  const visible = (cat?.attributes || []).filter((a) => a.required || savedAttrs[a.id]);
+  const optional = (cat?.attributes || []).filter((a) => !a.required && !savedAttrs[a.id]);
   // Cada aviso apunta a su foto por id (si se reordenaron, el número es el de ahora; si se quitó, no aparece).
   const issues = (ai.photoIssues || [])
     .map((i) => ({ ...i, n: i.id ? ficha.photos.findIndex((p) => p.id === i.id) + 1 : i.photo }))
