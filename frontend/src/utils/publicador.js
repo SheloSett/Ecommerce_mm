@@ -69,12 +69,13 @@ export function estadoText(state, problems = 0) {
 }
 
 // El paso con el que se abre la ficha (trastienda): publicada → Revisar; sin fotos → Fotos; si no, el primero
-// con problemas de Datos o Precio, y si no hay, Revisar.
+// con problemas de Fotos, Datos o Precio, y si no hay, Revisar.
 export function firstStep(ficha) {
   if (!ficha) return "fotos";
   if (["published", "partial", "uncertain", "publishing"].includes(ficha.state)) return "revisar";
   if (!ficha.photos?.length) return "fotos";
   const by = problemsByStep(ficha.problems);
+  if (by.fotos.length) return "fotos";
   if (by.datos.length) return "datos";
   if (by.precio.length) return "precio";
   return "revisar";

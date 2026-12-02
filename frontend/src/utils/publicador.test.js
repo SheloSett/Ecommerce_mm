@@ -82,6 +82,7 @@ test("textos de lo que falta y del estado", () => {
 test("con qué paso se abre la ficha", () => {
   assert.equal(firstStep({ state: "published", photos: [{}], problems: [] }), "revisar");
   assert.equal(firstStep({ state: "draft", photos: [], problems: [] }), "fotos");
+  assert.equal(firstStep({ state: "draft", photos: [{}], problems: ["Hay 11 fotos seleccionadas."] }), "fotos");
   assert.equal(firstStep({ state: "draft", photos: [{}], problems: ["Falta categoría.", "Falta el precio."] }), "datos");
   assert.equal(firstStep({ state: "draft", photos: [{}], problems: ["Falta el precio."] }), "precio");
   assert.equal(firstStep({ state: "draft", photos: [{}], problems: ["Falta verificar: stock real."] }), "revisar");

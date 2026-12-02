@@ -32,6 +32,7 @@ router.get("/fichas", ...guard, wrap(async () => ({ fichas: await fichas.list() 
 router.get("/ml-prices", ...guard, wrap(async (req) => ({ prices: await fichas.liveMlPrices(String(req.query.ids || "").split(",")) })));
 router.post("/fichas", ...guard, wrap(async (req, who) => ({ created: true, ficha: await fichas.create(req.body, who) })));
 router.get("/fichas/:id", ...guard, wrap(async (req) => ({ ficha: await fichas.get(req.params.id) })));
+router.post("/fichas/:id/validate", ...guard, wrap((req) => fichas.validateDraft(req.params.id, req.body?.data)));
 router.put("/fichas/:id", ...guard, wrap(async (req, who) => ({ ficha: await fichas.save(req.params.id, req.body, who) })));
 router.delete("/fichas/:id", ...guard, wrap(async (req) => fichas.remove(req.params.id, req.body?.version)));
 

@@ -197,6 +197,12 @@ async function save(id, { data, version } = {}, actor) {
   return get(id);
 }
 
+async function validateDraft(id, data) {
+  const ficha = await loadFicha(id);
+  const clean = rules.productData(data, ficha.photos.map((photo) => photo.id));
+  return { problems: rules.publishProblems(clean, ficha.photos) };
+}
+
 /** Borrar una ficha que no se publicó (y sus fotos de Cloudinary). */
 async function remove(id, version) {
   const f = await loadFicha(id);
@@ -486,6 +492,6 @@ async function similar(id, title) {
 }
 
 module.exports = {
-  list, get, create, save, remove, possibleDuplicates, liveMlPrices, addPhoto, orderPhotos, deletePhoto, aiDraft, suggestVariants, titles,
+  list, get, create, save, validateDraft, remove, possibleDuplicates, liveMlPrices, addPhoto, orderPhotos, deletePhoto, aiDraft, suggestVariants, titles,
   searchCategories, categoryInfo, similar, cleanPhoto, fichaJson, loadFicha, jaccard, resetLimits, LOCKED,
 };

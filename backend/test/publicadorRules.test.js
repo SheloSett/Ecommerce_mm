@@ -59,6 +59,13 @@ describe("lo que le falta para publicar", () => {
   test("fotos: hasta 9 del producto (la décima es la placa); las apartadas no cuentan", () => {
     assert.ok(r.publishProblems(listo(), photos(10)).some((x) => /admite 9 fotos/.test(x)));
     assert.deepEqual(r.publishProblems(listo({ skip_photos: ["f10"] }), photos(10)), []);
+    const skip_photos = ["f1", "f2"];
+    const pending = () => r.publishProblems(listo({ skip_photos }), photos(13));
+    assert.match(pending()[0], /11 fotos seleccionadas.*«No publicarla» en 2 fotos/);
+    skip_photos.push("f3");
+    assert.match(pending()[0], /10 fotos seleccionadas.*«No publicarla» en 1 foto/);
+    skip_photos.push("f4");
+    assert.deepEqual(pending(), []);
   });
 
   test("variantes: una sola, sin nombre, sin foto propia o sin stock", () => {
@@ -73,6 +80,8 @@ describe("lo que le falta para publicar", () => {
   test("solo en la web: no pide categoría, paquete ni membrete de Mercado Libre; solo en ML: no pide lo de la web", () => {
     const soloWeb = r.publishProblems(listo({ channels: { ml: false, web: true }, category: "", price: 0, description: "Texto", attributes: {} }), photos(1));
     assert.deepEqual(soloWeb, []);
+    const variants = [{ value: "Negro", stock: 1, photos: ["f1"] }, { value: "Azul", stock: 1, photos: ["f2"] }];
+    assert.deepEqual(r.publishProblems(listo({ channels: { ml: false, web: true }, variants }), photos(12)), []);
     const soloMl = r.publishProblems(listo({ channels: { ml: true, web: false }, web: {} }), photos(1));
     assert.deepEqual(soloMl, []);
     assert.ok(r.publishProblems(listo({ channels: { ml: false, web: false } }), photos(1)).some((x) => /Elegí dónde/.test(x)));

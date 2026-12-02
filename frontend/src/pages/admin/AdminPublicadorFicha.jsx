@@ -730,6 +730,22 @@ export default function AdminPublicadorFicha() {
   const [step, setStep] = useState(null);
   const [rejection, setRejection] = useState(null);
   const [focusId, setFocusId] = useState(null);
+  const [validation, setValidation] = useState(null);
+  useEffect(() => {
+    if (!dirty || !form) return;
+    const request = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const { data } = await pubApi.validate(id, withoutEmpty(form), request.signal);
+        if (!request.signal.aborted) setValidation({ form, problems: data.problems });
+      } catch (err) {
+        if (request.signal.aborted) return;
+        if (err.response?.status === 400) setValidation({ form, problems: [errorText(err, "Revisá los datos ingresados.")] });
+        else setValidation({ form, failed: true });
+      }
+    }, 300);
+    return () => { clearTimeout(timer); request.abort(); };
+  }, [id, dirty, form]);
   useEffect(() => {
     if (!focusId || step !== "datos") return;
     const field = document.getElementById(`pub-attr-${focusId}`);
@@ -1033,7 +1049,9 @@ export default function AdminPublicadorFicha() {
   };
 
   if (!ficha || !form || !step) return <AdminLayout title="Publicar producto"><p className="text-sm text-slate-500">Cargando…</p></AdminLayout>;
-  const by = problemsByStep(ficha.problems);
+  const currentValidation = dirty && validation?.form === form ? validation : null;
+  const problems = currentValidation?.problems || ficha.problems;
+  const by = problemsByStep(problems);
   const locked = ["published", "partial", "uncertain", "publishing"].includes(ficha.state);
   const errors = {};
   const specs = cat && cat.id === form.category ? cat.attributes || [] : [];
@@ -1049,7 +1067,7 @@ export default function AdminPublicadorFicha() {
   const invalid = Object.keys(errors).length;
   const dataStatus = `Revisá ${invalid === 1 ? "1 campo" : invalid + " campos"} en Datos`;
   const hasNotice = !!rejection?.other.length;
-  const statusText = invalid ? dataStatus : hasNotice ? "Revisá el aviso de publicación" : estadoText(ficha.state, ficha.problems.length);
+  const statusText = invalid ? dataStatus : hasNotice ? "Revisá el aviso de publicación" : estadoText(ficha.state, problems.length);
   const idx = STEPS.findIndex((s) => s.id === step);
 
   return (
@@ -1067,7 +1085,7 @@ export default function AdminPublicadorFicha() {
             const n = by[s.id].length + (fieldProblem ? invalid : (bad ? 1 : 0));
             return (
               <button key={s.id} type="button" onClick={() => go(s.id)}
-                aria-current={step === s.id ? "step" : undefined} className={`rounded-xl border px-3 py-2 text-left ${bad ? "border-red-600 bg-red-50" : step === s.id ? "border-emerald-500 bg-emerald-50" : "border-slate-200 bg-white"}`}>
+                aria-current={step === s.id ? "step" : undefined} className={`rounded-xl border px-3 py-2 text-left ${bad ? "border-red-600 bg-red-50" : n ? "border-amber-400 bg-amber-50" : step === s.id ? "border-emerald-500 bg-emerald-50" : "border-slate-200 bg-white"} ${step === s.id && n ? "ring-2 ring-offset-1 ring-slate-500" : ""}`}>
                 <div className="text-sm font-semibold text-slate-800"><span className={`inline-flex w-5 h-5 mr-1 rounded-full items-center justify-center text-[11px] ${n ? "bg-slate-200" : "bg-emerald-500 text-white"}`}>{n ? i + 1 : "✓"}</span>{s.label}</div>
                 <div className={`text-[11px] ${bad ? "text-red-700" : "text-slate-500"}`}>{fieldProblem ? dataStatus : bad ? "Revisá el aviso" : faltanText(n)}</div>
               </button>
@@ -1075,6 +1093,13 @@ export default function AdminPublicadorFicha() {
           })}
         </div>
 
+        {currentValidation?.failed && <p role="status" className="text-sm text-amber-800">No se pudo comprobar el cambio. Los avisos corresponden a la última versión guardada.</p>}
+        {!locked && step !== "revisar" && by[step]?.length > 0 && (
+          <div aria-live="polite" className="rounded-xl border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950">
+            <p className="font-semibold">Pendiente en {STEPS[idx].label}</p>
+            <ul className="list-disc pl-5">{by[step].map((reason, i) => <li key={i}>{reason}</li>)}</ul>
+          </div>
+        )}
         {locked && step !== "revisar" && <p className="rounded-xl bg-slate-100 p-3 text-sm text-slate-600">Esta ficha ya se publicó: se puede mirar pero no cambiar. Los cambios se hacen desde el producto en la web o en Mercado Libre.</p>}
         {invalid > 0 && <div className="rounded-xl border border-red-400 bg-red-50 p-3 text-sm text-red-800">
           <p className="font-semibold">Corregí estas características del producto en Datos</p>
@@ -1096,7 +1121,7 @@ export default function AdminPublicadorFicha() {
 
         <div className="fixed bottom-0 inset-x-0 lg:left-64 bg-white/95 border-t border-slate-200 p-3 flex items-center justify-between gap-2 z-30">
           <button type="button" disabled={idx === 0 || reading} onClick={() => go(STEPS[idx - 1].id)} className={`${btn} border border-slate-300 text-slate-700`}>‹ Atrás</button>
-          <span className={`text-xs font-semibold px-2 py-1 rounded-full ${invalid || ["partial", "uncertain"].includes(ficha.state) ? "bg-red-100 text-red-700" : ficha.state === "published" ? "bg-emerald-100 text-emerald-800" : !ficha.problems.length ? "bg-blue-100 text-blue-800" : "bg-amber-100 text-amber-800"}`}>{statusText}{dirty && !locked ? " · sin guardar" : ""}</span>
+          <span className={`text-xs font-semibold px-2 py-1 rounded-full ${invalid || ["partial", "uncertain"].includes(ficha.state) ? "bg-red-100 text-red-700" : ficha.state === "published" ? "bg-emerald-100 text-emerald-800" : !problems.length ? "bg-blue-100 text-blue-800" : "bg-amber-100 text-amber-800"}`}>{statusText}{dirty && !locked ? " · sin guardar" : ""}</span>
           {idx < STEPS.length - 1
             ? <button type="button" disabled={!!busy || reading} onClick={() => go(STEPS[idx + 1].id)} className={`${btn} bg-emerald-500 text-white`}>{reading ? "Claude está leyendo…" : locked ? "Siguiente ›" : "Guardar y seguir ›"}</button>
             : <span />}

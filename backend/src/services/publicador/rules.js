@@ -234,11 +234,14 @@ function publishProblems(data, photos) {
       const own = v.photos.filter((id) => have.has(id)).length;
       if (!v.value) problems.push(`Falta el nombre de la variante ${i + 1}.`);
       if (!own) problems.push(`La variante ${name} no tiene ninguna foto propia.`);
-      else if (own + common > PHOTO_ROOM) problems.push(`La variante ${name} junta ${own + common} fotos y Mercado Libre admite ${PHOTO_ROOM} (la décima es la placa de IGWT).`);
+      else if (toMl && own + common > PHOTO_ROOM) problems.push(`La variante ${name} tiene ${own + common} fotos entre propias y compartidas. Dejá hasta ${PHOTO_ROOM} para reservar lugar para la placa de IGWT.`);
       if (v.stock < 1) problems.push(`Cargá el stock de la variante ${name}.`);
     });
   } else {
-    if (toMl && visible.length > PHOTO_ROOM) problems.push(`Mercado Libre admite ${PHOTO_ROOM} fotos del producto (la décima es la placa de IGWT) y hay ${visible.length}: quitá algunas o separalas por color.`);
+    if (toMl && visible.length > PHOTO_ROOM) {
+      const excess = visible.length - PHOTO_ROOM;
+      problems.push(`Hay ${visible.length} fotos seleccionadas. El publicador admite ${PHOTO_ROOM} fotos del producto para Mercado Libre y reserva un lugar para la placa de IGWT. Marcá «No publicarla» en ${excess === 1 ? "1 foto" : excess + " fotos"} más.`);
+    }
     if (data.stock < 1) problems.push("Se necesita stock mayor que cero para publicar.");
   }
 
