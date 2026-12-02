@@ -56,10 +56,6 @@ function plainToHtml(text) {
   return out.join("");
 }
 
-const num = (v, unit) => {
-  const m = String(v || "").match(new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*${unit}$`));
-  return m ? Number(m[1]) : null;
-};
 const ATTRIBUTE_NAMES = { COLOR: "Color", SIZE: "Talle", MAIN_COLOR: "Color" };
 
 // El cuerpo de una publicación, como trastienda (ml.publicacion_desde_fila).
@@ -71,7 +67,8 @@ function itemBody(part, data, specs) {
     if (value === "" || value == null) continue;
     const spec = specById.get(id);
     const unit = spec?.defaultUnit || (["VALUE_ADDED_TAX", "IMPORT_DUTY"].includes(id) ? "%" : null);
-    const parts = spec?.multiple ? rules.several(value) : [value];
+    const mlValue = mlRules.mlPackageValue(id, value);
+    const parts = spec?.multiple ? rules.several(mlValue) : [mlValue];
     const names = parts.map((part) => {
       const number = String(part).trim();
       return unit && /^[+-]?\d+(?:[.,]\d+)?$/.test(number) ? number.replace(",", ".") + " " + unit : String(part);
@@ -134,7 +131,7 @@ async function createWebProduct(f, photos, actor) {
   const w = d.web || {};
   const visible = rules.shown(d, photos);
   const name = d.title.trim().toUpperCase().slice(0, 200);
-  const weightG = num(d.attributes?.SELLER_PACKAGE_WEIGHT, "g");
+  const weightG = mlRules.packageMeasure(d.attributes?.SELLER_PACKAGE_WEIGHT, "g");
   const product = await prisma.product.create({
     data: {
       name,
@@ -149,9 +146,9 @@ async function createWebProduct(f, photos, actor) {
       stock: d.variants?.length ? 0 : d.stock,
       sku: f.sku,
       weight: weightG ? weightG / 1000 : null,
-      length: num(d.attributes?.SELLER_PACKAGE_LENGTH, "cm"),
-      width: num(d.attributes?.SELLER_PACKAGE_WIDTH, "cm"),
-      height: num(d.attributes?.SELLER_PACKAGE_HEIGHT, "cm"),
+      length: mlRules.packageMeasure(d.attributes?.SELLER_PACKAGE_LENGTH, "cm"),
+      width: mlRules.packageMeasure(d.attributes?.SELLER_PACKAGE_WIDTH, "cm"),
+      height: mlRules.packageMeasure(d.attributes?.SELLER_PACKAGE_HEIGHT, "cm"),
       visibility: ["AMBOS", "MINORISTA", "MAYORISTA"].includes(w.visibility) ? w.visibility : "AMBOS",
       // Oculto en la web = despublicado a mano (que lo agotado no lo vuelva a publicar solo)
       ...(w.active === false ? { active: false, hiddenByAdmin: true } : {}),

@@ -38,6 +38,18 @@ function trustPhotoUrl(env = process.env) {
 const VARIANT_LIMIT = 20;
 const R36_MIN_PRICE = 119990;
 const PACKAGE = ["SELLER_PACKAGE_LENGTH", "SELLER_PACKAGE_WIDTH", "SELLER_PACKAGE_HEIGHT", "SELLER_PACKAGE_WEIGHT"];
+function packageMeasure(value, unit) {
+  const match = String(value ?? "").trim().match(/^(\d+(?:[.,]\d+)?)\s*(cm|g)$/);
+  return match && match[2] === unit ? Number(match[1].replace(",", ".")) : null;
+}
+
+// ML exige enteros para el envío. Redondear al armar el pedido conserva la medida real en la ficha.
+function mlPackageValue(id, value) {
+  if (!PACKAGE.includes(id)) return value;
+  const unit = id === "SELLER_PACKAGE_WEIGHT" ? "g" : "cm";
+  const n = packageMeasure(value, unit);
+  return n > 0 ? Math.ceil(n) + " " + unit : value;
+}
 const PACKAGE_LABELS = {
   SELLER_PACKAGE_LENGTH: "el largo del paquete",
   SELLER_PACKAGE_WIDTH:  "el ancho del paquete",
@@ -110,7 +122,7 @@ function itemBody({ title, category, price, qty, pictures, attributes }) {
     condition: "new",
     listing_type_id: "gold_special",
     pictures: pictures.map((source) => ({ source })),
-    attributes: Object.entries(attributes).filter(([, v]) => v !== "" && v != null).map(([id, value_name]) => ({ id, value_name: String(value_name) })),
+    attributes: Object.entries(attributes).filter(([, v]) => v !== "" && v != null).map(([id, value]) => ({ id, value_name: String(mlPackageValue(id, value)) })),
     // Política comercial fija: sin envío gratis, con retiro en persona.
     shipping: { local_pick_up: true, free_shipping: false },
   };
@@ -172,8 +184,7 @@ function publishProblems(data) {
   if (String(attrs.IMPORT_DUTY || "").replace(/\s/g, "").replace(/%$/, "") !== "0") problems.push("El impuesto interno tiene que ser 0 %.");
   for (const field of PACKAGE) {
     const unit = field.endsWith("WEIGHT") ? "g" : "cm";
-    const m = String(attrs[field] || "").match(new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*${unit}$`));
-    const n = m ? Number(m[1]) : NaN;
+    const n = packageMeasure(attrs[field], unit);
     if (!(n > 0 && n <= 100000)) problems.push(`Completá ${PACKAGE_LABELS[field]} en ${unit}.`);
   }
   // Por el título, el nombre en la página o el SKU: un título cambiado no la saca de la regla.
@@ -218,6 +229,7 @@ function rejection(r) {
 }
 
 module.exports = {
+  packageMeasure, mlPackageValue,
   HEADER, FOOTER, CLOSING, TITLE_LIMIT, LISTING_PHOTOS, PRODUCT_PHOTOS, TRUST_PHOTO_PATH, trustPhotoUrl, VARIANT_LIMIT, PACKAGE, MARGIN, OWN_ATTRIBUTES,
   descriptionWith, packageFromProduct, skuCode, listingParts, itemBody, jpgUrl, publishProblems, translate, rejection,
 };

@@ -174,6 +174,22 @@ describe("publicar una ficha", () => {
     }
   });
 
+  test("paquete decimal: valida y publica enteros en ML y conserva la medida de la web", async () => {
+    ficha();
+    Object.assign(row().data.attributes, { SELLER_PACKAGE_HEIGHT: "3,5 cm", SELLER_PACKAGE_LENGTH: "8.5 cm", SELLER_PACKAGE_WIDTH: "5 cm", SELLER_PACKAGE_WEIGHT: "107,1 g", HEIGHT: "3.5 cm" });
+    const result = await publish();
+    assert.equal(result.ok, true, result.message);
+    const validated = JSON.parse(ml.calls.find((c) => c.path === "/items/validate").body);
+    for (const body of [validated, ml.created[0].body]) {
+      const attrs = Object.fromEntries(body.attributes.map((a) => [a.id, a.value_name]));
+      assert.deepEqual([attrs.SELLER_PACKAGE_HEIGHT, attrs.SELLER_PACKAGE_LENGTH, attrs.SELLER_PACKAGE_WIDTH, attrs.SELLER_PACKAGE_WEIGHT, attrs.HEIGHT],
+        ["4 cm", "9 cm", "5 cm", "108 g", "3.5 cm"]);
+    }
+    assert.equal(db.product[0].height, 3.5);
+    assert.equal(db.product[0].length, 8.5);
+    assert.equal(db.product[0].weight, 107.1 / 1000);
+  });
+
   test("si no se puede consultar si ya está en Mercado Libre, no publica nada en ningún lado", async () => {
     ficha();
     ml.skuSearchFails = true;

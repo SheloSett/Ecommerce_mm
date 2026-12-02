@@ -120,12 +120,20 @@ export function parsePrice(text) {
 
 // Medidas del paquete: "12 cm" ↔ "12".
 export function measureNumber(text) {
-  const m = String(text || "").match(/^(\d+(?:\.\d+)?)/);
+  const m = String(text || "").trim().replace(",", ".").match(/^(\d+(?:\.\d+)?)/);
   return m ? m[1] : "";
 }
+export function parsePackageNumber(value) {
+  const text = String(value ?? "").trim().replace(",", ".");
+  return /^\d*\.?\d*$/.test(text) && Number.isFinite(Number(text)) ? Number(text) : 0;
+}
+export function packageRoundingHint(value, unit) {
+  const n = parsePackageNumber(value);
+  return Number.isInteger(n) ? "" : `Mercado Libre recibirá ${Math.ceil(n)} ${unit}.`;
+}
 export function measureText(value, unit) {
-  const s = String(value ?? "").trim().replace(",", ".");
-  return /^\d+(\.\d+)?$/.test(s) && Number(s) > 0 ? `${Number(s)} ${unit}` : "";
+  const n = parsePackageNumber(value);
+  return n > 0 ? `${n} ${unit}` : "";
 }
 
 export const PACKAGE_FIELDS = [

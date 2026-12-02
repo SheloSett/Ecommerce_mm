@@ -5,6 +5,7 @@ import AdminLayout from "../../components/AdminLayout";
 import { pubApi, mlApi, categoriesApi } from "../../services/api";
 import { STEPS, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, several, mlSearchLink, parseDecimal, showDecimal, attributeError, attributeWithUnit } from "../../utils/publicador";
 import { flattenTree, indentedLabel } from "../../utils/categoryTree";
+import { parsePackageNumber, packageRoundingHint } from "../../utils/mlTexts";
 import { formatPrice } from "../../utils/formatPrice";
 import { shrink } from "./AdminPublicador";
 
@@ -36,14 +37,14 @@ function errorText(err, fallback) {
 }
 // Casilla de plata o de medida: guarda el texto como se escribe ("29999," mientras se tipean los centavos) y
 // manda el número. Antes se convertía en cada tecla y la coma o el punto desaparecían (el dueño, 01/12/2026).
-function DecimalInput({ value, onChange, className }) {
+function DecimalInput({ value, onChange, className, parse = parseDecimal }) {
   const n = Number(value) || 0;
   const [text, setText] = useState(showDecimal(n));
   // Si el valor cambia desde afuera (lo cargó Claude, se recargó la ficha), mostrar el nuevo.
-  useEffect(() => { if (parseDecimal(text) !== n) setText(showDecimal(n)); }, [n]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (parse(text) !== n) setText(showDecimal(n)); }, [n, parse]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <input inputMode="decimal" value={text} className={className}
-      onChange={(e) => { const t = e.target.value.replace(/[^\d.,]/g, ""); setText(t); onChange(parseDecimal(t)); }} />
+      onChange={(e) => { const t = e.target.value.replace(/[^\d.,]/g, ""); setText(t); onChange(parse(t)); }} />
   );
 }
 
@@ -433,7 +434,8 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories }) {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {PKG.map(([field, label, unit]) => (
             <label key={field} className="text-xs font-semibold text-slate-600">{label} ({unit})
-              <DecimalInput value={measure(attrs[field], unit)} onChange={(n) => setAttr(field, n > 0 ? `${n} ${unit}` : "")} className={`${input} mt-1 font-normal`} />
+              <DecimalInput parse={parsePackageNumber} value={measure(attrs[field], unit)} onChange={(n) => setAttr(field, n > 0 ? `${n} ${unit}` : "")} className={`${input} mt-1 font-normal`} />
+              {ch.ml !== false && <span className="font-normal">{packageRoundingHint(measure(attrs[field], unit), unit)}</span>}
             </label>
           ))}
         </div>

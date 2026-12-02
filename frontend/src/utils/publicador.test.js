@@ -92,6 +92,7 @@ test("sumar palabras al título, medidas y varios valores", () => {
   assert.deepEqual(addWords("Soporte para gopro", "soporte gopro moto"), { title: "Soporte para gopro moto", added: 1 });
   assert.deepEqual(addWords("Soporte gopro", "soporte gopro"), { title: "Soporte gopro", added: 0 });
   assert.equal(measure("12 cm", "cm"), "12");
+  assert.equal(measure("3,5 cm", "cm"), "3.5");
   assert.equal(measure("350 g", "g"), "350");
   assert.equal(measure("doce", "cm"), "");
   assert.equal(withUnit("12,5", "cm"), "12.5 cm");

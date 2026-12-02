@@ -90,7 +90,7 @@ export function addWords(title, phrase) {
 
 // "12 cm" → 12; "350 g" → 350; otra cosa → "".
 export function measure(value, unit) {
-  const m = String(value || "").match(new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*${unit}$`));
+  const m = String(value || "").trim().replace(",", ".").match(new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*${unit}$`));
   return m ? m[1] : "";
 }
 export function withUnit(value, unit) {

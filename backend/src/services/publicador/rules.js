@@ -261,8 +261,7 @@ function publishProblems(data, photos) {
     if (String(attrs.IMPORT_DUTY || "").replace(/\s/g, "").replace(/%+$/, "") !== "0") problems.push("El impuesto interno debe ser 0%.");
     for (const field of PACKAGE) {
       const unit = field.endsWith("WEIGHT") ? "g" : "cm";
-      const m = String(attrs[field] || "").match(new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*${unit}$`));
-      const n = m ? Number(m[1]) : NaN;
+      const n = ml.packageMeasure(attrs[field], unit);
       if (!(Number.isFinite(n) && n > 0 && n <= 100000)) problems.push(`Completá ${PACKAGE_LABELS[field]} con un valor positivo en ${unit}.`);
     }
   }
@@ -289,7 +288,10 @@ function stepOf(problem) {
   return "datos";
 }
 
-const size = (v, limit) => (typeof v === "number" && Number.isFinite(v) && v > 0 && v <= limit ? v : 0);
+function size(value, limit) {
+  const n = typeof value === "string" && /^\d+(?:[.,]\d+)?$/.test(value.trim()) ? Number(value.trim().replace(",", ".")) : value;
+  return Number.isFinite(n) && n > 0 && n <= limit ? n : 0;
+}
 const fmt = (n) => String(Math.round(n * 100) / 100);
 
 /**

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
 import { mlApi } from "../../services/api";
-import { PACKAGE_FIELDS, measureNumber, parsePrice, publishPayload, feeText } from "../../utils/mlTexts";
+import { PACKAGE_FIELDS, measureNumber, packageRoundingHint, parsePrice, publishPayload, feeText } from "../../utils/mlTexts";
 
 // "Publicar en Mercado Libre" (desde "En la página y no en Mercado Libre"). La IA arma el borrador con
 // lo que ya está en la página; la persona lo revisa, pone el precio de Mercado Libre (se ve la
@@ -313,6 +313,7 @@ export default function MlPublishModal({ product, onClose, onDone }) {
                   {PACKAGE_FIELDS.map((f) => (
                     <label key={f.id} className="text-xs text-slate-600">{f.label} ({f.unit})
                       <input value={form.own[f.id]} inputMode="decimal" onChange={(e) => setOwn(f.id, e.target.value)} className={input} />
+                      {packageRoundingHint(form.own[f.id], f.unit)}
                     </label>
                   ))}
                 </div>

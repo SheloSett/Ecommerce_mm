@@ -136,5 +136,6 @@ describe("paquete desde el papel", () => {
       SELLER_PACKAGE_HEIGHT: { value: "3 cm", source: "margin" },
     });
     assert.deepEqual(r.packageProposal({}, { length: 15, width: 10, height: 4, weight: 250 }).SELLER_PACKAGE_WEIGHT, { value: "250 g", source: "paper" });
+    assert.deepEqual(r.packageProposal({}, { height: "3,5" }).SELLER_PACKAGE_HEIGHT, { value: "3.5 cm", source: "paper" });
   });
 });

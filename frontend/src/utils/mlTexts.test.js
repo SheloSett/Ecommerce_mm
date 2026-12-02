@@ -1,7 +1,7 @@
 // Tests de los textos del panel de Mercado Libre. Correr con: npm test (desde frontend/)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accountStatus, poolStatus, numbersMatch, cycleKind, parseStockNumber, since, matchSource, filterMissing, aiSearchText, parsePrice, measureNumber, measureText, publishPayload, feeText } from "./mlTexts.js";
+import { accountStatus, poolStatus, numbersMatch, cycleKind, parseStockNumber, since, matchSource, filterMissing, aiSearchText, parsePrice, measureNumber, measureText, packageRoundingHint, publishPayload, feeText } from "./mlTexts.js";
 
 test("estado de la cuenta", () => {
   assert.equal(accountStatus("CONECTADA").tone, "ok");
@@ -91,6 +91,10 @@ test("publicar: precio como lo escribe una persona", () => {
 
 test("publicar: medidas del paquete y lo que se manda", () => {
   assert.equal(measureNumber("12.5 cm"), "12.5");
+  assert.equal(measureNumber("3,5 cm"), "3.5");
+  assert.equal(packageRoundingHint("3,5", "cm"), "Mercado Libre recibirá 4 cm.");
+  assert.equal(packageRoundingHint("3.001", "cm"), "Mercado Libre recibirá 4 cm.");
+  assert.equal(packageRoundingHint("3,0", "cm"), "");
   assert.equal(measureText("12,5", "cm"), "12.5 cm");
   assert.equal(measureText("0", "g"), "");
   const p = publishPayload({

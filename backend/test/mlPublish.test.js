@@ -277,7 +277,9 @@ describe("publicar", () => {
   test("sin variantes: valida, crea, carga la descripción y queda vinculada y compartiendo stock", async () => {
     product();
     const d = await draftOf();
-    const r = await mlPublish.publish(1, payloadFrom(d), "Ana", ctx());
+    const payload = payloadFrom(d);
+    payload.attributes.SELLER_PACKAGE_WIDTH = "5,2 cm";
+    const r = await mlPublish.publish(1, payload, "Ana", ctx());
     await finish();
     assert.equal(r.ok, true, r.error);
     assert.equal(r.error, null);
@@ -302,6 +304,7 @@ describe("publicar", () => {
     assert.equal(attrs.SELLER_SKU, "LP40");
     assert.equal(attrs.VALUE_ADDED_TAX, "21 %");
     assert.equal(attrs.SELLER_PACKAGE_HEIGHT, "4 cm");
+    assert.equal(attrs.SELLER_PACKAGE_WIDTH, "6 cm");
     assert.equal(attrs.LINE, "LP");
     assert.ok(ml.descriptions.get(item.itemId).startsWith("IGWTStore te trae lo mejor"));
 
