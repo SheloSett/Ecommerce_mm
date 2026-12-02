@@ -169,7 +169,8 @@ export const pubApi = {
   create:      (sku) => api.post("/pub/fichas", { sku }),
   get:         (id) => api.get(`/pub/fichas/${id}`),
   save:        (id, data, version) => api.put(`/pub/fichas/${id}`, { data, version }),
-  remove:      (id) => api.delete(`/pub/fichas/${id}`),
+  remove:      (id, version) => api.delete(`/pub/fichas/${id}`, { data: { version } }),
+  mlPrices:    (ids) => api.get("/pub/ml-prices", { params: { ids: ids.join(",") }, timeout: 35000 }),
   addPhoto:    (id, file, version) => {
     const fd = new FormData();
     fd.append("photo", file);

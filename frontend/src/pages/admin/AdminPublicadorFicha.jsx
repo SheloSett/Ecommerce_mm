@@ -618,6 +618,9 @@ function PublishModal({ preview, busy, onConfirm, onClose }) {
         {ml && (
           <div className="rounded-xl bg-yellow-50 border border-yellow-200 p-3 text-sm space-y-1">
             <b>🤝 Mercado Libre</b>
+            {preview.possibleMl?.map((item) => <div key={item.itemId} className="text-amber-800">
+              Revisá esta publicación tuya con código parecido ({item.sku}): <a className="underline" href={mlLink(item)} target="_blank" rel="noopener noreferrer">{item.title || item.itemId}</a>. Si es el mismo producto, cancelá para evitar duplicarlo.
+            </div>)}
             {preview.listings.map((l, i) => (l.existing
               ? <div key={i} className="text-amber-800">{l.value ? `«${l.value}»: ya` : "Ya"} está en Mercado Libre ({l.existing.permalink ? <a href={l.existing.permalink} target="_blank" rel="noopener noreferrer" className="underline">{l.existing.itemId}</a> : l.existing.itemId}{l.existing.status === "paused" ? ", pausada" : ""}): no se publica otra vez.</div>
               : <div key={i}>{l.value ? `«${l.value}»: ` : ""}{formatPrice(l.price)} · {l.stock} unidades · {l.photos} fotos + la placa de IGWT</div>))}
@@ -773,7 +776,7 @@ export default function AdminPublicadorFicha() {
 
   // "Puede que ya lo tengas"
   useEffect(() => {
-    if (step !== "datos" || !form?.title || form.title.startsWith("Producto ")) { setSimilar([]); return undefined; }
+    if (step !== "datos" || !form?.title) { setSimilar([]); return undefined; }
     const t = setTimeout(() => { pubApi.similar(id, form.title).then((r) => setSimilar(r.data.similar || [])).catch(() => {}); }, 800);
     return () => clearTimeout(t);
   }, [step, form?.title, id]);

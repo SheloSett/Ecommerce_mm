@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
@@ -78,7 +78,8 @@ function NewProductModal({ onClose }) {
       return;
     }
     if (ficha.inWeb) toast(`Ojo: en la web ya hay un producto con ese código (${ficha.inWeb.name}). Al publicar se usa ese.`, { icon: "ℹ️", duration: 8000 });
-    if (ficha.inMl) toast(`Ojo: en Mercado Libre ya hay una publicación con ese código (${ficha.inMl.itemId}). Ahí no se publica otra vez: sale en la web y te avisa.`, { icon: "ℹ️", duration: 10000 });
+    if (ficha.inMl) toast(`En tu cuenta de Mercado Libre figura ${ficha.inMl.itemId} con el código ${ficha.inMl.sku}. Revisala antes de publicar.`, { icon: "ℹ️", duration: 10000 });
+    if (ficha.possibleMl?.length) toast(`Revisá tus publicaciones en Mercado Libre: encontramos códigos parecidos (${ficha.possibleMl.map((p) => p.sku).join(", ")}). Podés verlas en Datos.`, { duration: 12000 });
     let version = ficha.version;
     for (let i = 0; i < files.length; i++) {
       setBusy(`Subiendo foto ${i + 1} de ${files.length}…`);
@@ -132,11 +133,24 @@ function NewProductModal({ onClose }) {
   );
 }
 
-function Card({ f, onOpen }) {
+function ChannelPrices({ f, mlPrices, stale }) {
+  if (f.state === "draft") return f.price ? `Borrador: ${formatPrice(f.price)}` : "Sin precio";
+  return <>
+    {f.webPrices?.length ? f.webPrices.map((p) => <div key={p.audience}>Web {p.audience.toLowerCase()}: {stale ? "Sin actualizar" : formatPrice(p.min, p.currency) + (p.max !== p.min ? " – " + formatPrice(p.max, p.currency) : "")}</div>)
+      : <div>Web: {stale || f.productId ? "Sin datos" : "Sin producto asociado"}</div>}
+    {f.mlIds?.length ? f.mlIds.map((id) => {
+      const p = mlPrices[id];
+      return <div key={id}>ML{f.mlIds.length > 1 ? " " + id : ""}: {p ? formatPrice(p.amount, p.currency) : p === null ? "No disponible" : "Consultando…"}</div>;
+    }) : <div>ML: Sin publicación asociada</div>}
+  </>;
+}
+
+function Card({ f, onOpen, onRemove, deleting, mlPrices, stale }) {
   const progress = Math.max(0, Math.min(1, (14 - f.problems) / 14));
   const tone = f.state === "published" ? "bg-emerald-100 text-emerald-700" : f.state === "partial" || f.state === "uncertain" ? "bg-red-100 text-red-700" : f.problems ? "bg-amber-100 text-amber-800" : "bg-blue-100 text-blue-700";
   return (
-    <button type="button" onClick={onOpen} className="text-left bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden hover:shadow-md transition-shadow">
+    <article className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <button type="button" onClick={onOpen} className="block w-full text-left hover:bg-slate-50">
       <div className="aspect-square bg-slate-100">
         {f.cover ? <img src={f.cover} alt="" className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-slate-400 text-sm">Sin fotos</div>}
       </div>
@@ -145,10 +159,12 @@ function Card({ f, onOpen }) {
         <div className="text-sm font-semibold text-slate-800 line-clamp-2 min-h-[2.5rem]">{f.title}</div>
         <span className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${tone}`}>{estadoText(f.state, f.problems)}</span>
         {f.state === "draft" && <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-emerald-500" style={{ width: `${progress * 100}%` }} /></div>}
-        <div className="text-xs text-slate-500">{f.price ? formatPrice(f.price) : "Sin precio"}</div>
+        <div className="text-xs text-slate-500"><ChannelPrices f={f} mlPrices={mlPrices} stale={stale} /></div>
         <div className="text-[11px] text-slate-400">{(f.updatedBy || "").split(/[\s@]/)[0]} · {haceCuanto(f.updatedAt)}</div>
       </div>
-    </button>
+      </button>
+      {f.state === "draft" && !f.productId && <button type="button" disabled={deleting} onClick={() => onRemove(f)} className="mx-3 mb-3 text-xs font-semibold text-red-700 hover:underline disabled:opacity-50">Eliminar borrador</button>}
+    </article>
   );
 }
 
@@ -159,9 +175,57 @@ export default function AdminPublicador() {
   const [q, setQ] = useState("");
   const [creating, setCreating] = useState(false);
 
+  const [mlPrices, setMlPrices] = useState({});
+  const [stale, setStale] = useState(false);
+  const [deleting, setDeleting] = useState(null);
+  const removed = useRef(new Set());
   useEffect(() => {
-    pubApi.list().then((r) => setFichas(r.data.fichas || [])).catch((err) => { toast.error(errorText(err, "No se pudieron cargar las fichas")); setFichas([]); });
+    let closed = false;
+    let loading = false;
+    async function refresh() {
+      if (closed || loading || document.hidden) return;
+      loading = true;
+      try {
+        const { data } = await pubApi.list();
+        if (closed) return;
+        const rows = data.fichas.filter((f) => !removed.current.has(f.id));
+        setFichas(rows);
+        setStale(false);
+        const ids = [...new Set(rows.flatMap((f) => f.mlIds || []))];
+        for (let i = 0; i < ids.length && !closed; i += 20) {
+          const batch = ids.slice(i, i + 20);
+          let prices;
+          try { prices = (await pubApi.mlPrices(batch)).data.prices; }
+          catch {
+            if (!closed) setMlPrices((prev) => ({ ...prev, ...Object.fromEntries(ids.slice(i).map((id) => [id, null])) }));
+            break;
+          }
+          if (!closed) setMlPrices((prev) => ({ ...prev, ...Object.fromEntries(batch.map((id) => [id, prices[id] ?? null])) }));
+        }
+      } catch {
+        if (!closed) { setStale(true); setMlPrices((prev) => Object.fromEntries(Object.keys(prev).map((id) => [id, null]))); }
+      } finally { loading = false; }
+    }
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { closed = true; clearInterval(timer); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
   }, []);
+
+  async function removeDraft(f) {
+    if (deleting || !window.confirm(`¿Eliminar el borrador ${f.sku} y sus fotos del publicador?`)) return;
+    setDeleting(f.id);
+    try {
+      await pubApi.remove(f.id, f.version);
+      removed.current.add(f.id);
+      setFichas((rows) => rows.filter((row) => row.id !== f.id));
+      toast.success("Borrador eliminado");
+    } catch (err) { toast.error(errorText(err, "No se pudo eliminar el borrador")); }
+    finally { setDeleting(null); }
+  }
+
+  const renderCard = (f) => <Card key={f.id} f={f} onOpen={() => navigate(`/admin/publicador/${f.id}`)} onRemove={removeDraft} deleting={!!deleting} mlPrices={mlPrices} stale={stale} />;
 
   const pending = useMemo(() => (fichas || []).filter((f) => f.state !== "published").slice(0, 4), [fichas]);
   const shown = useMemo(() => {
@@ -208,7 +272,7 @@ export default function AdminPublicador() {
           <div>
             <h3 className="text-sm font-bold text-slate-700 mb-2">Seguí donde dejaste</h3>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {pending.map((f) => <Card key={f.id} f={f} onOpen={() => navigate(`/admin/publicador/${f.id}`)} />)}
+              {pending.map(renderCard)}
             </div>
           </div>
         )}
@@ -224,10 +288,11 @@ export default function AdminPublicador() {
             className="ml-auto w-full sm:w-64 rounded-xl border border-slate-300 px-3 py-1.5 text-sm" />
         </div>
 
-        {!fichas && <p className="text-sm text-slate-500">Cargando…</p>}
+        {stale && <p role="status" className="text-sm text-amber-700">No se pudo actualizar la lista. Volvé a cargar la página para reintentar ahora.</p>}
+        {!fichas && !stale && <p className="text-sm text-slate-500">Cargando…</p>}
         {fichas?.length === 0 && <p className="text-sm text-slate-500">Todavía no hay fichas. Tocá <b>Publicar producto nuevo</b>.</p>}
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3">
-          {shown.map((f) => <Card key={f.id} f={f} onOpen={() => navigate(`/admin/publicador/${f.id}`)} />)}
+          {shown.map(renderCard)}
         </div>
       </div>
       {creating && <NewProductModal onClose={() => setCreating(false)} />}

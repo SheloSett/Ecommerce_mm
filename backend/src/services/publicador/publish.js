@@ -114,6 +114,7 @@ async function preview(id, rawCtx = {}) {
   }
   return {
     sku: f.sku, title: d.title, problems: j.problems, channels: ch, mlMode,
+    possibleMl: ch.ml !== false ? (await fichas.possibleDuplicates(f.sku)).filter((item) => ![...inMl.values()].some((known) => known.itemId === item.itemId)) : [],
     listings: parts.map((p) => ({ value: p.value, price: p.price, stock: p.stock, photos: p.photos.length, existing: inMl.get(String(p.attributes.SELLER_SKU || "").toUpperCase()) || null })),
     web: ch.web !== false ? { existing, price: d.web?.price || 0, wholesalePrice: d.web?.wholesalePrice || 0, visibility: d.web?.visibility || "AMBOS", active: d.web?.active !== false } : null,
   };

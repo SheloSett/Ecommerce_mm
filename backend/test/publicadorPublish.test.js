@@ -177,6 +177,43 @@ describe("antes de publicar", () => {
     assert.deepEqual(p.listings[0].existing, { itemId: "MLA1000077", permalink: "https://articulo.mercadolibre.com.ar/MLA-1000077", status: "active" });
   });
 
+  test("GP-33/HT-404 sugiere GP33 sin confundir GP330 ni vincular automáticamente", async () => {
+    for (const [i, sku] of ["GP330", "GP33"].entries()) db.mlListing.push({ itemId: "MLA100007" + i, sku, title: "Título diferente", status: "active" });
+    const draft = await fichas.create({ sku: "GP-33/HT-404" }, "Ana");
+    assert.equal(draft.inMl, null);
+    assert.deepEqual(draft.possibleMl.map((l) => l.sku), ["GP33"]);
+    assert.deepEqual((await fichas.similar(draft.id, "Carcasa")).similar.filter((s) => s.where === "ml_activa").map((s) => s.sku), ["GP33"]);
+  });
+
+  test("solo elimina la versión vista de un borrador", async () => {
+    ficha();
+    db.pubFoto.length = 0;
+    await assert.rejects(fichas.remove(FICHA, 2), (err) => err.status === 409);
+    row().state = "published";
+    await assert.rejects(fichas.remove(FICHA, 3), (err) => err.status === 409);
+    row().state = "draft";
+    await fichas.remove(FICHA, 3);
+    assert.equal(db.pubFicha.length, 0);
+  });
+
+  test("los precios se leen de los canales aunque la ficha conserve el importe original", async () => {
+    ficha();
+    const id = "MLA1000077";
+    Object.assign(row(), { state: "published", productId: 40, result: { alreadyInMl: [{ itemIds: [id] }] } });
+    db.product.push({ id: 40, visibility: "AMBOS", currency: "ARS", price: 15000, salePrice: 14000, wholesalePrice: 12000 });
+    const [card] = await fichas.list();
+    assert.deepEqual(card.webPrices.map((p) => p.min), [14000, 12000]);
+    assert.deepEqual(card.mlIds, [id]);
+    let price = 16000;
+    const live = { ...ctx(), fetchImpl: async (url) => {
+      assert.equal(new URL(url).pathname, "/items/bulk");
+      return Response.json([{ id, status_code: 200, body: { id, seller_id: cfg.expectedUserId, price, currency_id: "ARS" } }]);
+    } };
+    assert.equal((await fichas.liveMlPrices([id], live))[id].amount, 16000);
+    price = 17000;
+    assert.equal((await fichas.liveMlPrices([id], live))[id].amount, 17000);
+  });
+
   test("al crear la ficha avisa si el código ya está en la web o en Mercado Libre (también una variante)", async () => {
     db.product.push({ id: 40, name: "AURICULARES LP40", sku: "AUR9", stock: 1 });
     db.mlListing.push({ id: 1, itemId: "MLA1000099", variationId: "", title: "Auriculares negros", sku: "AUR9-NEGRO", status: "paused" });

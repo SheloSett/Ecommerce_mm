@@ -13,7 +13,48 @@ const mlPublish = require("../ml/mlPublish");
 const { makeCtx } = require("../ml/mlSync");
 const { uploadBuffer, deleteByUrl } = require("../../config/cloudinary");
 
+const { effectiveUnitPrice } = require("../../utils/pricing");
 const { Problem } = rules;
+
+function webPrices(product) {
+  const rows = [];
+  for (const audience of ["MINORISTA", "MAYORISTA"]) {
+    if (product.visibility !== "AMBOS" && product.visibility !== audience) continue;
+    const variants = product.variants.length
+      ? product.variants.filter((v) => v.active && (v.visibility === "AMBOS" || v.visibility === audience))
+      : [null];
+    const amounts = variants.map((variant) => effectiveUnitPrice({ product, variant, isMayorista: audience === "MAYORISTA", quantity: 1 }));
+    if (amounts.length) rows.push({ audience, min: Math.min(...amounts), max: Math.max(...amounts), currency: product.currency });
+  }
+  return rows;
+}
+
+// GP-33/HT-404 y GP-33_HT-404 contienen dos modelos. GP33 no coincide con GP330.
+function skuParts(sku) {
+  const text = String(sku || "").toUpperCase();
+  const parts = text.split(/[/_\s]+|-(?=[A-Z]+-?\d)/);
+  return new Set([text, ...parts].map((p) => p.replace(/[^A-Z0-9]/g, "")).filter((p) => p.length >= 3 && /[A-Z]/.test(p) && /\d/.test(p)));
+}
+
+function skuCandidates(code, listings) {
+  const parts = skuParts(code);
+  const seen = new Set();
+  return listings.filter((l) => {
+    if (seen.has(l.itemId) || ![...skuParts(l.sku)].some((part) => parts.has(part))) return false;
+    seen.add(l.itemId);
+    return true;
+  });
+}
+
+function ownListings() {
+  return prisma.mlListing.findMany({ where: { status: { in: ["active", "paused"] } }, select: {
+    itemId: true, sku: true, title: true, status: true, permalink: true, price: true, thumbnail: true,
+  } });
+}
+
+async function possibleDuplicates(sku) {
+  return skuCandidates(sku, await ownListings()).slice(0, 5);
+}
 const LOCKED = new Set(["publishing", "published", "partial", "uncertain"]);
 const PHOTO_EAGER = { quality: 92, fetch_format: "jpg" }; // ya viene limpia: se guarda tal cual, en JPEG
 
@@ -69,15 +110,46 @@ async function list() {
     take: 500,
     include: { photos: { orderBy: [{ position: "asc" }, { createdAt: "asc" }] } },
   });
+  const priceFields = { price: true, salePrice: true, wholesalePrice: true, wholesaleSalePrice: true, priceTiers: true, wholesalePriceTiers: true, visibility: true };
+  const products = await prisma.product.findMany({
+    where: { id: { in: [...new Set(rows.map((f) => f.productId).filter(Boolean))] } },
+    select: { id: true, currency: true, ...priceFields, variants: { select: { ...priceFields, active: true } } },
+  });
+  const prices = new Map(products.map((product) => [product.id, webPrices(product)]));
   return rows.map((f) => {
     const j = fichaJson(f);
     const cover = rules.shown(f.data, j.photos)[0] || j.photos[0] || null;
     return {
       id: f.id, sku: f.sku, title: f.data?.title || "", price: f.data?.price || 0, state: f.state,
       problems: j.problems.length, cover: cover?.url || null, updatedAt: f.updatedAt, updatedBy: f.updatedBy,
-      productId: f.productId, items: Array.isArray(f.result?.items) ? f.result.items : [],
+      version: f.version, productId: f.productId, webPrices: prices.get(f.productId) || [],
+      mlIds: [...new Set([...(f.result?.items || []).map((i) => i.itemId), ...(f.result?.alreadyInMl || []).flatMap((a) => a.itemIds || [])])],
+      items: Array.isArray(f.result?.items) ? f.result.items : [],
     };
   });
+}
+
+async function liveMlPrices(ids, rawCtx = {}) {
+  if (!Array.isArray(ids) || !ids.length || ids.length > 20 || ids.some((id) => !api.isId("item", id))) throw new Problem("Publicaciones inválidas.");
+  const { ctx, s } = await mlSession(rawCtx);
+  if (!s.ok) throw new Problem(s.error, s.status || 503);
+  const r = await api.call({
+    path: "/items/bulk?ids=" + ids.join(",") + "&attributes=body.id,body.price,body.currency_id,body.seller_id",
+    token: s.token, fetchImpl: ctx.fetchImpl,
+  });
+  if (!r.ok) {
+    const failure = await mlPublish.apiFailed(r, ctx, "No se pudieron consultar los precios");
+    throw new Problem(failure.error, failure.status);
+  }
+  const prices = {};
+  const results = Array.isArray(r.data) ? r.data : r.data?.results;
+  if (!Array.isArray(results)) throw new Problem("Mercado Libre no devolvió los precios.", 502);
+  for (const { status_code, body } of results) {
+    if (status_code === 200 && ids.includes(body?.id) && String(body.seller_id) === String(s.account.mlUserId) && Number.isFinite(body.price)) {
+      prices[body.id] = { amount: body.price, currency: body.currency_id };
+    }
+  }
+  return prices;
 }
 
 async function get(id) {
@@ -88,21 +160,22 @@ async function get(id) {
 
 /** Nueva ficha con el código del producto (el de la bolsa o etiqueta). Avisa si ya está en la web o en ML. */
 async function create({ sku } = {}, actor) {
-  const code = String(sku || "").trim().toUpperCase();
+  const code = String(sku || "").trim().toUpperCase().replace(/\//g, "_");
   if (!rules.SKU_RE.test(code)) throw new Problem("El código tiene que tener letras, números, guiones o guiones bajos (hasta 60).");
   const taken = await prisma.pubFicha.findFirst({ where: { sku: { equals: code, mode: "insensitive" } }, select: { id: true } });
   if (taken) throw new Problem("Ese SKU ya está cargado.", 409);
+  const [inWeb, listings] = await Promise.all([
+    prisma.product.findFirst({ where: { sku: { equals: code, mode: "insensitive" } }, select: { id: true, name: true } }),
+    ownListings(),
+  ]);
+  const inMl = listings.find((l) => l.sku?.toUpperCase() === code)
+    || listings.find((l) => l.sku?.toUpperCase().startsWith(code + "-"));
+  const possibleMl = inMl ? [] : skuCandidates(code, listings).slice(0, 5);
   const f = await prisma.pubFicha.create({
     data: { sku: code, data: rules.defaultData(code), createdBy: actor || null, updatedBy: actor || null },
     include: { photos: true },
   });
-  const inWeb = await prisma.product.findFirst({ where: { sku: { equals: code, mode: "insensitive" } }, select: { id: true, name: true } });
-  // En Mercado Libre: el mismo código, o el de una de sus variantes (CODIGO-COLOR), según lo último que se trajo.
-  const inMl = await prisma.mlListing.findFirst({
-    where: { status: { in: ["active", "paused"] }, OR: [{ sku: { equals: code, mode: "insensitive" } }, { sku: { startsWith: `${code}-`, mode: "insensitive" } }] },
-    select: { itemId: true, title: true, status: true },
-  });
-  return { ...fichaJson(f), inWeb: inWeb || null, inMl: inMl || null };
+  return { ...fichaJson(f), inWeb: inWeb || null, inMl: inMl || null, possibleMl };
 }
 
 // Cambio con la versión que tenía la pantalla: si otra persona guardó antes, 409 (como trastienda).
@@ -125,10 +198,11 @@ async function save(id, { data, version } = {}, actor) {
 }
 
 /** Borrar una ficha que no se publicó (y sus fotos de Cloudinary). */
-async function remove(id) {
+async function remove(id, version) {
   const f = await loadFicha(id);
   if (f.state !== "draft") throw new Problem("Solo se puede borrar una ficha que no se publicó.", 409);
-  await prisma.pubFicha.delete({ where: { id: f.id } });
+  const deleted = await prisma.pubFicha.deleteMany({ where: { id: f.id, state: "draft", version: version ?? f.version, productId: null } });
+  if (!deleted.count) throw new Problem("La ficha cambió. Recargá la lista antes de eliminarla.", 409);
   for (const p of f.photos) deleteByUrl?.(p.url)?.catch?.(() => {});
   return { ok: true };
 }
@@ -380,14 +454,19 @@ async function similar(id, title) {
   const t = String(title || f.data?.title || "").trim();
   if (!t) return { similar: [] };
   const [listings, products, fichas] = await Promise.all([
-    prisma.mlListing.findMany({ where: { status: { in: ["active", "paused"] } }, select: { itemId: true, title: true, status: true, permalink: true, thumbnail: true, price: true } }),
+    ownListings(),
     prisma.product.findMany({ select: { id: true, name: true, sku: true, images: true, price: true } }),
-    prisma.pubFicha.findMany({ where: { NOT: { id: f.id } }, select: { id: true, sku: true, data: true, state: true } }),
+    prisma.pubFicha.findMany({ where: { id: { not: f.id } }, select: { id: true, sku: true, data: true, state: true } }),
   ]);
   const found = [];
-  for (const l of listings) {
-    const score = jaccard(t, l.title);
-    if (score >= 0.6) found.push({ score, where: l.status === "active" ? "ml_activa" : "ml_pausada", id: l.itemId, title: l.title, price: l.price, link: l.permalink, thumbnail: l.thumbnail });
+  const candidates = skuCandidates(f.sku, listings);
+  const skuIds = new Set(candidates.map((l) => l.itemId));
+  const seen = new Set();
+  for (const l of [...candidates, ...listings]) {
+    if (seen.has(l.itemId)) continue;
+    seen.add(l.itemId);
+    const score = skuIds.has(l.itemId) ? 1 : jaccard(t, l.title);
+    if (score >= 0.6) found.push({ score, where: l.status === "active" ? "ml_activa" : "ml_pausada", id: l.itemId, title: l.title, sku: l.sku, price: l.price, link: l.permalink, thumbnail: l.thumbnail });
   }
   for (const p of products) {
     const score = jaccard(t, p.name);
@@ -402,6 +481,6 @@ async function similar(id, title) {
 }
 
 module.exports = {
-  list, get, create, save, remove, addPhoto, orderPhotos, deletePhoto, aiDraft, suggestVariants, titles,
+  list, get, create, save, remove, possibleDuplicates, liveMlPrices, addPhoto, orderPhotos, deletePhoto, aiDraft, suggestVariants, titles,
   searchCategories, categoryInfo, similar, cleanPhoto, fichaJson, loadFicha, jaccard, resetLimits, LOCKED,
 };
