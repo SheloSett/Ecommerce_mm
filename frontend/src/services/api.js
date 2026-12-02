@@ -190,6 +190,12 @@ export const pubApi = {
   publish:     (id, version) => api.post(`/pub/fichas/${id}/publish`, { version }, { timeout: 300000 }),
 };
 
+function productUploadConfig(formData) {
+  const config = { headers: { "Content-Type": "multipart/form-data" } };
+  if (formData.has?.("images") || formData.has?.("videos")) config.timeout = 300000;
+  return config;
+}
+
 export const productsApi = {
   // Antes: getAll: (params) => api.get("/products", { params }),
   getAll: (params) => api.get("/products", { params, headers: storefrontAuthHeaders() }),
@@ -200,13 +206,9 @@ export const productsApi = {
   // Antes: getById: (id, params) => api.get(`/products/${id}`, { params }),
   getById: (id, params) => api.get(`/products/${id}`, { params, headers: storefrontAuthHeaders() }),
   create: (formData) =>
-    api.post("/products", formData, {
-      headers: { "Content-Type": "multipart/form-data" },
-    }),
+    api.post("/products", formData, productUploadConfig(formData)),
   update: (id, formData) =>
-    api.put(`/products/${id}`, formData, {
-      headers: { "Content-Type": "multipart/form-data" },
-    }),
+    api.put(`/products/${id}`, formData, productUploadConfig(formData)),
   // Edición rápida: actualiza precio, stock, precios especiales y estado sin multipart
   // Soporta: price, salePrice, wholesalePrice, wholesaleSalePrice, stock, stockUnlimited, minQuantity, active
   quickUpdate: (id, data) => api.patch(`/products/${id}/quick`, data),

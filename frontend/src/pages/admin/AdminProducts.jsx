@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from "react";
+import useImagePreviews from "../../hooks/useImagePreviews";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import FileDropZone from "../../components/admin/FileDropZone";
@@ -277,6 +278,7 @@ export default function AdminProducts() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [suppliers, setSuppliers] = useState([]);
   const [newImages, setNewImages] = useState([]);
+  const imagePreviews = useImagePreviews(newImages);
   const [keepImages, setKeepImages] = useState([]);
   // Videos: mismo par (nuevos a subir / ya guardados que se conservan) que las fotos
   const [newVideos, setNewVideos] = useState([]);
@@ -558,14 +560,10 @@ export default function AdminProducts() {
   };
 
   // Agrega fotos nuevas (desde el <input> o soltándolas sobre el modal).
-  // Acumula en vez de reemplazar. Tope total = 10 (contando las imágenes ya guardadas que se conservan)
   const addImages = (files) => {
     const imgs = files.filter((f) => f.type.startsWith("image/"));
     if (imgs.length === 0) return;
-    const maxNew = Math.max(0, 10 - keepImages.length);
-    const total = newImages.length + imgs.length;
-    setNewImages((prev) => [...prev, ...imgs].slice(0, maxNew));
-    if (total > maxNew) toast.error("Máximo 10 imágenes en total");
+    setNewImages((prev) => [...prev, ...imgs]);
   };
   const handleImageSelect = (e) => {
     const files = Array.from(e.target.files);
@@ -3176,7 +3174,7 @@ export default function AdminProducts() {
               {/* Subir nuevas imágenes */}
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">
-                  {editingProduct ? "Agregar nuevas imágenes" : "Imágenes"} (máx. 10, 5MB c/u)
+                  {editingProduct ? "Agregar nuevas imágenes" : "Imágenes"}
                 </label>
                 <FileDropZone
                   inputRef={fileInputRef}
@@ -3185,7 +3183,7 @@ export default function AdminProducts() {
                   tone="blue"
                   icon="add_photo_alternate"
                   title="Arrastrá las fotos acá o hacé clic para elegirlas"
-                  hint="JPG, PNG o WEBP · hasta 10 fotos de 5 MB"
+                  hint="JPG, PNG o WEBP · hasta 5 MB por foto"
                 />
                 {newImages.length > 0 && (
                   <>
@@ -3193,15 +3191,11 @@ export default function AdminProducts() {
                       {newImages.length} imagen{newImages.length > 1 ? "es" : ""} seleccionada{newImages.length > 1 ? "s" : ""} (preview antes de guardar)
                     </p>
                     <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 mt-2">
-                      {newImages.map((file, idx) => {
-                        // URL.createObjectURL crea una URL temporal del File en memoria.
-                        // No es necesario revokeObjectURL acá porque el navegador la libera
-                        // automáticamente al desmontar el modal/cerrar la pestaña.
-                        const previewUrl = URL.createObjectURL(file);
+                      {imagePreviews.map((file, idx) => {
                         return (
                           <div key={`${file.name}-${idx}`} className="relative group aspect-square rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
                             <img
-                              src={previewUrl}
+                              src={file.url}
                               alt={file.name}
                               className="w-full h-full object-cover"
                             />

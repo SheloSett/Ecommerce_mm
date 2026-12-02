@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import useImagePreviews from "../../hooks/useImagePreviews";
 import { useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import FileDropZone from "../../components/admin/FileDropZone";
@@ -95,10 +96,7 @@ export default function AdminProductCreate() {
   const handleImageSelect = (list) => {
     const files = Array.from(list || []).filter((f) => f.type.startsWith("image/"));
     if (files.length === 0) return;
-    const total = newImages.length + files.length;
-    // Acumula en vez de reemplazar; tope de 10 imágenes (lo que dice el label)
-    setNewImages((prev) => [...prev, ...files].slice(0, 10));
-    if (total > 10) toast.error("Máximo 10 imágenes — se agregaron hasta completar 10");
+    setNewImages((prev) => [...prev, ...files]);
   };
 
   // ── Orden de las fotos ──────────────────────────────────────────────────────
@@ -151,12 +149,7 @@ export default function AdminProductCreate() {
   const [aiAdded, setAiAdded]                 = useState(new Set());   // índices ya agregados
 
   // Previsualización de las fotos seleccionadas: object URLs que se revocan al cambiar la lista
-  const [imagePreviews, setImagePreviews] = useState([]);
-  useEffect(() => {
-    const urls = newImages.map((f) => ({ url: URL.createObjectURL(f), name: f.name }));
-    setImagePreviews(urls);
-    return () => urls.forEach((u) => URL.revokeObjectURL(u.url));
-  }, [newImages]);
+  const imagePreviews = useImagePreviews(newImages);
 
   const removeImageAt = (idx) => {
     setNewImages((prev) => prev.filter((_, i) => i !== idx));
@@ -960,7 +953,7 @@ export default function AdminProductCreate() {
           {/* Imágenes */}
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-2">
-              Imágenes (máx. 10, 5MB c/u)
+              Imágenes
             </label>
             {/* Antes: <input type="file"> con el botón gris "Elegir archivos". Ahora el mismo
                 recuadro para arrastrar que ya tenía la edición de productos. */}
@@ -971,7 +964,7 @@ export default function AdminProductCreate() {
               tone="blue"
               icon="add_photo_alternate"
               title="Arrastrá las fotos acá o hacé clic para elegirlas"
-              hint="JPG, PNG o WEBP · hasta 10 fotos de 5 MB"
+              hint="JPG, PNG o WEBP · hasta 5 MB por foto"
             />
             {/* Miniaturas de las fotos seleccionadas (incluye las agregadas por IA) */}
             {imagePreviews.length > 0 && (

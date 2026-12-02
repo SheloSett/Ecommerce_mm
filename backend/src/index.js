@@ -206,7 +206,7 @@ app.use((err, req, res, next) => {
     const messages = {
       LIMIT_FILE_SIZE: "El archivo es demasiado grande (máximo 5 MB por imagen y 100 MB por video).",
       LIMIT_FILE_COUNT: "Se superó la cantidad máxima de archivos.",
-      LIMIT_UNEXPECTED_FILE: "Se enviaron más archivos de los permitidos (máx. 10 fotos y 5 videos).",
+      LIMIT_UNEXPECTED_FILE: "Se enviaron demasiados archivos para ese campo o el campo no admite archivos.",
     };
     return res.status(400).json({ error: messages[err.code] || `Error al subir el archivo: ${err.message}` });
   }

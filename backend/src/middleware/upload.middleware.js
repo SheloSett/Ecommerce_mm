@@ -132,12 +132,16 @@ function verifyImageBytes(req, res, next) {
 // contra las firmas de imagen y falla). También aplica el límite de 5 MB a las
 // imágenes, que multer no pudo aplicar porque su límite está en 100 MB por el video.
 function verifyMediaBytes(req, res, next) {
+  let videoCount = 0;
   for (const file of collectFiles(req)) {
     if (!file.buffer) {
       return res.status(400).json({ error: `El archivo "${file.originalname}" está vacío.` });
     }
 
     if (isVideoMime(file.mimetype)) {
+      if (++videoCount > 5) {
+        return res.status(400).json({ error: "Podés subir hasta 5 videos por vez." });
+      }
       if (!matchesVideoSignature(file.buffer)) {
         return res.status(400).json({
           error: `El archivo "${file.originalname}" no es un video válido (se aceptan MP4, WEBM y MOV).`,

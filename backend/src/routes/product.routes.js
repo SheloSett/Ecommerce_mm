@@ -20,7 +20,7 @@ const router = express.Router();
 // (.fields en vez de .array) para que el controller sepa qué es cada cosa sin adivinar,
 // aunque igual se reparticiona por mimetype por si el navegador manda un video en "images".
 const productMedia = uploadMedia.fields([
-  { name: "images", maxCount: 10 },
+  { name: "images" },
   { name: "videos", maxCount: 5 },
 ]);
 

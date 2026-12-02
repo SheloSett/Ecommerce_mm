@@ -900,10 +900,14 @@ function splitMediaFiles(req) {
 
 // Sube fotos y videos a Cloudinary y devuelve las URLs ya listas para guardar.
 async function uploadMediaFiles({ imageFiles, videoFiles }) {
-  const [images, videos] = await Promise.all([
-    Promise.all(imageFiles.map((f) => uploadBuffer(f.buffer, "ecommerce/products").then((r) => r.secure_url))),
-    Promise.all(videoFiles.map((f) => uploadVideoBuffer(f.buffer, "ecommerce/products").then((r) => r.secure_url))),
-  ]);
+  const images = [];
+  const batchSize = 5;
+  for (let i = 0; i < imageFiles.length; i += batchSize) {
+    const batch = imageFiles.slice(i, i + batchSize);
+    const uploaded = await Promise.all(batch.map((file) => uploadBuffer(file.buffer, "ecommerce/products")));
+    images.push(...uploaded.map((result) => result.secure_url));
+  }
+  const videos = await Promise.all(videoFiles.map((f) => uploadVideoBuffer(f.buffer, "ecommerce/products").then((r) => r.secure_url)));
   return { images, videos };
 }
 
