@@ -259,17 +259,11 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
     }
     bodies = parts.map((p) => itemBody(p, d, info.attributes));
     for (let i = 0; i < parts.length; i++) {
-      const r = await api.validateItem(s.token, bodies[i], { fetchImpl: ctx.fetchImpl });
+      const r = await mlPublish.validateListing(s.token, bodies[i], parts[i].value, ctx);
       if (r.ok) continue;
-      const rej = mlRules.rejection(r);
-      if (!rej) {
-        if (r.kind === "rate_limit") await brake(ctx, r.retryAfterMs);
-        throw new Problem("No se pudo consultar a Mercado Libre. No se publicó nada; probá de nuevo.", 503);
-      }
-      if (rej.warningsOnly) continue;
-      const named = parts[i].value ? ` «${parts[i].value}»` : "";
+      if (!r.problems) throw new Problem(r.error, r.status);
       const fieldErrors = {};
-      for (const cause of Array.isArray(r.data?.cause) ? r.data.cause : []) {
+      for (const cause of r.causes) {
         if (cause?.type !== "error" || !cause.message) continue;
         const refs = Array.isArray(cause.references) ? cause.references : [];
         const tokens = [cause.message, ...refs].join(" ").match(/[A-Za-z][A-Za-z0-9_]*/g) || [];
@@ -282,7 +276,7 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
           }
         }
       }
-      throw Object.assign(new Problem(`Mercado Libre rechazó la publicación${named} y no se publicó nada: ${rej.reasons.join(" | ")}`), { problems: rej.reasons, fieldErrors });
+      throw Object.assign(new Problem(r.error, r.status), { problems: r.problems, fieldErrors });
     }
   }
 

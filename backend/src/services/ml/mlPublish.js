@@ -131,6 +131,39 @@ async function apiFailed(r, ctx, what) {
   return fail(`${what}: ${r.message}`, r.kind === "rate_limit" ? 429 : 502);
 }
 
+// /items/validate no crea publicaciones. Un corte en esta consulta se puede reintentar.
+async function validateListing(token, body, variant, ctx) {
+  const validate = () => api.validateItem(token, body, { fetchImpl: ctx.fetchImpl });
+  let r = await validate();
+  if (!r.ok && (r.kind === "transient" || r.status === 408)) {
+    await ctx.sleep?.(700);
+    r = await validate();
+  }
+  if (r.ok) return { ok: true };
+  const rejected = rules.rejection(r);
+  const named = variant ? ` «${variant}»` : "";
+  if (rejected) {
+    if (rejected.warningsOnly) return { ok: true };
+    return fail(`Mercado Libre rechazó la publicación${named} y no se publicó nada: ${rejected.reasons.join(" | ")}`, 400, {
+      problems: rejected.reasons, causes: Array.isArray(r.data?.cause) ? r.data.cause : [],
+    });
+  }
+  let reason = r.message;
+  let action = "Volvé a intentar en unos minutos.";
+  if (r.kind === "rate_limit") {
+    const minutes = Math.ceil(await brake(ctx, r.retryAfterMs) / 60000);
+    reason = "Mercado Libre pidió reducir la cantidad de consultas.";
+    action = `Volvé a intentar en ${minutes} ${minutes === 1 ? "minuto" : "minutos"}.`;
+  } else if (r.kind === "auth" || r.kind === "forbidden") {
+    reason = r.kind === "auth" ? "Mercado Libre no aceptó la autorización de la cuenta." : "Mercado Libre denegó el acceso a la validación.";
+    action = "Revisá la conexión y los permisos de la cuenta en Configuración → Mercado Libre.";
+  } else if (r.kind === "not_found") {
+    reason = "Mercado Libre no encontró el recurso solicitado al validar la publicación.";
+  }
+  const code = r.status ? ` (HTTP ${r.status})` : "";
+  return fail(`Falló la validación previa de Mercado Libre${named}${code}. ${reason.replace(/[.\s]+$/, "")}. No se publicó nada. ${action}`, r.kind === "rate_limit" ? 429 : 502);
+}
+
 async function suggestCategories(token, query, ctx) {
   const r = await api.domainDiscovery(token, query, { fetchImpl: ctx.fetchImpl });
   if (!r.ok) {
@@ -482,15 +515,8 @@ async function publishOne(productId, payload, actor, rawCtx) {
   // Primero se prueban todas: si Mercado Libre rechaza una, no se crea ninguna. Con solo avisos
   // responde 400 igual; eso no frena.
   for (let i = 0; i < parts.length; i++) {
-    const r = await api.validateItem(s.token, bodies[i], { fetchImpl: ctx.fetchImpl });
-    if (r.ok) continue;
-    const rej = rules.rejection(r);
-    if (!rej) {
-      if (r.kind === "rate_limit") await brake(ctx, r.retryAfterMs);
-      return fail("No se pudo consultar a Mercado Libre. No se publicó nada: probá de nuevo en un rato.", 503);
-    }
-    if (rej.warningsOnly) continue;
-    return fail(`Mercado Libre rechazó la publicación${named(parts[i])} y no se publicó nada: ${rej.reasons.join(" | ")}`, 400, { problems: rej.reasons });
+    const result = await validateListing(s.token, bodies[i], parts[i].value, ctx);
+    if (!result.ok) return fail(result.error, result.status, result.problems ? { problems: result.problems } : {});
   }
 
   const created = [];
@@ -589,4 +615,4 @@ async function saveNote(productId, actor, entries, ctx) {
   await prisma.mlProductNote.upsert({ where: { productId }, update: data, create: { productId, dismissed: [], ...data } });
 }
 
-module.exports = { draft, fees, categoriesFor, publish, parsePayload, productPhotos, unitsOf, categoryAttributes, variationAttribute, stripHtml, session, suggestCategories, categoryInfo, apiFailed, safePermalink };
+module.exports = { draft, fees, categoriesFor, publish, parsePayload, productPhotos, unitsOf, categoryAttributes, variationAttribute, stripHtml, session, suggestCategories, categoryInfo, apiFailed, validateListing, safePermalink };

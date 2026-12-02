@@ -206,6 +206,32 @@ describe("publicar una ficha", () => {
     assert.equal(row().state, "draft");
   });
 
+  test("si se recupera la validación después de un 503, crea una sola publicación", async () => {
+    ficha();
+    ml.validateAnswers.push({ status: 503, body: { message: "unavailable" } });
+    const result = await publish();
+    assert.equal(result.ok, true);
+    assert.equal(ml.calls.filter((c) => c.path === "/items/validate").length, 2);
+    assert.equal(ml.created.length, 1);
+    assert.equal(db.product.length, 1);
+  });
+
+  for (const [status, detail, attempts] of [
+    [503, /HTTP 503.*servicio ocupado/, 2],
+    [403, /HTTP 403.*permisos/, 1],
+    [429, /HTTP 429.*1 minuto/, 1],
+  ]) {
+    test(`si falla la validación con ${status}, muestra el motivo y conserva el borrador`, async () => {
+      ficha();
+      for (let i = 0; i < attempts; i++) ml.validateAnswers.push({ status, body: { message: "servicio ocupado" } });
+      await assert.rejects(publish(), (err) => detail.test(err.message) && err.message.includes("No se publicó nada"));
+      assert.equal(ml.calls.filter((c) => c.path === "/items/validate").length, attempts);
+      assert.equal(ml.created.length, 0);
+      assert.equal(db.product.length, 0);
+      assert.equal(row().state, "draft");
+    });
+  }
+
   test("ya está en la web con ese SKU: usa ese producto y no crea otro", async () => {
     ficha();
     db.product.push({ id: 40, name: "AURICULARES LP40", sku: "aur1", stock: 9, active: true, hiddenByAdmin: false, images: [], visibility: "AMBOS" });

@@ -74,6 +74,7 @@ async function brake(ctx, retryAfterMs) {
     where: { id: ACCOUNT_ID },
     data: { pauseLevel: level, pausedUntil: new Date(ctx.now().getTime() + wait), lastError: "Mercado Libre pidió bajar el ritmo (429): se frena un rato", lastErrorAt: ctx.now() },
   });
+  return wait;
 }
 
 // Qué hacer con un pozo que no se pudo leer. Devuelve true si hay que cortar toda la pasada.
