@@ -510,21 +510,22 @@ export default function ProductDetail() {
 
           {/* ── Galería — col-span-6 ── */}
           {/* Antes: col-span-7 — reducido a 6 para que la imagen no quede excesivamente grande */}
-          <div className="lg:col-span-6">
+          <div className="min-w-0 lg:col-span-6">
             <div className="flex gap-4">
 
               {/* Thumbnails verticales — solo en desktop; en mobile se muestran debajo */}
               {totalImages > 1 && (
-                <div className="hidden lg:flex flex-col gap-3 flex-shrink-0" style={{ width: 72 }}>
+                <div className="hidden lg:flex w-[72px] shrink-0 flex-col gap-3 overflow-y-auto [contain:size]">
                   {galleryMedia.map((m, i) => (
                     <button
                       key={i}
+                      aria-label={`Ver ${m.type === "video" ? "video" : "foto"} ${i + 1}`}
                       onClick={() => handleSelectImage(i)}
                       // Hover sobre la miniatura = mostrarla en el visor grande (sin necesidad de click).
                       // En los videos NO: el hover cambiaría el slide sin querer al pasar el mouse
                       // hacia otra miniatura y cortaría la reproducción.
                       onMouseEnter={m.type === "video" ? undefined : () => handleSelectImage(i)}
-                      className={`relative w-full aspect-square rounded-lg overflow-hidden p-1 bg-white transition-colors ${
+                      className={`relative w-full aspect-square shrink-0 rounded-lg overflow-hidden p-1 bg-white transition-colors ${
                         selectedImage === i
                           ? "border-2 border-[#00873a]"
                           : "border border-[#bdcaba] hover:border-[#006b2c]"
@@ -546,9 +547,8 @@ export default function ProductDetail() {
               )}
 
               {/* Imagen principal */}
-              {/* Antes: aspect-[4/5] del template — vuelto a aspect-square porque 4/5 resultaba demasiado alto */}
               <div
-                className="flex-1 relative bg-[#eff4ff] rounded-xl border border-[#bdcaba] overflow-hidden group aspect-square"
+                className="flex-1 min-w-0 self-start relative bg-white rounded-xl border border-[#bdcaba] overflow-hidden group aspect-square"
                 // En un video no hay zoom: escalar el <video> taparía los controles de reproducción
                 style={{ cursor: isVideoSlide ? "default" : (zoom ? "zoom-out" : "zoom-in") }}
                 onMouseMove={(e) => {
@@ -561,10 +561,6 @@ export default function ProductDetail() {
                 }}
                 onMouseLeave={() => setZoom(false)}
               >
-                {/* Fondo blanco — el bg-[#eff4ff] del contenedor padre cubre el espacio vacío.
-                    Antes había una rama variantImageUrl que sobreescribía la galería; ahora la
-                    variante solo cambia el índice (selectedImage), así el cliente sigue viendo
-                    todo el carrusel y las flechas funcionan normal. */}
                 {currentMedia?.type === "video" ? (
                   <video
                     key={`${activeVariant?.id || "noVariant"}-${selectedImage}`}
@@ -579,7 +575,7 @@ export default function ProductDetail() {
                     key={`${activeVariant?.id || "noVariant"}-${selectedImage}`}
                     src={getImageUrl(currentMedia.url)}
                     alt={product.name}
-                    className={`absolute inset-0 w-full h-full object-contain p-8 ${slideDir === "next" ? "carousel-slide-next" : "carousel-slide-prev"}`}
+                    className={`absolute inset-0 w-full h-full object-contain ${slideDir === "next" ? "carousel-slide-next" : "carousel-slide-prev"}`}
                     style={{
                       transform: zoom ? "scale(2.5)" : "scale(1)",
                       transformOrigin: `${zoomPos.x}% ${zoomPos.y}%`,
@@ -622,7 +618,7 @@ export default function ProductDetail() {
                     {/* Indicador de posición — oculto sobre un video: quedaría encima de la
                         barra de controles de reproducción */}
                     {!isVideoSlide && (
-                      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5">
+                      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5 rounded-full bg-black/40 px-2 py-1">
                         {galleryMedia.map((_, i) => (
                           <span key={i} className={`w-1.5 h-1.5 rounded-full transition-colors ${i === selectedImage ? "bg-white" : "bg-white/40"}`} />
                         ))}
