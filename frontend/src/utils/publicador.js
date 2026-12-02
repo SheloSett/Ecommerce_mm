@@ -1,6 +1,21 @@
 // Ayudas de pantalla del publicador (01/12/2026): las mismas de trastienda (equipo/static/app.js) para que la
 // ficha se comporte igual. Funciones puras, con tests en publicador.test.js.
 
+// Mercado Libre distingue los números puros de las medidas que se envían con su unidad.
+export function attributeError(spec, raw) {
+  const value = String(raw ?? "").trim();
+  if (!value) return "";
+  if (spec.number) return /^[+-]?\d+(?:[.,]\d+)?$/.test(value) ? "" : "Escribí sólo el número.";
+  if (!Array.isArray(spec.units)) return "";
+  const exampleUnit = spec.units.includes("cm") ? "cm" : spec.units[0];
+  const example = exampleUnit ? ` Por ejemplo, 7 ${exampleUnit}.` : "";
+  const match = value.match(/^([+-]?\d+(?:[.,]\d+)?)\s*([^\d\s.,+-].*)$/u);
+  if (!match) return "Escribí el número y la unidad." + example;
+  if (spec.units.length && !spec.units.includes(match[2])) return "Usá una de estas unidades: " + spec.units.join(", ") + ".";
+  if (/^(?:(?:ITEM|PRODUCT)_)?(?:WIDTH|HEIGHT|LENGTH|WEIGHT)$/.test(spec.id) && Number(match[1].replace(",", ".")) <= 0) return "La medida debe ser mayor que cero.";
+  return "";
+}
+
 export const STEPS = [
   { id: "fotos", label: "Fotos" },
   { id: "datos", label: "Datos" },

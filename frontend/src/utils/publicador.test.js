@@ -1,4 +1,20 @@
 import { test } from "node:test";
+import { attributeError } from "./publicador.js";
+
+test("medidas del producto: los valores viejos sin unidad se marcan hasta corregir cada campo", () => {
+  for (const [id, value] of [["WIDTH", "7"], ["HEIGHT", "6"], ["LENGTH", "8"]]) {
+    const spec = { id, units: ["mm", "cm"] };
+    assert.match(attributeError(spec, value), /7 cm/);
+    assert.equal(attributeError(spec, value + " cm"), "");
+    assert.match(attributeError(spec, value + " kg"), /mm, cm/);
+    assert.equal(attributeError(spec, "6,5 mm"), "");
+    assert.ok(attributeError(spec, "0 cm"));
+    assert.equal(attributeError(spec, ""), "");
+  }
+  assert.equal(attributeError({ id: "COUNT", number: true }, "7"), "");
+  assert.ok(attributeError({ id: "COUNT", number: true }, "7 cm"));
+  assert.equal(attributeError({ id: "MODEL" }, "GP40"), "");
+});
 import assert from "node:assert/strict";
 import { stepOf, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, withUnit, several, mlSearchLink, parseDecimal, showDecimal } from "./publicador.js";
 

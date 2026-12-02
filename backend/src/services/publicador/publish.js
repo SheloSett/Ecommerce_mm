@@ -236,7 +236,21 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
       }
       if (rej.warningsOnly) continue;
       const named = parts[i].value ? ` «${parts[i].value}»` : "";
-      throw Object.assign(new Problem(`Mercado Libre rechazó la publicación${named} y no se publicó nada: ${rej.reasons.join(" | ")}`), { problems: rej.reasons });
+      const fieldErrors = {};
+      for (const cause of Array.isArray(r.data?.cause) ? r.data.cause : []) {
+        if (cause?.type !== "error" || !cause.message) continue;
+        const refs = Array.isArray(cause.references) ? cause.references : [];
+        const tokens = [cause.message, ...refs].join(" ").match(/[A-Za-z][A-Za-z0-9_]*/g) || [];
+        const indexed = refs.map((ref) => String(ref).match(/attributes\[(\d+)\]/)?.[1])
+          .filter((index) => index !== undefined).map((index) => bodies[i].attributes[index]?.id);
+        const quoted = [...cause.message.matchAll(/["'«“]([^"'»”]+)["'»”]/g)].map((m) => m[1].toLowerCase());
+        for (const spec of info.attributes) {
+          if (indexed.length ? indexed.includes(spec.id) : tokens.includes(spec.id) || quoted.includes(spec.name.toLowerCase())) {
+            fieldErrors[spec.id] = mlRules.translate(cause.message);
+          }
+        }
+      }
+      throw Object.assign(new Problem(`Mercado Libre rechazó la publicación${named} y no se publicó nada: ${rej.reasons.join(" | ")}`), { problems: rej.reasons, fieldErrors });
     }
   }
 

@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom"
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
 import { pubApi, mlApi, categoriesApi } from "../../services/api";
-import { STEPS, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, several, mlSearchLink, parseDecimal, showDecimal } from "../../utils/publicador";
+import { STEPS, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, several, mlSearchLink, parseDecimal, showDecimal, attributeError } from "../../utils/publicador";
 import { flattenTree, indentedLabel } from "../../utils/categoryTree";
 import { formatPrice } from "../../utils/formatPrice";
 import { shrink } from "./AdminPublicador";
@@ -204,7 +204,10 @@ function StepFotos({ ficha, form, set, busy, reading, onOrder, onRemove, onAdd, 
 }
 
 // ── Paso 2: Datos ────────────────────────────────────────────────────────────
-function AttributeField({ spec, value, onChange }) {
+function AttributeField({ spec, value, onChange, error }) {
+  const id = `pub-attr-${spec.id}`;
+  const description = error ? `${id}-error` : undefined;
+  const message = error && <span id={description} className="block mt-1 text-xs font-semibold text-red-700">{error}</span>;
   const label = `${spec.name}${spec.required ? " (la pide Mercado Libre)" : ""}${spec.number ? " · sólo el número" : ""}`;
   if (spec.multiple && spec.values?.length) {
     const picked = new Set(several(value));
@@ -213,8 +216,9 @@ function AttributeField({ spec, value, onChange }) {
       onChange(next.join(", "));
     };
     return (
-      <div className="text-xs text-slate-600">
+      <div id={id} tabIndex={-1} role="group" aria-label={label} aria-invalid={!!error} aria-describedby={description} className={`text-xs text-slate-600 ${error ? "rounded border border-red-600 p-2" : ""}`}>
         <div className="font-semibold mb-1">{label} · podés marcar varios</div>
+        {message}
         <div className="flex flex-wrap gap-2">
           {spec.values.map((v) => (
             <label key={v} className="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1">
@@ -227,13 +231,16 @@ function AttributeField({ spec, value, onChange }) {
   }
   return (
     <label className="text-xs font-semibold text-slate-600">{label}
-      <input value={value || ""} onChange={(e) => onChange(e.target.value)} list={spec.values?.length ? `opts-${spec.id}` : undefined} className={`${input} mt-1 font-normal`} />
+      <input id={id} aria-invalid={!!error} aria-describedby={description} value={value || ""} onChange={(e) => onChange(e.target.value)}
+        placeholder={spec.units?.length ? `Ej.: 7 ${spec.units.includes("cm") ? "cm" : spec.units[0]}` : undefined}
+        list={spec.values?.length ? `opts-${spec.id}` : undefined} className={`${input} mt-1 font-normal ${error ? "ring-2 ring-red-600" : ""}`} />
+      {message}
       {spec.values?.length > 0 && <datalist id={`opts-${spec.id}`}>{spec.values.map((v) => <option key={v} value={v} />)}</datalist>}
     </label>
   );
 }
 
-function StepDatos({ ficha, form, set, setAttr, cat, ai, similar, busy, onTitles, titles, onCategory }) {
+function StepDatos({ ficha, form, set, setAttr, cat, ai, similar, busy, onTitles, titles, onCategory, errors = {} }) {
   const attrs = form.attributes || {};
   // Separar según la ficha guardada, no según cada tecla: mover un campo entre estas
   // secciones lo desmonta y pierde el foco al escribir o borrar. Se reagrupan al guardar.
@@ -315,13 +322,13 @@ function StepDatos({ ficha, form, set, setAttr, cat, ai, similar, busy, onTitles
           <label className="text-xs font-semibold text-slate-600 sm:col-span-2">Código de barras (los números debajo de las barras; las marcas conocidas lo necesitan)
             <input inputMode="numeric" value={attrs.GTIN || ""} onChange={(e) => setAttr("GTIN", e.target.value)} className={`${input} mt-1 font-normal`} />
           </label>
-          {visible.map((a) => <AttributeField key={a.id} spec={a} value={attrs[a.id]} onChange={(v) => setAttr(a.id, v)} />)}
+          {visible.map((a) => <AttributeField key={a.id} spec={a} error={errors[a.id]} value={attrs[a.id]} onChange={(v) => setAttr(a.id, v)} />)}
         </div>
         {optional.length > 0 && (
           <details className="rounded-xl border border-slate-200 p-3">
             <summary className="text-sm font-semibold text-slate-700 cursor-pointer">Más características (opcionales)</summary>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-              {optional.map((a) => <AttributeField key={a.id} spec={a} value={attrs[a.id]} onChange={(v) => setAttr(a.id, v)} />)}
+              {optional.map((a) => <AttributeField key={a.id} spec={a} error={errors[a.id]} value={attrs[a.id]} onChange={(v) => setAttr(a.id, v)} />)}
             </div>
           </details>
         )}
@@ -477,7 +484,7 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories }) {
 }
 
 // ── Paso 4: Revisar y publicar ───────────────────────────────────────────────
-function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, onZoom, busy }) {
+function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, onZoom, busy, invalidFields }) {
   const skip = new Set(form.skip_photos || []);
   const shown = ficha.photos.filter((p) => !skip.has(p.id));
   // Las fotos como van a salir: las que se publican y, si va a Mercado Libre, la placa de IGWT al final.
@@ -566,7 +573,7 @@ function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, onZoom, busy 
               <input type="checkbox" checked={!!form[key]} disabled={!!busy} onChange={(e) => onCheck(key, e.target.checked)} className="w-4 h-4 mt-0.5" /> {label}
             </label>
           ))}
-          <button type="button" disabled={!!busy || ficha.problems.length > 0} onClick={onPublish}
+          <button type="button" disabled={!!busy || invalidFields || ficha.problems.length > 0} onClick={onPublish}
             className="w-full sm:w-auto px-6 py-3 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-slate-900 text-sm font-bold disabled:opacity-50">
             {busy === "publish" ? "Publicando…" : "Publicar"}
           </button>
@@ -686,6 +693,18 @@ export default function AdminPublicadorFicha() {
   const [form, setForm] = useState(null);
   const [dirty, setDirty] = useState(false);
   const [step, setStep] = useState(null);
+  const [rejection, setRejection] = useState(null);
+  const [focusId, setFocusId] = useState(null);
+  useEffect(() => {
+    if (!focusId || step !== "datos") return;
+    const field = document.getElementById(`pub-attr-${focusId}`);
+    if (!field) return;
+    const details = field.closest("details");
+    if (details) details.open = true;
+    field.focus({ preventScroll: true });
+    field.scrollIntoView({ block: "center" });
+    setFocusId(null);
+  }, [step, focusId]);
   const [busy, setBusy] = useState("");
   const [ai, setAi] = useState(() => readAi(id));
   const [cat, setCat] = useState(null);
@@ -755,6 +774,7 @@ export default function AdminPublicadorFicha() {
     if (!locked && dirty && !(await save())) return;
     setStep(next);
     window.scrollTo({ top: 0, behavior: "smooth" });
+    return true;
   };
 
   // Categoría: nombre, ruta, búsquedas frecuentes y características
@@ -948,6 +968,7 @@ export default function AdminPublicadorFicha() {
     try { setPreview((await pubApi.preview(id)).data); } catch (err) { toast.error(errorText(err, "No se pudo preparar la publicación")); }
   };
   const onConfirm = async () => {
+    setRejection(null);
     setBusy("publish");
     try {
       const r = (await pubApi.publish(id, ficha.version)).data;
@@ -961,7 +982,14 @@ export default function AdminPublicadorFicha() {
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       const problems = err?.response?.data?.problems;
-      toast.error(problems?.length ? problems.join(" · ") : errorText(err, "No se pudo publicar"), { duration: 10000 });
+      const fields = err?.response?.data?.fieldErrors || {};
+      const reasons = new Set(Object.values(fields));
+      setRejection({
+        category: form.category, attributes: { ...form.attributes }, fields,
+        other: (problems?.length ? problems : [errorText(err, "No se pudo publicar")]).filter((p) => !reasons.has(p)),
+      });
+      const first = Object.keys(fields)[0];
+      if (first) { setStep("datos"); setFocusId(first); }
       setPreview(null);
       await load();
     } finally {
@@ -972,6 +1000,21 @@ export default function AdminPublicadorFicha() {
   if (!ficha || !form || !step) return <AdminLayout title="Publicar producto"><p className="text-sm text-slate-500">Cargando…</p></AdminLayout>;
   const by = problemsByStep(ficha.problems);
   const locked = ["published", "partial", "uncertain", "publishing"].includes(ficha.state);
+  const errors = {};
+  const specs = cat && cat.id === form.category ? cat.attributes || [] : [];
+  if (!locked && form.channels?.ml !== false) {
+    for (const spec of specs) {
+      if (form.variants?.length && spec.id === (form.variant_attribute || "COLOR")) continue;
+      const value = form.attributes?.[spec.id] || "";
+      const local = attributeError(spec, value);
+      const remote = rejection && rejection.category === form.category && value === (rejection.attributes[spec.id] || "") && rejection.fields[spec.id];
+      if (local || remote) errors[spec.id] = local || remote;
+    }
+  }
+  const invalid = Object.keys(errors).length;
+  const dataStatus = `Revisá ${invalid === 1 ? "1 campo" : invalid + " campos"} en Datos`;
+  const hasNotice = !!rejection?.other.length;
+  const statusText = invalid ? dataStatus : hasNotice ? "Revisá el aviso de publicación" : estadoText(ficha.state, ficha.problems.length);
   const idx = STEPS.findIndex((s) => s.id === step);
 
   return (
@@ -979,33 +1022,46 @@ export default function AdminPublicadorFicha() {
       <div className="max-w-5xl mx-auto space-y-4 pb-24">
         <div className="flex items-center justify-between gap-2">
           <button type="button" onClick={async () => { if (!locked && dirty && !(await save())) return; navigate("/admin/publicador"); }} className="text-sm text-emerald-700 hover:underline">‹ Todos los productos</button>
-          <span className="text-xs text-slate-500">{estadoText(ficha.state, ficha.problems.length)}</span>
+          <span className="text-xs text-slate-500">{statusText}</span>
         </div>
         <h1 className="text-lg font-bold text-slate-800">{form.title}</h1>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {STEPS.map((s, i) => {
-            const n = s.id === "revisar" ? by.revisar.length : by[s.id].length;
+            const fieldProblem = s.id === "datos" && invalid > 0;
+            const bad = fieldProblem || (s.id === "revisar" && hasNotice);
+            const n = by[s.id].length + (fieldProblem ? invalid : (bad ? 1 : 0));
             return (
               <button key={s.id} type="button" onClick={() => go(s.id)}
-                className={`rounded-xl border px-3 py-2 text-left ${step === s.id ? "border-emerald-500 bg-emerald-50" : "border-slate-200 bg-white"}`}>
+                aria-current={step === s.id ? "step" : undefined} className={`rounded-xl border px-3 py-2 text-left ${bad ? "border-red-600 bg-red-50" : step === s.id ? "border-emerald-500 bg-emerald-50" : "border-slate-200 bg-white"}`}>
                 <div className="text-sm font-semibold text-slate-800"><span className={`inline-flex w-5 h-5 mr-1 rounded-full items-center justify-center text-[11px] ${n ? "bg-slate-200" : "bg-emerald-500 text-white"}`}>{n ? i + 1 : "✓"}</span>{s.label}</div>
-                <div className="text-[11px] text-slate-500">{faltanText(n)}</div>
+                <div className={`text-[11px] ${bad ? "text-red-700" : "text-slate-500"}`}>{fieldProblem ? dataStatus : bad ? "Revisá el aviso" : faltanText(n)}</div>
               </button>
             );
           })}
         </div>
 
         {locked && step !== "revisar" && <p className="rounded-xl bg-slate-100 p-3 text-sm text-slate-600">Esta ficha ya se publicó: se puede mirar pero no cambiar. Los cambios se hacen desde el producto en la web o en Mercado Libre.</p>}
+        {invalid > 0 && <div className="rounded-xl border border-red-400 bg-red-50 p-3 text-sm text-red-800">
+          <p className="font-semibold">Corregí estas características del producto en Datos</p>
+          <ul>{specs.filter((a) => errors[a.id]).map((a) => <li key={a.id}>
+            <button type="button" className="text-left underline" onClick={async () => {
+              if (step === "datos" || await go("datos")) setFocusId(a.id);
+            }}>{a.name}</button> · {errors[a.id]}
+          </li>)}</ul>
+        </div>}
+        {rejection?.other.length > 0 && <div role="alert" className="rounded-xl border border-red-400 p-3 text-red-800">
+          {rejection.other.map((p, i) => <p key={i}>{p}</p>)}
+        </div>}
         <fieldset disabled={locked} className="min-w-0">
           {step === "fotos" && <StepFotos ficha={ficha} form={form} set={set} busy={busy} reading={reading} onOrder={onOrder} onRemove={onRemove} onAdd={onAdd} onSplit={onSplit} onManual={onManual} onRead={() => onRead()} onZoom={onZoom} notes={notes} setNotes={setNotes} aiAvailable={aiAvailable} />}
-          {step === "datos" && <StepDatos ficha={ficha} form={form} set={set} setAttr={setAttr} cat={cat} ai={ai} similar={similar} busy={busy} onTitles={onTitles} titles={titles} onCategory={() => setCatOpen(true)} />}
+          {step === "datos" && <StepDatos errors={errors} ficha={ficha} form={form} set={set} setAttr={setAttr} cat={cat} ai={ai} similar={similar} busy={busy} onTitles={onTitles} titles={titles} onCategory={() => setCatOpen(true)} />}
           {step === "precio" && <StepPrecio ficha={ficha} form={form} set={set} setAttr={setAttr} ai={ai} fees={fees} webCategories={webCategories} />}
         </fieldset>
-        {step === "revisar" && <StepRevisar ficha={ficha} form={form} cat={cat} onCheck={onCheck} onGo={go} onPublish={onPublish} onZoom={onZoom} busy={busy} />}
+        {step === "revisar" && <StepRevisar invalidFields={invalid > 0} ficha={ficha} form={form} cat={cat} onCheck={onCheck} onGo={go} onPublish={onPublish} onZoom={onZoom} busy={busy} />}
 
         <div className="fixed bottom-0 inset-x-0 lg:left-64 bg-white/95 border-t border-slate-200 p-3 flex items-center justify-between gap-2 z-30">
           <button type="button" disabled={idx === 0 || reading} onClick={() => go(STEPS[idx - 1].id)} className={`${btn} border border-slate-300 text-slate-700`}>‹ Atrás</button>
-          <span className={`text-xs font-semibold px-2 py-1 rounded-full ${ficha.state === "published" ? "bg-emerald-100 text-emerald-800" : ["partial", "uncertain"].includes(ficha.state) ? "bg-red-100 text-red-700" : !ficha.problems.length ? "bg-blue-100 text-blue-800" : "bg-amber-100 text-amber-800"}`}>{estadoText(ficha.state, ficha.problems.length)}{dirty && !locked ? " · sin guardar" : ""}</span>
+          <span className={`text-xs font-semibold px-2 py-1 rounded-full ${invalid || ["partial", "uncertain"].includes(ficha.state) ? "bg-red-100 text-red-700" : ficha.state === "published" ? "bg-emerald-100 text-emerald-800" : !ficha.problems.length ? "bg-blue-100 text-blue-800" : "bg-amber-100 text-amber-800"}`}>{statusText}{dirty && !locked ? " · sin guardar" : ""}</span>
           {idx < STEPS.length - 1
             ? <button type="button" disabled={!!busy || reading} onClick={() => go(STEPS[idx + 1].id)} className={`${btn} bg-emerald-500 text-white`}>{reading ? "Claude está leyendo…" : locked ? "Siguiente ›" : "Guardar y seguir ›"}</button>
             : <span />}

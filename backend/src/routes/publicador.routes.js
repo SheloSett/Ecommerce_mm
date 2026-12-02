@@ -20,7 +20,7 @@ function wrap(fn) {
       res.status(req.method === "POST" && out?.created ? 201 : 200).json(out);
     } catch (err) {
       if (err && typeof err.status === "number" && err.message) {
-        return res.status(err.status).json({ error: err.message, ...(Array.isArray(err.problems) ? { problems: err.problems } : {}) });
+        return res.status(err.status).json({ error: err.message, ...(Array.isArray(err.problems) ? { problems: err.problems } : {}), ...(err.fieldErrors ? { fieldErrors: err.fieldErrors } : {}) });
       }
       console.error("[publicador]", err);
       res.status(500).json({ error: "Error inesperado en el publicador" });

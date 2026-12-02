@@ -130,6 +130,20 @@ describe("publicar una ficha", () => {
     assert.equal(row().state, "draft");
   });
 
+  test("el rechazo de Ancho, Altura y Largo conserva las tres casillas en el error", async () => {
+    const labels = { WIDTH: "Ancho", HEIGHT: "Altura", LENGTH: "Largo" };
+    ml.categories.set("MLA6060", { name: "Fundas", path: ["Fundas"], attributes: Object.entries(labels).map(([id, name]) => ({ id, name, value_type: "number_unit", allowed_units: [{ id: "cm" }] })) });
+    ficha({ category: "MLA6060" });
+    Object.assign(row().data.attributes, { WIDTH: "7", HEIGHT: "6", LENGTH: "8" });
+    ml.validateAnswers.push({ status: 400, body: { error: "validation_error", cause: Object.values(labels).map((name) => ({
+      type: "error", message: `El valor que ingresaste en "${name}" es incorrecto.`,
+    })) } });
+    await assert.rejects(publish(), (err) => {
+      assert.deepEqual(Object.keys(err.fieldErrors).sort(), Object.keys(labels).sort());
+      return true;
+    });
+  });
+
   test("Mercado Libre rechaza al validar: no se crea nada, tampoco en la web", async () => {
     ficha();
     ml.validateAnswers.push({ status: 400, body: { error: "validation_error", cause: [{ type: "error", message: "item.attributes.missing_required: GTIN" }] } });
