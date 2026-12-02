@@ -81,12 +81,12 @@ async function readPool({ token, pool, members, expectedUserId, fetchImpl, sleep
   if (!counted.length) {
     const underReview = Object.values(statuses).includes("under_review");
     return underReview
-      ? { ok: false, kind: "transient", message: "La publicación está en revisión en Mercado Libre" }
-      : { ok: false, kind: "closed", message: "Ninguna publicación del pozo está activa o pausada" };
+      ? { ok: false, kind: "transient", statuses, message: "La publicación está en revisión en Mercado Libre" }
+      : { ok: false, kind: "closed", statuses, message: "Ninguna publicación del pozo está activa o pausada" };
   }
   const qtys = new Set(counted.map((c) => c.qty));
   if (qtys.size > 1) {
-    return { ok: false, kind: "mismatch", message: `Las publicaciones del pozo muestran números distintos (${[...qtys].join(", ")})`, min: Math.min(...qtys) };
+    return { ok: false, kind: "mismatch", statuses, message: `Las publicaciones del pozo muestran números distintos (${[...qtys].join(", ")})`, min: Math.min(...qtys) };
   }
 
   const sold = {};

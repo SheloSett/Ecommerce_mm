@@ -393,6 +393,26 @@ describe("modos y pozos", () => {
 });
 
 describe("el trabajador", () => {
+  test("el listado conserva el SKU base y el de la variante si ML todavía no informó su SKU", async () => {
+    await setup();
+    db.product[0].sku = "GP-40_HT-405";
+    const variant = await fake.productVariant.create({ data: { productId: 1, sku: "NEGRA405", stock: 1 } });
+    db.mlPool[0].variantId = variant.id;
+    const [card] = await mlPools.listPools();
+    assert.equal(card.unit.productSku, "GP-40_HT-405");
+    assert.equal(card.unit.sku, "NEGRA405");
+  });
+
+  test("actualiza las pestañas Activas y Pausadas aunque el stock siga igual", async () => {
+    await setup({ items: [ITEM, "MLA1000002"] });
+    db.mlListing[0].status = "paused";
+    ml.items.get("MLA1000002").status = "paused";
+    await sync();
+    assert.deepEqual(db.mlListing.map((l) => l.status), ["active", "paused"]);
+    assert.equal(ml.puts.length, 0);
+    assert.equal(webQty(), 10);
+  });
+
   test("toma lo marcado, lo vencido y un barrido, y baja la marca", async () => {
     await setup();
     db.mlPool[0].dirty = true;

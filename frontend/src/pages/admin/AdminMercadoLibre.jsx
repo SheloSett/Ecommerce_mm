@@ -301,29 +301,30 @@ export default function AdminMercadoLibre() {
     }
   };
 
-  const shown = useMemo(() => {
+  const matches = useMemo(() => {
     const text = q.trim().toLowerCase();
     // Primero lo que necesita atención: problemas, después sin vincular o sin activar, al final lo que anda.
     const rank = (p) => (p.productId && p.status !== "OK" ? 0 : !p.productId || !p.active ? 1 : 2);
     return (pools || []).filter((p) => {
-      // Un vínculo con problemas (o que se quedó sin publicaciones) se ve siempre, esté como esté en ML.
-      const needsLook = p.productId && (p.status !== "OK" || !p.listings.length);
-      if (mlState !== "all" && mlStateOf(p) !== mlState && !needsLook) return false;
       if (filter === "sin" && p.productId) return false;
       if (filter === "vinculado" && !p.productId) return false;
       if (filter === "activo" && !(p.productId && p.active && p.status === "OK")) return false;
       if (filter === "problema" && !(p.productId && p.status !== "OK")) return false;
       if (!text) return true;
       return p.listings.some((l) => l.title?.toLowerCase().includes(text) || l.sku?.toLowerCase().includes(text) || l.itemId.toLowerCase().includes(text))
-        || p.unit?.name?.toLowerCase().includes(text);
+        || [p.unit?.name, p.unit?.sku, p.unit?.productSku].some((v) => v?.toLowerCase().includes(text));
     }).sort((a, b) => rank(a) - rank(b));
-  }, [pools, filter, q, mlState]);
-  // Cuántas hay de cada estado en Mercado Libre (para los botones)
+  }, [pools, filter, q]);
+  const shown = useMemo(() => matches.filter((p) => {
+    // Un vínculo con problemas sigue visible aunque se haya quedado sin publicaciones.
+    const needsLook = p.productId && (p.status !== "OK" || !p.listings.length);
+    return mlState === "all" || mlStateOf(p) === mlState || needsLook;
+  }), [matches, mlState]);
   const stateCounts = useMemo(() => {
-    const c = { active: 0, paused: 0, all: (pools || []).length };
-    for (const p of pools || []) { const s = mlStateOf(p); if (s in c) c[s]++; }
+    const c = { active: 0, paused: 0, all: matches.length };
+    for (const p of matches) { const s = mlStateOf(p); if (s in c) c[s]++; }
     return c;
-  }, [pools]);
+  }, [matches]);
 
   const account = accountStatus(status?.status);
 
@@ -483,7 +484,8 @@ export default function AdminMercadoLibre() {
           </button>
         )}
         {pools?.length > 0 && shown.length === 0 && (
-          <p className="text-sm text-slate-500">No hay publicaciones con estos filtros.</p>
+          <p className="text-sm text-slate-500">No hay publicaciones con estos filtros. {matches.length > 0 &&
+            <button type="button" onClick={() => setMlState("all")} className="text-blue-700 underline">Ver coincidencias en todos los estados ({matches.length})</button>}</p>
         )}
         </>}
       </div>

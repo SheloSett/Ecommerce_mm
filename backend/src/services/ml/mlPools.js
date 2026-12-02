@@ -89,7 +89,7 @@ async function listPools() {
       return {
         id: p.id, key: p.key, userProductId: p.userProductId,
         productId: p.productId, variantId: p.variantId, active: p.active, status: p.status,
-        unit: unit ? { name: unit.name, qty: unit.qty, stockUnlimited: unit.stockUnlimited } : null,
+        unit: unit ? { name: unit.name, sku: unit.sku, productSku: unit.productSku, qty: unit.qty, stockUnlimited: unit.stockUnlimited } : null,
         mlQty: p.lastRead?.qty ?? null, lastReadAt: p.lastReadAt, lastSyncAt: p.lastSyncAt,
         lastError: p.lastError, review: p.review, pendingWrite: p.writeTarget,
         listings: ls.map((l) => ({

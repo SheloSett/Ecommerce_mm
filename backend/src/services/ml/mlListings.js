@@ -291,7 +291,7 @@ async function linkableUnits() {
     }
     for (const v of p.variants) {
       const combo = Array.isArray(v.combination) ? v.combination.map((c) => c?.value).filter(Boolean).join(" / ") : "";
-      units.push({ productId: p.id, variantId: v.id, name: combo ? `${p.name} — ${combo}` : p.name, sku: v.sku || null, qty: v.stock, stockUnlimited: v.stockUnlimited });
+      units.push({ productId: p.id, variantId: v.id, name: combo ? `${p.name} — ${combo}` : p.name, sku: v.sku || null, productSku: p.sku, qty: v.stock, stockUnlimited: v.stockUnlimited });
     }
   }
   return units;

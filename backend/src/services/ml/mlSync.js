@@ -106,7 +106,7 @@ async function readFailed(pool, r, ctx) {
 }
 
 // Lee un pozo, renovando el token una vez si Mercado Libre dice que no sirve.
-async function readOne(pool, account, tokenBox, ctx) {
+async function readOne(pool, account, tokenBox, ctx, saveStatuses = false) {
   const members = await prisma.mlListing.findMany({ where: { poolId: pool.id } });
   const args = { pool, members, expectedUserId: account.mlUserId, fetchImpl: ctx.fetchImpl, sleep: ctx.sleep };
   let r = await adapter.readPool({ token: tokenBox.token, ...args });
@@ -115,6 +115,17 @@ async function readOne(pool, account, tokenBox, ctx) {
     if (!again.ok) return again;
     tokenBox.token = again.token;
     r = await adapter.readPool({ token: tokenBox.token, ...args });
+  }
+  if (saveStatuses && r.statuses) {
+    for (const member of members) {
+      const status = r.statuses[adapter.memberKey(member)];
+      if (status && status !== member.status) {
+        await prisma.mlListing.updateMany({
+          where: { id: member.id, poolId: pool.id, updatedAt: member.updatedAt, status: member.status },
+          data: { status },
+        });
+      }
+    }
   }
   return r;
 }
@@ -168,7 +179,7 @@ async function syncUnitLocked(unit, ctx) {
   // 1. Leer.
   const reads = new Map();
   for (const pool of all) {
-    const r = await readOne(pool, account, tokenBox, ctx);
+    const r = await readOne(pool, account, tokenBox, ctx, true);
     if (!r.ok) {
       if (await readFailed(pool, r, ctx)) return { stopped: r.kind };
       continue;
