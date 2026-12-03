@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import useImagePreviews from "../../hooks/useImagePreviews";
+import { gramsFromKg, kgFromGrams } from "../../utils/productWeight";
 import { useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import FileDropZone from "../../components/admin/FileDropZone";
@@ -34,7 +35,7 @@ const EMPTY_FORM = {
   wholesalePriceTiers: [],
   sku: "",
   youtubeUrl: "",
-  weight: "",
+  weightGrams: "",
   length: "",
   width: "",
   height: "",
@@ -176,14 +177,14 @@ export default function AdminProductCreate() {
       const d = res.data;
       // Peso y medidas: solo en los campos vacíos (no pisa lo que ya se cargó a mano) y solo si la IA
       // encontró el dato (en la foto o en la web). Lo que no encontró llega en null y queda vacío.
-      const measureKeys = ["weight", "length", "width", "height"];
-      const filled = measureKeys.filter((k) => d[k] != null && !String(form[k] ?? "").trim());
+      const measures = { weightGrams: gramsFromKg(d.weight), length: d.length, width: d.width, height: d.height };
+      const filled = Object.keys(measures).filter((k) => measures[k] != null && measures[k] !== "" && !String(form[k] ?? "").trim());
       setForm((f) => ({
         ...f,
         name:        (d.name || f.name || "").toUpperCase(),
         description: d.description || f.description,
         sku:         d.sku         || f.sku,
-        ...Object.fromEntries(filled.map((k) => [k, String(d[k])])),
+        ...Object.fromEntries(filled.filter((k) => !String(f[k] ?? "").trim()).map((k) => [k, String(measures[k])])),
       }));
       if (filled.length > 0) {
         toast.success(`Datos sugeridos por IA ✨ · peso/medidas${d.measuresSource ? ` de: ${d.measuresSource}` : ""}. Revisalos.`, { duration: 6000 });
@@ -309,7 +310,7 @@ export default function AdminProductCreate() {
       formData.append("stockBreak", form.stockBreak || "");
       formData.append("sku", form.sku);
       formData.append("youtubeUrl", form.youtubeUrl);
-      formData.append("weight", form.weight);
+      formData.append("weight", kgFromGrams(form.weightGrams));
       formData.append("length", form.length);
       formData.append("width", form.width);
       formData.append("height", form.height);
@@ -478,7 +479,7 @@ export default function AdminProductCreate() {
             <label className="block text-sm font-medium text-slate-700 mb-2">Peso y dimensiones</label>
             <div className="grid grid-cols-4 gap-3">
               {[
-                { label: "Peso", key: "weight", unit: "kg" },
+                { label: "Peso de envío", key: "weightGrams", unit: "g" },
                 { label: "Largo", key: "length", unit: "cm" },
                 { label: "Ancho", key: "width", unit: "cm" },
                 { label: "Alto", key: "height", unit: "cm" },
@@ -488,7 +489,7 @@ export default function AdminProductCreate() {
                   <div className="flex items-center border border-slate-300 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-blue-400">
                     <input
                       type="number"
-                      step="0.01"
+                      step={key === "weightGrams" ? "any" : "0.01"}
                       min="0"
                       value={form[key]}
                       onChange={(e) => setForm({ ...form, [key]: e.target.value })}

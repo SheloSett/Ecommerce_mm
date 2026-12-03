@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import useImagePreviews from "../../hooks/useImagePreviews";
+import { gramsFromKg, kgFromGrams } from "../../utils/productWeight";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 import FileDropZone from "../../components/admin/FileDropZone";
@@ -94,7 +95,7 @@ const EMPTY_FORM = {
   wholesalePriceTiers: [],
   sku: "",
   youtubeUrl: "",
-  weight: "",
+  weightGrams: "",
   length: "",
   width: "",
   height: "",
@@ -534,7 +535,7 @@ export default function AdminProducts() {
       wholesalePriceTiers: Array.isArray(product.wholesalePriceTiers) ? product.wholesalePriceTiers : [],
       sku: product.sku || "",
       youtubeUrl: product.youtubeUrl || "",
-      weight: product.weight?.toString() || "",
+      weightGrams: gramsFromKg(product.weight),
       length: product.length?.toString() || "",
       width:  product.width?.toString()  || "",
       height: product.height?.toString() || "",
@@ -737,7 +738,7 @@ export default function AdminProducts() {
       formData.append("wholesalePriceTiers", JSON.stringify(form.wholesalePriceTiers || []));
       formData.append("sku", form.sku);
       formData.append("youtubeUrl", form.youtubeUrl);
-      formData.append("weight", form.weight);
+      formData.append("weight", kgFromGrams(form.weightGrams));
       formData.append("length", form.length);
       formData.append("width",  form.width);
       formData.append("height", form.height);
@@ -2516,7 +2517,7 @@ export default function AdminProducts() {
                 <label className="block text-sm font-medium text-slate-700 mb-2">Peso y dimensiones</label>
                 <div className="grid grid-cols-4 gap-3">
                   {[
-                    { label: "Peso", key: "weight", unit: "kg" },
+                    { label: "Peso de envío", key: "weightGrams", unit: "g" },
                     { label: "Largo", key: "length", unit: "cm" },
                     { label: "Ancho", key: "width",  unit: "cm" },
                     { label: "Alto",  key: "height", unit: "cm" },
@@ -2526,7 +2527,7 @@ export default function AdminProducts() {
                       <div className="flex items-center border border-slate-300 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-blue-400">
                         <input
                           type="number"
-                          step="0.01"
+                          step={key === "weightGrams" ? "any" : "0.01"}
                           min="0"
                           value={form[key]}
                           onChange={(e) => setForm({ ...form, [key]: e.target.value })}

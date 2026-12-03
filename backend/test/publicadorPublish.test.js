@@ -190,6 +190,17 @@ describe("publicar una ficha", () => {
     assert.equal(db.product[0].weight, 107.1 / 1000);
   });
 
+  test("HT-44: el peso de envío usa los 39 g embalados y la característica del producto conserva sus 23 g", async () => {
+    ficha();
+    Object.assign(row().data.attributes, { WEIGHT: "23 g", SELLER_PACKAGE_WEIGHT: "39 g" });
+    const result = await publish();
+    assert.equal(result.ok, true, result.message);
+    assert.equal(db.product[0].weight, 0.039);
+    const attrs = Object.fromEntries(ml.created[0].body.attributes.map((a) => [a.id, a.value_name]));
+    assert.equal(attrs.SELLER_PACKAGE_WEIGHT, "39 g");
+    assert.equal(attrs.WEIGHT, "23 g");
+  });
+
   test("si no se puede consultar si ya está en Mercado Libre, no publica nada en ningún lado", async () => {
     ficha();
     ml.skuSearchFails = true;
