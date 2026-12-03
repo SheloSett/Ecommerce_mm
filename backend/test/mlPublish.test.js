@@ -116,6 +116,29 @@ async function draftOf(extra = {}) {
 }
 
 describe("reglas de la casa", () => {
+  test("la categoría distingue sugerencias de listas cerradas y conserva todas las opciones cerradas", () => {
+    const values = Array.from({ length: 35 }, (_, i) => ({ name: `Opción ${i + 1}` }));
+    const specs = mlPublish.categoryAttributes([
+      { id: "MATERIALS", value_type: "string", tags: { multivalued: true }, values },
+      { id: "MOUNT_TYPE", value_type: "list", values },
+      { id: "IS_CURVED", value_type: "boolean", values: [{ name: "Sí" }, { name: "No" }] },
+      { id: "PIECES", value_type: "number", values: [{ name: "2" }] },
+      { id: "LENGTH", value_type: "number_unit", allowed_units: [{ id: "cm" }] },
+      { id: "RESTRICTED", value_type: "string", tags: { restricted_values: true }, values },
+    ]);
+    const byId = Object.fromEntries(specs.map((s) => [s.id, s]));
+    assert.equal(byId.MATERIALS.allowCustom, true);
+    assert.equal(byId.MATERIALS.multiple, true);
+    assert.equal(byId.MATERIALS.values.length, 25, "solo se recortan sugerencias");
+    assert.equal(byId.MOUNT_TYPE.allowCustom, false);
+    assert.equal(byId.MOUNT_TYPE.values.length, 35, "todas las opciones válidas siguen disponibles");
+    assert.equal(byId.IS_CURVED.allowCustom, false);
+    assert.equal(byId.PIECES.allowCustom, true);
+    assert.equal(byId.LENGTH.allowCustom, true);
+    assert.equal(byId.RESTRICTED.allowCustom, false);
+    assert.equal(byId.RESTRICTED.values.length, 35);
+  });
+
   test("descripción con membrete y cierre; paquete con el margen; código de variante", () => {
     const d = rules.descriptionWith("Texto");
     assert.ok(d.startsWith("IGWTStore te trae lo mejor\n¡IMPORTADORES DIRECTOS!\n\nTexto\n\n"));

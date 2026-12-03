@@ -210,8 +210,10 @@ function AttributeField({ spec, value, onChange, error }) {
   const description = error ? `${id}-error` : undefined;
   const message = error && <span id={description} className="block mt-1 text-xs font-semibold text-red-700">{error}</span>;
   const label = `${spec.name}${spec.required ? " (la pide Mercado Libre)" : ""}${spec.number ? " · sólo el número" : ""}${spec.defaultUnit ? ` · por defecto en ${spec.defaultUnit}` : ""}`;
-  if (spec.multiple && spec.values?.length) {
+  if (spec.multiple && (spec.values?.length || spec.allowCustom)) {
     const picked = new Set(several(value));
+    // Mostrar también valores guardados fuera de una lista cerrada para poder quitarlos.
+    const options = [...new Set([...(spec.values || []), ...(!spec.allowCustom ? picked : [])])];
     const toggle = (v) => {
       const next = picked.has(v) ? [...picked].filter((x) => x !== v) : [...picked, v];
       onChange(next.join(", "));
@@ -221,13 +223,36 @@ function AttributeField({ spec, value, onChange, error }) {
         <div className="font-semibold mb-1">{label} · podés marcar varios</div>
         {message}
         <div className="flex flex-wrap gap-2">
-          {spec.values.map((v) => (
+          {options.map((v) => (
             <label key={v} className="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1">
               <input type="checkbox" checked={picked.has(v)} onChange={() => toggle(v)} /> {v}
             </label>
           ))}
         </div>
+        {spec.allowCustom && (
+          <label className="block mt-2">
+            <span className="font-semibold">Valores</span>
+            <input aria-label={`${spec.name}: valores`} aria-invalid={!!error} aria-describedby={description}
+              value={value || ""} maxLength={250} onChange={(e) => onChange(e.target.value)}
+              onBlur={() => { const next = attributeWithUnit(spec, value); if (next !== value) onChange(next); }}
+              placeholder="Separá los valores con punto y coma" className={`${input} mt-1 font-normal`} />
+            <span className="block mt-1 text-slate-500">Podés marcar sugerencias o escribir otros valores.{!spec.required && " Si no aplica, dejalo vacío."}</span>
+          </label>
+        )}
       </div>
+    );
+  }
+  if (spec.allowCustom === false && spec.values?.length) {
+    return (
+      <label className="text-xs font-semibold text-slate-600">{label}
+        <select id={id} aria-invalid={!!error} aria-describedby={description} value={value || ""}
+          onChange={(e) => onChange(e.target.value)} className={`${input} mt-1 font-normal ${error ? "ring-2 ring-red-600" : ""}`}>
+          <option value="">{spec.required ? "Elegí una opción" : "Sin completar"}</option>
+          {value && !spec.values.includes(value) && <option value={value}>{value} (revisar)</option>}
+          {spec.values.map((v) => <option key={v} value={v}>{v}</option>)}
+        </select>
+        {message}
+      </label>
     );
   }
   return (

@@ -33,6 +33,29 @@ const DRAFT = {
 };
 
 describe("leer las fotos y armar la ficha", () => {
+  test("conserva materiales y usos confirmados fuera de las sugerencias, sin abrir listas cerradas", async () => {
+    const c = fakeClaude(() => ({ json: { ...DRAFT, atributos: [
+      { id: "MATERIALS", valor: "Plástico; aluminio", confirmado: true },
+      { id: "RECOMMENDED_USES", valor: "Tabla de surf", confirmado: true },
+      { id: "MOUNT_TYPE", valor: "Inventado", confirmado: true },
+      { id: "IS_CURVED", valor: "Tal vez", confirmado: true },
+      { id: "ACCESSORIES", valor: "Correa", confirmado: false },
+    ] } }));
+    const d = await lector.draft(c, { sku: "GP105", urls: urls(1), category: "Soportes", attributes: [
+      { id: "MATERIALS", name: "Materiales", allowCustom: true, multiple: true, values: ["Aluminio", "Acero inoxidable"] },
+      { id: "RECOMMENDED_USES", name: "Usos recomendados", allowCustom: true, multiple: true, values: ["Manubrio", "Mesa"] },
+      { id: "MOUNT_TYPE", name: "Montaje", allowCustom: false, values: ["Adhesivo", "Rosca"] },
+      { id: "IS_CURVED", name: "Es curvo", allowCustom: false, values: ["Sí", "No"] },
+      { id: "ACCESSORIES", name: "Accesorios", allowCustom: true, multiple: true, values: ["Tornillos"] },
+    ] });
+    assert.equal(d.attributes.MATERIALS, "Plástico, Aluminio");
+    assert.equal(d.attributes.RECOMMENDED_USES, "Tabla de surf");
+    assert.equal(d.attributes.MOUNT_TYPE, undefined);
+    assert.equal(d.attributes.IS_CURVED, undefined);
+    assert.equal(d.attributes.ACCESSORIES, undefined, "un valor libre también debe estar confirmado");
+    assert.match(c.calls[0].messages[0].content.at(-1).text, /sugerencias \(también admite otros valores confirmados\): Aluminio, Acero inoxidable/);
+  });
+
   test("el pedido: instrucciones de trastienda, esfuerzo alto, salida con esquema, fotos de 1568 px y la categoría", async () => {
     const c = fakeClaude(() => ({ json: DRAFT }));
     await lector.draft(c, { sku: "GP178", urls: urls(8), notes: "brazo para gopro", category: "Soportes", attributes: [

@@ -178,7 +178,7 @@ const fold = (text) => text.trim().toLowerCase().normalize("NFD").replace(/[\u03
 function categoryValue(spec, value) {
   if (!spec.values?.length || spec.units) return value;
   const parts = spec.multiple ? rules.several(value) : [value];
-  const matches = parts.map((part) => spec.values.find((v) => fold(v) === fold(part))).filter(Boolean);
+  const matches = parts.map((part) => spec.values.find((v) => fold(v) === fold(part)) || (spec.allowCustom ? part : "")).filter(Boolean);
   return [...new Set(matches)].join(", ");
 }
 
@@ -200,7 +200,9 @@ async function draft(client, { sku, urls, notes = "", category = null, attribute
       if (a.required) request += " | obligatoria";
       if (a.multiple) request += " | admite varios valores: poné todos los confirmados, separados por coma y espacio";
       if (a.units?.length) request += ` | unidades: ${a.units.join(", ")}`;
-      if (!a.units && a.values?.length) request += ` | opciones: ${a.values.join(", ")}`;
+      if (!a.units && a.values?.length) request += a.allowCustom
+        ? ` | sugerencias (también admite otros valores confirmados): ${a.values.join(", ")}`
+        : ` | opciones: ${a.values.join(", ")}`;
     }
   }
   request += "\n\nPrepará el borrador de la ficha a partir de estas fotos.";

@@ -127,7 +127,7 @@ function requestText({ product, category, attributes, colors }) {
   if (category && attributes.length) {
     text += `\n\nCategoría de Mercado Libre: ${clean(category.name || category.id, 120)}.\nCaracterísticas de la categoría:`;
     for (const a of attributes) {
-      text += `\n- ${a.id} | ${clean(a.name, 80)}${a.required ? " | obligatoria" : ""}${a.values.length ? ` | opciones: ${a.values.map((v) => clean(v, 60)).join(", ")}` : ""}`;
+      text += `\n- ${a.id} | ${clean(a.name, 80)}${a.required ? " | obligatoria" : ""}${a.values.length ? ` | ${a.allowCustom ? "sugerencias (también admite otros valores confirmados)" : "opciones"}: ${a.values.map((v) => clean(v, 60)).join(", ")}` : ""}`;
     }
   }
   return `${text}\n\nPrepará el borrador de la publicación.`;
@@ -192,7 +192,7 @@ async function draft({ client, product, photos = [], colors = [], category = nul
     IMPORT_DUTY: "0 %",
   };
   const doubts = (Array.isArray(data.dudas) ? data.dudas : []).map((d) => clean(d, 400)).filter(Boolean);
-  const pick = (spec, value) => (spec.values.length ? spec.values.find((v) => v.toLowerCase() === value.toLowerCase()) || "" : value);
+  const pick = (spec, value) => (spec.values.length ? spec.values.find((v) => v.toLowerCase() === value.toLowerCase()) || (spec.allowCustom ? value : "") : value);
   let color = colors.length ? "" : clean(data.color, 60);
   if (color && allowed.has("COLOR")) color = pick(allowed.get("COLOR"), color);
   if (color) out.COLOR = color;

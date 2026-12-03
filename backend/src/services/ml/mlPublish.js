@@ -99,11 +99,15 @@ function categoryAttributes(raw) {
     if (!a || typeof a.id !== "string" || !/^[A-Z][A-Z0-9_]{0,79}$/.test(a.id)) continue;
     const tags = a.tags || {};
     if (rules.OWN_ATTRIBUTES.has(a.id) || tags.read_only || tags.hidden || tags.fixed || tags.inferred) continue;
+    // En texto y números, values son sugerencias; list y boolean tienen opciones cerradas.
+    const allowCustom = ["string", "number", "number_unit"].includes(a.value_type) && !tags.restricted_values;
+    const values = Array.isArray(a.values) ? a.values : [];
     list.push({
       id: a.id,
       name: String(a.name || a.id).slice(0, 80),
       required: !!(tags.required || tags.catalog_required || tags.conditional_required),
-      values: (Array.isArray(a.values) ? a.values : []).slice(0, 25).map((v) => String(v?.name || "").slice(0, 60)).filter(Boolean),
+      values: (allowCustom ? values.slice(0, 25) : values).map((v) => String(v?.name || "")).filter(Boolean),
+      allowCustom,
       variation: !!tags.allow_variations,
       number: a.value_type === "number",
       ...measureUnits(a),

@@ -174,6 +174,31 @@ describe("publicar una ficha", () => {
     }
   });
 
+  test("guarda, recarga, valida y publica valores propios múltiples y omite opcionales vacíos", async () => {
+    ml.categories.set("MLA6080", { name: "Soportes", attributes: [
+      { id: "MATERIALS", value_type: "string", tags: { multivalued: true }, values: [{ name: "Aluminio" }, { name: "Acero inoxidable" }] },
+      { id: "RECOMMENDED_USES", value_type: "string", tags: { multivalued: true }, values: [{ name: "Manubrio" }, { name: "Mesa" }] },
+      { id: "ACCESSORIES", value_type: "string", tags: { multivalued: true }, values: [{ name: "Tornillos" }, { name: "Tuercas" }] },
+    ] });
+    ficha({ category: "MLA6080" });
+    const data = { ...row().data, attributes: { ...row().data.attributes,
+      MATERIALS: "Plástico; Aluminio", RECOMMENDED_USES: "Tabla de surf; Kayak", ACCESSORIES: "",
+    } };
+    await fichas.save(FICHA, { data, version: row().version }, "Ana");
+    const saved = await fichas.get(FICHA);
+    assert.equal(saved.data.attributes.MATERIALS, "Plástico; Aluminio");
+    assert.equal(saved.data.attributes.RECOMMENDED_USES, "Tabla de surf; Kayak");
+    assert.equal(saved.data.attributes.ACCESSORIES, undefined);
+    const result = await publish();
+    assert.equal(result.ok, true, result.message);
+    const validation = JSON.parse(ml.calls.find((c) => c.path === "/items/validate").body);
+    for (const body of [validation, ml.created[0].body]) {
+      assert.deepEqual(body.attributes.find((a) => a.id === "MATERIALS"), { id: "MATERIALS", values: [{ name: "Plástico" }, { name: "Aluminio" }] });
+      assert.deepEqual(body.attributes.find((a) => a.id === "RECOMMENDED_USES"), { id: "RECOMMENDED_USES", values: [{ name: "Tabla de surf" }, { name: "Kayak" }] });
+      assert.equal(body.attributes.some((a) => a.id === "ACCESSORIES"), false);
+    }
+  });
+
   test("paquete decimal: valida y publica enteros en ML y conserva la medida de la web", async () => {
     ficha();
     Object.assign(row().data.attributes, { SELLER_PACKAGE_HEIGHT: "3,5 cm", SELLER_PACKAGE_LENGTH: "8.5 cm", SELLER_PACKAGE_WIDTH: "5 cm", SELLER_PACKAGE_WEIGHT: "107,1 g", HEIGHT: "3.5 cm" });

@@ -1,6 +1,25 @@
 import { test } from "node:test";
 import { attributeError, attributeWithUnit } from "./publicador.js";
 
+test("materiales y usos libres, listas cerradas y campos opcionales sin completar", () => {
+  const materials = { id: "MATERIALS", multiple: true, allowCustom: true, values: ["Aluminio", "Acero inoxidable"] };
+  assert.equal(attributeError(materials, "Plástico; Aluminio"), "");
+  assert.equal(attributeError(materials, ""), "");
+  const uses = { id: "RECOMMENDED_USES", multiple: true, allowCustom: true, values: ["Manubrio", "Mesa"] };
+  assert.equal(attributeError(uses, "Tabla de surf; Kayak"), "");
+  const closed = { ...materials, allowCustom: false };
+  assert.ok(attributeError(closed, "Aluminio; Plástico"));
+  assert.equal(attributeError(closed, "Aluminio; Acero inoxidable"), "");
+  assert.equal(attributeError(closed, ""), "");
+  const boolean = { id: "IS_CURVED", allowCustom: false, values: ["Sí", "No"] };
+  assert.equal(attributeError(boolean, "si"), "");
+  assert.equal(attributeError(boolean, "No"), "");
+  assert.equal(attributeError(boolean, ""), "");
+  assert.ok(attributeError(boolean, "Tal vez"));
+  assert.equal(attributeError({ number: true, multiple: true, allowCustom: true }, "2; 3"), "");
+  assert.ok(attributeError({ number: true, multiple: true, allowCustom: true }, "2; tres"));
+});
+
 test("medidas del producto: completar centímetros y respetar unidades explícitas", () => {
   for (const [id, value] of [["WIDTH", "7"], ["HEIGHT", "6"], ["LENGTH", "8"]]) {
     const spec = { id, units: ["mm", "cm"], defaultUnit: "cm" };

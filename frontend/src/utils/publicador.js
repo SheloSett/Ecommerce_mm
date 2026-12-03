@@ -10,7 +10,7 @@ export function attributeWithUnit(spec, raw) {
 }
 
 export function attributeError(spec, raw) {
-  if (spec.multiple && spec.units) {
+  if (spec.multiple) {
     for (const part of several(raw)) {
       const error = attributeError({ ...spec, multiple: false }, part);
       if (error) return error;
@@ -19,6 +19,9 @@ export function attributeError(spec, raw) {
   }
   const value = String(attributeWithUnit(spec, raw) ?? "").trim();
   if (!value) return "";
+  if (spec.allowCustom === false && spec.values?.length && !spec.values.some((v) => v.localeCompare(value, "es", { sensitivity: "base" }) === 0)) {
+    return spec.required ? "Elegí una de las opciones disponibles." : "Elegí una de las opciones disponibles o dejá el campo vacío.";
+  }
   if (spec.number) return /^[+-]?\d+(?:[.,]\d+)?$/.test(value) ? "" : "Escribí sólo el número.";
   if (!Array.isArray(spec.units)) return "";
   const exampleUnit = spec.defaultUnit || spec.units[0];
