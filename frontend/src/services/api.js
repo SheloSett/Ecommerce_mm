@@ -165,6 +165,8 @@ export const mlApi = {
 
 // El publicador (el de trastienda adentro de la tienda, 01/12/2026). Ver backend/src/routes/publicador.routes.js.
 export const pubApi = {
+  supplierCatalog: () => api.get("/pub/mayoristas/impotekno", { timeout: 15000 }),
+  supplierDraft: (code) => api.post("/pub/mayoristas/impotekno/fichas", { code }, { timeout: 120000 }),
   list:        () => api.get("/pub/fichas"),
   create:      (sku) => api.post("/pub/fichas", { sku }),
   get:         (id) => api.get(`/pub/fichas/${id}`),

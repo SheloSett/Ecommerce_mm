@@ -2,15 +2,21 @@
 // Productos (decisión del dueño del 24/11: publican los admins con permiso de Productos). Ver
 // services/publicador/.
 const express = require("express");
+const rateLimit = require("express-rate-limit");
 const { authMiddleware, adminMiddleware, requireAnyPermission } = require("../middleware/auth.middleware");
 const upload = require("../middleware/upload.middleware");
 const { verifyImageBytes } = require("../middleware/upload.middleware");
 const fichas = require("../services/publicador/fichas");
 const publisher = require("../services/publicador/publish");
+const mayoristas = require("../services/publicador/mayoristas");
 const { actorOf } = require("../services/stock.service");
 
 const router = express.Router();
 const guard = [authMiddleware, adminMiddleware, requireAnyPermission("productos")];
+const importLimit = rateLimit({ windowMs: 3600000, limit: 60, keyGenerator: (req) => String(req.user.id),
+  standardHeaders: "draft-7", legacyHeaders: false,
+  message: { error: "Ya creaste muchas fichas esta hora. Esperá un rato antes de seguir." } });
+const privateCatalog = (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); };
 
 // Respuesta común: los Problem van con su código y su texto (y la lista de problemas si la hay).
 function wrap(fn) {
@@ -29,6 +35,8 @@ function wrap(fn) {
 }
 
 router.get("/fichas", ...guard, wrap(async () => ({ fichas: await fichas.list() })));
+router.get("/mayoristas/impotekno", ...guard, privateCatalog, wrap(() => mayoristas.catalog()));
+router.post("/mayoristas/impotekno/fichas", ...guard, privateCatalog, importLimit, wrap((req, who) => mayoristas.createDraft(req.body, who)));
 router.get("/ml-prices", ...guard, wrap(async (req) => ({ prices: await fichas.liveMlPrices(String(req.query.ids || "").split(",")) })));
 router.post("/fichas", ...guard, wrap(async (req, who) => ({ created: true, ficha: await fichas.create(req.body, who) })));
 router.get("/fichas/:id", ...guard, wrap(async (req) => ({ ficha: await fichas.get(req.params.id) })));

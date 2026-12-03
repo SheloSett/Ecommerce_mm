@@ -54,6 +54,7 @@ const AdminOffers = lazy(() => import("./pages/admin/AdminOffers"));
 const AdminMercadoLibre = lazy(() => import("./pages/admin/AdminMercadoLibre"));
 // El publicador (el de trastienda adentro de la tienda, 01/12/2026)
 const AdminPublicador = lazy(() => import("./pages/admin/AdminPublicador"));
+const AdminCatalogoMayoristas = lazy(() => import("./pages/admin/AdminCatalogoMayoristas"));
 const AdminPublicadorFicha = lazy(() => import("./pages/admin/AdminPublicadorFicha"));
 const AdminMlCallback = lazy(() => import("./pages/admin/AdminMlCallback"));
 const AdminPurchases = lazy(() => import("./pages/admin/AdminPurchases"));
@@ -277,6 +278,9 @@ export default function App() {
             }
           />
           {/* El publicador: lista de fichas y la ficha en 4 pasos (permiso productos) */}
+          <Route path="/admin/publicador/mayoristas" element={
+            <ProtectedRoute><RequirePermission permission="productos"><AdminCatalogoMayoristas /></RequirePermission></ProtectedRoute>
+          } />
           <Route
             path="/admin/publicador"
             element={

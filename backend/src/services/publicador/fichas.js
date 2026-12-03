@@ -200,7 +200,8 @@ async function selectedSupplier(data) {
 /** Guardar un paso: { data, version }. */
 async function save(id, { data, version } = {}, actor) {
   const f = await loadFicha(id);
-  const clean = rules.productData(data, f.photos.map((p) => p.id));
+  // El vínculo con el catálogo lo crea el servidor. Una edición no puede cambiarlo ni borrarlo.
+  const clean = rules.productData(data && { ...data, source: f.data.source }, f.photos.map((p) => p.id));
   await selectedSupplier(clean);
   await bump(f, version, clean, actor);
   return get(id);
@@ -208,7 +209,7 @@ async function save(id, { data, version } = {}, actor) {
 
 async function validateDraft(id, data) {
   const ficha = await loadFicha(id);
-  const clean = rules.productData(data, ficha.photos.map((photo) => photo.id));
+  const clean = rules.productData(data && { ...data, source: ficha.data.source }, ficha.photos.map((photo) => photo.id));
   await selectedSupplier(clean);
   return { problems: rules.publishProblems(clean, ficha.photos) };
 }

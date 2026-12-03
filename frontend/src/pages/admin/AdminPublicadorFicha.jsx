@@ -1129,6 +1129,10 @@ export default function AdminPublicadorFicha() {
           <span className="text-xs text-slate-500">{statusText}</span>
         </div>
         <h1 className="text-lg font-bold text-slate-800">{form.title}</h1>
+        {form.source?.supplier === "impotekno" && <div className="rounded-xl border border-blue-200 bg-blue-50 text-blue-900 p-4 text-sm">
+          <b>Catálogo de Jorgito · Código {form.source.code}.</b> La foto y el costo se tomaron del proveedor.
+          Revisá las características, las medidas y las unidades que podés vender antes de publicar.
+        </div>}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {STEPS.map((s, i) => {
             const fieldProblem = s.id === "datos" && invalid > 0;

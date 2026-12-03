@@ -252,9 +252,12 @@ export default function AdminPublicador() {
             <h2 className="text-lg font-bold text-slate-800">Publicador</h2>
             <p className="text-sm text-slate-500">Sacale fotos al producto y el publicador arma la ficha: sale en la web y en Mercado Libre.</p>
           </div>
+          <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => navigate("/admin/publicador/mayoristas")} className="px-4 py-3 rounded-xl border border-emerald-600 text-emerald-700 text-sm font-bold hover:bg-emerald-50">Desde un mayorista</button>
           <button type="button" onClick={() => setCreating(true)} className="px-5 py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700">
             + Publicar producto nuevo
           </button>
+          </div>
         </div>
 
         {fichas && (

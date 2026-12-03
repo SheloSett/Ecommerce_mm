@@ -71,6 +71,16 @@ const publish = () => publisher.publish(FICHA, { version: row().version }, "Ana"
 describe("publicar una ficha", () => {
   beforeEach(reset);
 
+  test("el origen mayorista se conserva en la ficha y no viaja al comprador ni a Mercado Libre", async () => {
+    ficha({ source: { supplier: "impotekno", code: "K-104", listPrice: 6141, cost: 5404.08, readAt: new Date(T0).toISOString() } });
+    row().data.description = `${pubRules.HEADER}\n\nDescripción revisada del producto.\n\n${pubRules.CLOSING}`;
+    const result = await publish();
+    assert.equal(result.ok, true, result.message);
+    assert.equal(row().data.source.code, "K-104");
+    assert.doesNotMatch(JSON.stringify(ml.created[0].body), /impotekno|listPrice|readAt|5404/);
+    assert.doesNotMatch(db.product[0].description, /impotekno|5404/);
+  });
+
   test("el proveedor se guarda en el borrador y el producto, y no se envía a Mercado Libre", async () => {
     ficha();
     await fake.supplier.create({ data: { id: 12, name: "Importador de cámaras" } });

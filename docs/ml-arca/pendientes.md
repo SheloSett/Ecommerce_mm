@@ -23,7 +23,9 @@ a la tienda, de a un paso por vez y avisándole antes de cada despliegue. Orden:
 3. [ ] Publicar en la web y en ML a la vez (si ya está en ML, vincular en vez de publicar) + alta desde fotos con IA.
 4. [ ] Preguntas de ML con respuesta sugerida por IA.
 5. [ ] Avisos de ventas, reclamos y mensajes.
-6. [ ] Proveedores (Jorgito), comparar precios con la comisión real, tendencias, tablero.
+6. [~] Proveedores (Jorgito): preparada la primera etapa de [catálogo a ficha](catalogo-mayoristas.md) (03/12).
+       Reutiliza la lectura de Trastienda; no automatiza stock ni publica. Pendientes: despliegue, prueba real
+       autorizada, seguimiento coordinado con stock central, comparar precios, tendencias y tablero.
 7. [ ] Apagar trastienda (la tienda se queda con la conexión de ML y los respaldos).
 
 Dónde se trabaja: desde el 30/11 la rama `mercadolibre-stock` está en `main` (desplegada). Seguir sobre main

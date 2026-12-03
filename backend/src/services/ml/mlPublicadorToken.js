@@ -18,7 +18,7 @@ let cached = null;   // { token, expiresAt (ms), userId }
 let inFlight = null; // un solo pedido a la vez
 
 // GET a la red interna con el encabezado Host del panel (el publicador solo atiende a su dominio).
-function internalGet(url, headers, { timeoutMs = TIMEOUT_MS } = {}) {
+function internalGet(url, headers, { timeoutMs = TIMEOUT_MS, maxBytes = MAX_BYTES } = {}) {
   return new Promise((resolve) => {
     let u;
     try {
@@ -38,7 +38,11 @@ function internalGet(url, headers, { timeoutMs = TIMEOUT_MS } = {}) {
         const chunks = [];
         res.on("data", (c) => {
           size += c.length;
-          if (size > MAX_BYTES) { req.destroy(); return; }
+          if (size > maxBytes) {
+            resolve({ ok: false, kind: "bad_response", message: "La respuesta del publicador es demasiado grande" });
+            req.destroy();
+            return;
+          }
           chunks.push(c);
         });
         res.on("end", () => {

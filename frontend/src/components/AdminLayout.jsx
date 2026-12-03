@@ -84,6 +84,7 @@ export default function AdminLayout({ children, title }) {
         { label: "+ Nuevo producto",    href: "/admin/productos/nuevo" },
         // El publicador de trastienda adentro de la tienda (01/12/2026): fotos → Claude → web y Mercado Libre
         { label: "🚀 Publicar producto", href: "/admin/publicador" },
+        { label: "Catálogo de mayoristas", href: "/admin/publicador/mayoristas" },
         { label: "🏷 Ofertas / Campañas", href: "/admin/productos/ofertas" },
         // Descuento por monto de compra (Black Friday): "desde $X, Y% off" sobre el total del carrito
         { label: "🎉 Descuento por monto", href: "/admin/productos/descuento-por-monto" },

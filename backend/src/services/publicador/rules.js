@@ -91,7 +91,7 @@ function money(value, name) {
 
 const ALLOWED = new Set([
   "title", "category", "price", "stock", "description", "attributes", "facts_verified", "photos_verified",
-  "package_verified", "stock_verified", "skip_photos", "variants", "variant_attribute", "prep_days", "channels", "web",
+  "package_verified", "stock_verified", "skip_photos", "variants", "variant_attribute", "prep_days", "channels", "web", "source",
 ]);
 
 /**
@@ -114,6 +114,13 @@ function productData(raw, photoIds = []) {
     package_verified: raw.package_verified === true,
     stock_verified: raw.stock_verified === true,
   };
+  if (raw.source != null) {
+    const s = raw.source;
+    if (s.supplier !== "impotekno" || typeof s.code !== "string" || !s.code.trim() || s.code.length > 60
+        || typeof s.readAt !== "string" || !Number.isFinite(Date.parse(s.readAt))) throw new Problem("Origen del proveedor inválido.");
+    out.source = { supplier: s.supplier, code: s.code, listPrice: money(s.listPrice, "Precio de lista"),
+      cost: money(s.cost, "Costo del proveedor"), readAt: s.readAt };
+  }
   if (out.category && !/^MLA\d{1,12}$/.test(out.category)) throw new Problem("Categoría inválida.");
 
   const attrs = raw.attributes && typeof raw.attributes === "object" && !Array.isArray(raw.attributes) ? raw.attributes : {};
