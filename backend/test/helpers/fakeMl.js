@@ -222,17 +222,20 @@ class FakeMl {
         return response(400, { message: "Invalid value_id null for attribute SALE_FORMAT" });
       }
       const id = `MLAU7${String(this.familyProducts.size + 1).padStart(6, "0")}`;
-      const product = { id, family_id: 123456, user_id: this.userId, attributes: payload.attributes };
+      const base = [...this.familyProducts.values()][0];
+      const parentIds = new Set([...this.categories.values()].flatMap((c) => c.attributes || [])
+        .filter((a) => a.hierarchy === "PARENT_PK").map((a) => a.id));
+      parentIds.add("ITEM_CONDITION");
+      const product = { id, family_id: 123456, user_id: this.userId, family_name: base?.family_name, pendingOffer: true,
+        attributes: [...(base?.attributes || []).filter((a) => parentIds.has(a.id)), ...payload.attributes] };
       this.familyProducts.set(id, product);
       this.addUp(id, 0);
       return response(201, product);
     }
     if (method === "POST" && (m = u.pathname.match(/^\/user-products\/(MLAU\d+)\/items$/))) {
       if (!this.familyProducts.has(m[1])) return response(404, {});
-      const id = `MLA8${String(++this.createdSeq).padStart(8, "0")}`;
-      this.addItem(id, { up: m[1] });
-      this.created.push({ id, body: JSON.parse(body) });
-      return response(201, this.itemJson(id));
+      // Un UP creado desde la familia no hereda impuestos ni medidas del paquete.
+      return response(400, { message: "Missing required attributes: VALUE_ADDED_TAX, IMPORT_DUTY, SELLER_PACKAGE_HEIGHT" });
     }
     if (method === "POST" && u.pathname === "/items") {
       const a = this.createAnswers.shift();
@@ -241,9 +244,14 @@ class FakeMl {
       const payload = JSON.parse(body);
       this.createdSeq++;
       const id = `MLA9${String(this.createdSeq).padStart(8, "0")}`;
-      const up = this.noUserProduct ? null : `MLAU9${String(this.createdSeq).padStart(6, "0")}`;
+      const existing = [...this.familyProducts.values()].find((p) => p.pendingOffer && p.attributes.every((attr) => {
+        const candidate = payload.attributes.find((a) => attr.id ? a.id === attr.id : !a.id && a.name === attr.name);
+        const values = candidate?.values || [{ id: candidate?.value_id, name: candidate?.value_name }];
+        return attr.values.every((v) => values.some((value) => value.name === v.name && (!v.id || value.id === v.id)));
+      }));
+      const up = this.noUserProduct ? null : existing?.id || `MLAU9${String(this.createdSeq).padStart(6, "0")}`;
       if (up) this.addUp(up, payload.available_quantity);
-      if (up) this.familyProducts.set(up, { id: up, family_id: 123456, user_id: this.userId,
+      if (up) this.familyProducts.set(up, { id: up, family_id: 123456, user_id: this.userId, family_name: payload.family_name,
         attributes: payload.attributes.map((a) => ({ ...(a.id ? { id: a.id } : { name: a.name }), values: a.values || [{ name: a.value_name }] })) });
       const sku = (payload.attributes || []).find((x) => x.id === "SELLER_SKU")?.value_name || null;
       this.addItem(id, { up, title: payload.family_name, sku });

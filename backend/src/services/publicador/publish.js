@@ -353,11 +353,7 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
       if (inFamily) {
         const expected = result.familyVariants.at(-1).userProductId;
         if (item.user_product_id !== expected || String(item.seller_id) !== String(s.account.mlUserId)) throw new Problem(`Revisá el vínculo de ${item.id} con «${part.value}».`);
-        const configured = await api.call({ method: "PUT", path: `/items/${item.id}`, token: s.token, fetchImpl: ctx.fetchImpl,
-          json: { attributes: r.extraAttributes, available_quantity: part.stock } });
-        if (!configured.ok || configured.data?.available_quantity !== part.stock) {
-          throw new Problem(`Revisá las características y el stock de «${part.value}» (${item.id}). ${configured.message || ""}`);
-        }
+        if (item.available_quantity !== part.stock) throw new Problem(`Revisá el stock de «${part.value}» (${item.id}).`);
       }
       if (grouped && !family) family = await mlFamily.commonFamily([{ itemId: item.id, value: part.value, axis }], s, ctx);
       const desc = await api.setDescription(s.token, item.id, d.description, { fetchImpl: ctx.fetchImpl });

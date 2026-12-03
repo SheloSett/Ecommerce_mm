@@ -112,10 +112,20 @@ async function addVariant({ family, axis, body, session, ctx, pictures, recordPr
   if (!api.isId("userProduct", product?.id)) throw Object.assign(new Problem("Mercado Libre no identificó la variante creada."), { uncertain: true });
   await recordProduct(product.id);
   if (String(product.family_id) !== family.id || String(product.user_id) !== String(session.account.mlUserId)) throw new Problem("Mercado Libre no confirmó la familia de la nueva variante.");
-  const { price, category_id, currency_id, buying_mode, listing_type_id, shipping, sale_terms } = body;
-  const offer = await api.call({ method: "POST", path: `/user-products/${product.id}/items`, json: { price, category_id, currency_id, buying_mode, listing_type_id, shipping, sale_terms }, ...opts });
-  const inherited = new Set(product.attributes?.map(attributeKey));
-  return { ...offer, extraAttributes: body.attributes.filter((a) => a.id === "SELLER_SKU" || !inherited.has(attributeKey(a))) };
+  if (!Array.isArray(product.attributes) || !product.attributes.length) throw new Problem("Mercado Libre no devolvió las características de la variante creada.");
+  const inherited = new Set(product.attributes.map(attributeKey));
+  // POST /user-products/:id/items hereda solo los atributos PK y rechaza los
+  // atributos de impuestos/paquete y local_pick_up. POST /items acepta el cuerpo
+  // completo y lo asocia al UP existente por sus valores canónicos. El publicador
+  // comprueba esa asociación antes de continuar con otro color.
+  const offer = { ...body, family_name: product.family_name || body.family_name, pictures: ids,
+    attributes: [
+      ...body.attributes.filter((a) => !inherited.has(attributeKey(a))),
+      ...product.attributes.map((a) => ({ ...(a.id ? { id: a.id } : { name: a.name }),
+        values: a.values.map((v) => ({ id: v.id || null, name: v.name })) })),
+    ],
+  };
+  return api.createItem(session.token, offer, { fetchImpl: ctx.fetchImpl });
 }
 
 module.exports = { addVariant, commonFamily, variantAxis, checkVariant };

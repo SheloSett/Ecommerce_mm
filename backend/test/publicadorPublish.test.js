@@ -195,7 +195,7 @@ describe("publicar una ficha", () => {
     row().data.variants = colors.map((value, i) => ({ value, stock: i + 1, price: 30000 + i, photos: ["foto-" + (i + 1)] }));
     const r = await publish();
     assert.equal(r.ok, true, r.message);
-    assert.equal(ml.calls.filter((c) => c.method === "POST" && c.path === "/items").length, 1);
+    assert.equal(ml.calls.filter((c) => c.method === "POST" && c.path === "/items").length, 4);
     assert.equal(ml.calls.filter((c) => c.method === "POST" && c.path === "/user-products-families/123456/user-products").length, 3);
     for (const [i, entry] of r.items.entries()) {
       const item = ml.items.get(entry.itemId);
@@ -207,6 +207,36 @@ describe("publicar una ficha", () => {
     const lastUp = ml.items.get(r.items[3].itemId).user_product_id;
     ml.familyProducts.get(lastUp).family_id = 555;
     await assert.rejects(publisher.publishedFamily(FICHA, ctx()), /Azul.*misma ficha/);
+  });
+
+  test("si ML asocia el segundo color a otro UP, registra el ítem y detiene los siguientes", async () => {
+    ficha({ channels: { ml: true, web: false }, variants: [
+      { value: "Rojo", stock: 1, photos: ["foto-1"] }, { value: "Negro", stock: 2, photos: ["foto-2"] },
+      { value: "Azul", stock: 3, photos: ["foto-3"] },
+    ] });
+    ml.createAnswers = [null, { status: 201, body: { id: "MLA1000099", user_product_id: "MLAU999", seller_id: cfg.expectedUserId, available_quantity: 2 } }];
+    const r = await publish();
+    assert.equal(r.ok, false);
+    assert.equal(r.state, "partial");
+    assert.equal(r.items[1].itemId, "MLA1000099");
+    assert.equal(r.items[1].linked, false);
+    assert.match(r.message, /Revisá el vínculo.*Negro/);
+    assert.equal(ml.calls.filter((c) => c.method === "POST" && c.path === "/items").length, 2);
+    assert.equal(r.familyVariants.length, 1);
+  });
+
+  test("un timeout al crear la oferta de una variante no se reintenta y conserva el UP para revisión", async () => {
+    ficha({ channels: { ml: true, web: false }, variants: [
+      { value: "Rojo", stock: 1, photos: ["foto-1"] }, { value: "Negro", stock: 2, photos: ["foto-2"] },
+    ] });
+    ml.createAnswers = [null, "timeout"];
+    const r = await publish();
+    assert.equal(r.ok, false);
+    assert.equal(r.state, "partial");
+    assert.equal(r.items.length, 1);
+    assert.equal(r.familyVariants[0].value, "Negro");
+    assert.match(r.message, /no se sabe si llegó a crearse/);
+    assert.equal(ml.calls.filter((c) => c.method === "POST" && c.path === "/items").length, 2);
   });
 
   test("si ML no confirma la familia inicial, conserva el primer ítem y detiene los demás", async () => {
@@ -243,6 +273,15 @@ describe("publicar una ficha", () => {
     assert.deepEqual(r.items.map((i) => i.linked), [true, true]);
     assert.equal(new Set(r.items.map((i) => ml.items.get(i.itemId).user_product_id)).size, 2);
     assert.deepEqual(r.items.map((i) => ml.qty(ml.items.get(i.itemId).user_product_id)), [7, 6]);
+    assert.equal(ml.calls.some((c) => c.method === "POST" && /^\/user-products\/MLAU\d+\/items$/.test(c.path)), false);
+    const offer = ml.created[1].body;
+    assert.deepEqual(offer.shipping, { local_pick_up: true, free_shipping: false });
+    assert.equal(offer.available_quantity, 6);
+    for (const id of ["VALUE_ADDED_TAX", "IMPORT_DUTY", "SELLER_PACKAGE_HEIGHT", "SELLER_PACKAGE_LENGTH", "SELLER_PACKAGE_WIDTH", "SELLER_PACKAGE_WEIGHT", "SELLER_SKU"]) {
+      assert.ok(offer.attributes.some((a) => a.id === id && a.value_name), `incluye ${id} al crear`);
+    }
+    assert.equal(ml.items.get(r.items[1].itemId).user_product_id, r.familyVariants[0].userProductId);
+    assert.ok(offer.pictures.every((p) => p.id && !p.source));
     assert.equal((await publisher.publishedFamily(FICHA, ctx())).permalink, r.familyPermalink);
   });
 
@@ -272,6 +311,7 @@ describe("publicar una ficha", () => {
       { name: "Color del accesorio", values: [{ id: null, name: "Verde" }] },
       { name: "Terminación", values: [{ id: null, name: "Mate" }] },
     ]);
+    assert.deepEqual(ml.created[0].body.attributes.find((a) => a.id === "SALE_FORMAT").values, [{ id: "1359391", name: "Unidad" }]);
     ml.familyProducts.get("MLAU888").attributes.find((a) => a.name === "Color del accesorio").values = [{ name: "Azul" }];
     await assert.rejects(publisher.publishedFamily(FICHA, ctx()), /Violeta.*misma ficha/);
   });
