@@ -13,6 +13,7 @@ const toFile  = OpenAILib.toFile || (OpenAILib.default && OpenAILib.default.toFi
 // Anthropic (Claude): visión para el texto del producto. require defensivo por el shape del paquete.
 const AnthropicLib = require("@anthropic-ai/sdk");
 const Anthropic = AnthropicLib.Anthropic || AnthropicLib.default || AnthropicLib;
+const compatibilityPrompt = require("../services/productCompatibilityPrompt");
 
 // Modelos configurables por env. Defaults según la doc oficial (jun 2026):
 //  - Gemini texto/visión: gemini-3.5-flash
@@ -143,6 +144,8 @@ Te paso una o varias fotos del MISMO producto (frente, dorso, empaque, etiqueta)
 
 El peso y las medidas son para calcular el envío: usá los del producto tal como se vende (con su empaque) si los encontrás; si no, los del producto.
 Sacalos solo de datos concretos: ${fuentes}. Si no encontrás el dato concreto, poné null: no lo estimes ni lo inventes. Cada campo va por separado (podés tener el peso y no el alto).
+
+${compatibilityPrompt}
 Respondé ÚNICAMENTE con el objeto JSON, sin markdown ni explicaciones.`;
 }
 

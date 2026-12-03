@@ -10,6 +10,7 @@
 const AnthropicLib = require("@anthropic-ai/sdk");
 const Anthropic = AnthropicLib.Anthropic || AnthropicLib.default || AnthropicLib;
 const rules = require("./mlPublishRules");
+const compatibilityPrompt = require("../productCompatibilityPrompt");
 
 const MODEL = () => String(process.env.ML_AI_MODEL || "").trim() || "claude-opus-5-5";
 const MAX_PHOTOS = 6;
@@ -141,7 +142,7 @@ async function ask(client, content) {
       // Si el modelo declinara por política, la API reintenta sola con otro modelo.
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      system: SYSTEM,
+      system: `${SYSTEM}\n\n${compatibilityPrompt}`,
       output_config: { effort: "high", format: { type: "json_schema", schema: SCHEMA } },
       messages: [{ role: "user", content }],
     });

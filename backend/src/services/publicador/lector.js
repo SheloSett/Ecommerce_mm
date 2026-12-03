@@ -1,7 +1,7 @@
 // Claude en el publicador (01/12/2026): leer las fotos y armar la ficha, identificar el producto para buscar su
 // categoría, separar las fotos por color y proponer títulos. Es el lector de trastienda
 // (igwt-publicador-ml/equipo/lector.py: _ask, identify, draft, sort_photos, pick, titles) con las mismas
-// instrucciones (prompts.js, copiadas textuales) y el mismo post-proceso. Las fotos van por URL de Cloudinary con
+// instrucciones base (prompts.js, más las reglas locales de compatibilidad) y el mismo post-proceso. Las fotos van por URL de Cloudinary con
 // el tamaño de trastienda (1568 px JPEG 85 para leer; 768 px JPEG 80 para separar colores).
 //
 // Clave: ANTHROPIC_API_KEY (la misma de la tienda). Las funciones tiran rules.Problem con el mensaje para la
