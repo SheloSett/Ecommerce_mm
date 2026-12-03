@@ -218,6 +218,9 @@ class FakeMl {
     }
     if (method === "POST" && u.pathname === "/user-products-families/123456/user-products") {
       const payload = JSON.parse(body);
+      if (payload.attributes.some((a) => a.id === "SALE_FORMAT" && a.values.some((v) => !v.id))) {
+        return response(400, { message: "Invalid value_id null for attribute SALE_FORMAT" });
+      }
       const id = `MLAU7${String(this.familyProducts.size + 1).padStart(6, "0")}`;
       const product = { id, family_id: 123456, user_id: this.userId, attributes: payload.attributes };
       this.familyProducts.set(id, product);

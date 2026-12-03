@@ -34,7 +34,10 @@ function familyAttributes(info, family, body, axis) {
     const attr = body.attributes.find(match) || family.attributes.find(match);
     const values = attr?.values || (attr?.value_name ? [{ name: attr.value_name }] : null);
     if (!values?.length) throw new Problem(`Falta la característica ${key.name || key.id} para agregar la variante.`);
-    return { ...key, values: values.map((v) => ({ id: v.id || null, name: v.name })) };
+    const inherited = family.attributes.find(match)?.values || [];
+    // Las listas cerradas (p. ej. SALE_FORMAT) exigen el ID canónico. El formulario
+    // guarda nombres; recuperar el ID del mismo valor ya validado en la familia.
+    return { ...key, values: values.map((v) => ({ id: v.id || inherited.find((old) => sameName(old.name, v.name))?.id || null, name: v.name })) };
   });
 }
 

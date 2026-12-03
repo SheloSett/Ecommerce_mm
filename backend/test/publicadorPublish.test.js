@@ -248,15 +248,17 @@ describe("publicar una ficha", () => {
 
   test("reutiliza la variante custom existente y conserva otros atributos custom de la familia", async () => {
     ml.categories.set("MLA416792", { name: "Accesorios", attributes: [] });
-    ml.familyDefinition = { child_attributes_ids: ["LENGTH"], custom_attributes_names: ["Color del accesorio", "Terminación"] };
+    ml.familyDefinition = { child_attributes_ids: ["LENGTH", "SALE_FORMAT"], custom_attributes_names: ["Color del accesorio", "Terminación"] };
     ficha({ category: "MLA416792", variants: [
       { value: "Violeta", stock: 7, photos: ["foto-1"] }, { value: "Verde", stock: 7, photos: ["foto-2"] },
     ] });
+    row().data.attributes.SALE_FORMAT = "Unidad";
     ml.addItem("MLA1000088", { up: "MLAU888", sku: "AUR1-VIOLETA" });
     ml.familyProducts.set("MLAU888", { id: "MLAU888", family_id: 123456, user_id: ml.userId, attributes: [
       { id: "COLOR", values: [{ name: "Violeta" }] },
       { id: null, name: "Color del accesorio", values: [{ name: "Violeta" }] },
       { id: "LENGTH", values: [{ name: "7.5 cm", struct: { number: 7.5, unit: "cm" } }] },
+      { id: "SALE_FORMAT", values: [{ id: "1359391", name: "Unidad" }] },
       { id: null, name: "Terminación", values: [{ name: "Mate" }] },
     ] });
     const r = await publish();
@@ -266,6 +268,7 @@ describe("publicar una ficha", () => {
     const added = JSON.parse(ml.calls.find((c) => c.method === "POST" && c.path.endsWith("/123456/user-products")).body);
     assert.deepEqual(added.attributes, [
       { id: "LENGTH", values: [{ id: null, name: "7.5 cm" }] },
+      { id: "SALE_FORMAT", values: [{ id: "1359391", name: "Unidad" }] },
       { name: "Color del accesorio", values: [{ id: null, name: "Verde" }] },
       { name: "Terminación", values: [{ id: null, name: "Mate" }] },
     ]);
