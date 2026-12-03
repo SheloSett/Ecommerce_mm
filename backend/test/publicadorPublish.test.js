@@ -220,6 +220,86 @@ describe("publicar una ficha", () => {
     assert.match(r.message, /Mercado Libre todavía no confirmó/);
   });
 
+  test("una categoría sin COLOR publica colores custom y conserva las medidas de la familia", async () => {
+    ml.categories.set("MLA416791", { name: "Tornillos", attributes: [
+      { id: "BRAND", name: "Marca", hierarchy: "PARENT_PK" },
+      { id: "LENGTH", name: "Largo", hierarchy: "CHILD_PK", value_type: "number_unit", default_unit: "cm" },
+    ] });
+    ml.familyDefinition = { child_attributes_ids: ["LENGTH"], custom_attributes_names: ["Color del accesorio"] };
+    ficha({ category: "MLA416791", variants: [
+      { value: "Violeta", stock: 7, photos: ["foto-1"] }, { value: "Verde", stock: 6, photos: ["foto-2"] },
+    ] });
+    row().data.attributes.LENGTH = "7.5 cm";
+    const r = await publish();
+    assert.equal(r.ok, true, r.message);
+    const initial = ml.created[0].body.attributes;
+    assert.equal(initial.some((a) => a.id === "COLOR"), false);
+    assert.deepEqual(initial.find((a) => a.name === "Color del accesorio"), { name: "Color del accesorio", value_name: "Violeta" });
+    const added = JSON.parse(ml.calls.find((c) => c.method === "POST" && c.path.endsWith("/123456/user-products")).body);
+    assert.deepEqual(added.attributes, [
+      { id: "LENGTH", values: [{ id: null, name: "7.5 cm" }] },
+      { name: "Color del accesorio", values: [{ id: null, name: "Verde" }] },
+    ]);
+    assert.deepEqual(r.items.map((i) => i.linked), [true, true]);
+    assert.equal(new Set(r.items.map((i) => ml.items.get(i.itemId).user_product_id)).size, 2);
+    assert.deepEqual(r.items.map((i) => ml.qty(ml.items.get(i.itemId).user_product_id)), [7, 6]);
+    assert.equal((await publisher.publishedFamily(FICHA, ctx())).permalink, r.familyPermalink);
+  });
+
+  test("reutiliza la variante custom existente y conserva otros atributos custom de la familia", async () => {
+    ml.categories.set("MLA416792", { name: "Accesorios", attributes: [] });
+    ml.familyDefinition = { child_attributes_ids: ["LENGTH"], custom_attributes_names: ["Color del accesorio", "Terminación"] };
+    ficha({ category: "MLA416792", variants: [
+      { value: "Violeta", stock: 7, photos: ["foto-1"] }, { value: "Verde", stock: 7, photos: ["foto-2"] },
+    ] });
+    ml.addItem("MLA1000088", { up: "MLAU888", sku: "AUR1-VIOLETA" });
+    ml.familyProducts.set("MLAU888", { id: "MLAU888", family_id: 123456, user_id: ml.userId, attributes: [
+      { id: "COLOR", values: [{ name: "Violeta" }] },
+      { id: null, name: "Color del accesorio", values: [{ name: "Violeta" }] },
+      { id: "LENGTH", values: [{ name: "7.5 cm", struct: { number: 7.5, unit: "cm" } }] },
+      { id: null, name: "Terminación", values: [{ name: "Mate" }] },
+    ] });
+    const r = await publish();
+    assert.equal(r.ok, true, r.message);
+    assert.equal(ml.created.length, 1);
+    assert.equal(r.familyPermalink, "https://www.mercadolibre.com.ar/up/MLAU888");
+    const added = JSON.parse(ml.calls.find((c) => c.method === "POST" && c.path.endsWith("/123456/user-products")).body);
+    assert.deepEqual(added.attributes, [
+      { id: "LENGTH", values: [{ id: null, name: "7.5 cm" }] },
+      { name: "Color del accesorio", values: [{ id: null, name: "Verde" }] },
+      { name: "Terminación", values: [{ id: null, name: "Mate" }] },
+    ]);
+    ml.familyProducts.get("MLAU888").attributes.find((a) => a.name === "Color del accesorio").values = [{ name: "Azul" }];
+    await assert.rejects(publisher.publishedFamily(FICHA, ctx()), /Violeta.*misma ficha/);
+  });
+
+  test("una familia existente sin eje custom se detiene antes de crear la web o más publicaciones", async () => {
+    ml.categories.set("MLA416793", { name: "Accesorios", attributes: [] });
+    ml.familyDefinition = { child_attributes_ids: ["LENGTH"], custom_attributes_names: [] };
+    ficha({ category: "MLA416793", variants: [
+      { value: "Violeta", stock: 7, photos: ["foto-1"] }, { value: "Verde", stock: 7, photos: ["foto-2"] },
+    ] });
+    ml.addItem("MLA1000088", { up: "MLAU888", sku: "AUR1-VIOLETA" });
+    ml.familyProducts.set("MLAU888", { id: "MLAU888", family_id: 123456, user_id: ml.userId, attributes: [{ id: "COLOR", values: [{ name: "Violeta" }] }] });
+    await assert.rejects(publish(), /todavía no tiene.*Color.*configurado/);
+    assert.equal(ml.created.length, 0);
+    assert.equal(db.product.length, 0);
+    assert.equal(row().state, "draft");
+  });
+
+  test("un eje padre oculto entre muchos atributos no se convierte en custom ni crea productos", async () => {
+    ml.categories.set("MLA416794", { name: "Otra categoría", attributes: [
+      ...Array.from({ length: 40 }, (_, i) => ({ id: "ATTR_" + i, name: "Dato " + i, value_type: "string" })),
+      { id: "COLOR", name: "Color", hierarchy: "PARENT_PK", tags: { hidden: true } },
+    ] });
+    ficha({ category: "MLA416794", variants: [
+      { value: "Violeta", stock: 7, photos: ["foto-1"] }, { value: "Verde", stock: 7, photos: ["foto-2"] },
+    ] });
+    await assert.rejects(publish(), /Color.*no permite separar variantes/);
+    assert.equal(ml.created.length, 0);
+    assert.equal(db.product.length, 0);
+  });
+
   test("valida y publica las medidas de un borrador con las unidades de su categoría", async () => {
     const medida = (id, units, unit) => ({ id, value_type: "number_unit", allowed_units: units.map((id) => ({ id })), default_unit: unit });
     ml.categories.set("MLA6070", { name: "Soportes", attributes: [

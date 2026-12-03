@@ -330,7 +330,7 @@ async function categoryInfo(id, rawCtx = {}) {
     const r = await api.getTrends(s.token, id, { fetchImpl: ctx.fetchImpl });
     return r.ok && Array.isArray(r.data) ? r.data.map((t) => String(t?.keyword || "").trim()).filter(Boolean).slice(0, 12) : [];
   });
-  return { id, name: info.category.name, path: info.category.path, trends, attributes: info.attributes };
+  return { id, name: info.category.name, path: info.category.path, trends, attributes: info.attributes, attributeDefinitions: info.attributeDefinitions };
 }
 
 // ── Claude ───────────────────────────────────────────────────────────────────

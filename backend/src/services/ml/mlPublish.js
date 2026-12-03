@@ -190,6 +190,10 @@ async function categoryInfo(token, id, ctx) {
     ok: true,
     category: { id, name: String(c.data?.name || id).slice(0, 120), path: path.slice(0, -1).join(" › ").slice(0, 300) },
     attributes: categoryAttributes(a.data),
+    // La lista del formulario está filtrada y limitada: no sirve para decidir si un ID existe.
+    attributeDefinitions: (Array.isArray(a.data) ? a.data : []).map(({ id, name, hierarchy, tags }) => ({
+      id, name, hierarchy, variation: !!tags?.allow_variations,
+    })),
   };
 }
 

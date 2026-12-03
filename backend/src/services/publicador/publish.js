@@ -59,7 +59,7 @@ function plainToHtml(text) {
 const ATTRIBUTE_NAMES = { COLOR: "Color", SIZE: "Talle", MAIN_COLOR: "Color" };
 
 // El cuerpo de una publicación, como trastienda (ml.publicacion_desde_fila).
-function itemBody(part, data, specs) {
+function itemBody(part, data, specs, axisDefinition) {
   const condition = { Nuevo: "new", Usado: "used" }[data.attributes?.ITEM_CONDITION];
   const specById = new Map(specs.map((a) => [a.id, a]));
   const attributes = [];
@@ -73,7 +73,8 @@ function itemBody(part, data, specs) {
       const number = String(part).trim();
       return unit && /^[+-]?\d+(?:[.,]\d+)?$/.test(number) ? number.replace(",", ".") + " " + unit : String(part);
     });
-    if (names.length) attributes.push(names.length > 1 ? { id, values: names.map((name) => ({ name })) } : { id, value_name: names[0] });
+    const key = axisDefinition && id === (data.variant_attribute || "COLOR") ? axisDefinition : { id };
+    if (names.length) attributes.push(names.length > 1 ? { ...key, values: names.map((name) => ({ name })) } : { ...key, value_name: names[0] });
   }
   const trust = mlRules.trustPhotoUrl();
   const body = {
@@ -244,6 +245,7 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
       throw new Problem("El acceso a Mercado Libre no es de la cuenta de la tienda: no se publicó nada.", 403);
     }
     const info = await fichas.categoryInfo(d.category, rawCtx);
+    const axisDefinition = d.variants?.length ? mlFamily.variantAxis(axis, info.attributeDefinitions) : null;
     for (const part of rules.listings(d, photos, f.sku)) {
       const found = await api.searchBySku(s.token, s.account.mlUserId, part.attributes.SELLER_SKU, { fetchImpl: ctx.fetchImpl });
       if (!found.ok) throw new Problem("No se pudo consultar a Mercado Libre si ya está publicado. No se publicó nada; probá de nuevo.", 503);
@@ -257,7 +259,9 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
     if (grouped && already.length) {
       family = await mlFamily.commonFamily(familyEntries([], already, axis), s, ctx);
     }
-    bodies = parts.map((p) => itemBody(p, d, info.attributes));
+    bodies = parts.map((p) => itemBody(p, d, info.attributes, axisDefinition));
+    // Si ya existe una familia, comprobar sus ejes antes de tocar la web o crear otra variante.
+    if (family) for (const body of bodies) await mlFamily.checkVariant({ family, axis, body, session: s, ctx });
     for (let i = 0; i < parts.length; i++) {
       const r = await mlPublish.validateListing(s.token, bodies[i], parts[i].value, ctx);
       if (r.ok) continue;

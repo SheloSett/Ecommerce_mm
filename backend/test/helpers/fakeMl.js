@@ -181,6 +181,7 @@ class FakeMl {
     this.createdSeq = 0;
     this.noUserProduct = false;
     this.familyProducts = new Map();
+    this.familyDefinition = { child_attributes_ids: ["COLOR"], custom_attributes_names: [] };
     this.pictureSeq = 0;
     return this;
   }
@@ -213,7 +214,7 @@ class FakeMl {
       return body.get("file") ? response(201, { id: `picture-${++this.pictureSeq}` }) : response(400, {});
     }
     if (method === "GET" && u.pathname === "/user-products-families/123456") {
-      return response(200, { child_attributes_ids: ["COLOR"] });
+      return response(200, this.familyDefinition);
     }
     if (method === "POST" && u.pathname === "/user-products-families/123456/user-products") {
       const payload = JSON.parse(body);
@@ -240,7 +241,7 @@ class FakeMl {
       const up = this.noUserProduct ? null : `MLAU9${String(this.createdSeq).padStart(6, "0")}`;
       if (up) this.addUp(up, payload.available_quantity);
       if (up) this.familyProducts.set(up, { id: up, family_id: 123456, user_id: this.userId,
-        attributes: payload.attributes.map((a) => ({ id: a.id, values: a.values || [{ name: a.value_name }] })) });
+        attributes: payload.attributes.map((a) => ({ ...(a.id ? { id: a.id } : { name: a.name }), values: a.values || [{ name: a.value_name }] })) });
       const sku = (payload.attributes || []).find((x) => x.id === "SELLER_SKU")?.value_name || null;
       this.addItem(id, { up, title: payload.family_name, sku });
       this.created.push({ id, body: payload });
