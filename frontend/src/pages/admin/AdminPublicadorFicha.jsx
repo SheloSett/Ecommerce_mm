@@ -219,8 +219,8 @@ function AttributeField({ spec, value, onChange, error }) {
       onChange(next.join(", "));
     };
     return (
-      <div id={id} tabIndex={-1} role="group" aria-label={label} aria-invalid={!!error} aria-describedby={description} className={`text-xs text-slate-600 ${error ? "rounded border border-red-600 p-2" : ""}`}>
-        <div className="font-semibold mb-1">{label} · podés marcar varios</div>
+      <div id={id} tabIndex={-1} role="group" aria-label={label} aria-invalid={!!error} aria-describedby={description} className={`rounded-xl border bg-slate-50 p-3 text-xs text-slate-600 ${error ? "border-red-600" : "border-slate-200"}`}>
+        <div className="font-semibold text-slate-800 mb-1">{label} · podés marcar varios</div>
         {message}
         <div className="flex flex-wrap gap-2">
           {options.map((v) => (
@@ -231,12 +231,12 @@ function AttributeField({ spec, value, onChange, error }) {
         </div>
         {spec.allowCustom && (
           <label className="block mt-2">
-            <span className="font-semibold">Valores</span>
-            <input aria-label={`${spec.name}: valores`} aria-invalid={!!error} aria-describedby={description}
+            <span className="font-semibold">Completá {spec.name.toLocaleLowerCase("es")}</span>
+            <input aria-label={`Completá ${spec.name.toLocaleLowerCase("es")}`} aria-invalid={!!error} aria-describedby={description}
               value={value || ""} maxLength={250} onChange={(e) => onChange(e.target.value)}
               onBlur={() => { const next = attributeWithUnit(spec, value); if (next !== value) onChange(next); }}
-              placeholder="Separá los valores con punto y coma" className={`${input} mt-1 font-normal`} />
-            <span className="block mt-1 text-slate-500">Podés marcar sugerencias o escribir otros valores.{!spec.required && " Si no aplica, dejalo vacío."}</span>
+              placeholder={`Escribí ${spec.name.toLocaleLowerCase("es")}`} className={`${input} mt-1 font-normal`} />
+            <span className="block mt-1 text-slate-500">Marcá las sugerencias o escribí acá. Separá varias opciones con punto y coma.{!spec.required && " Si no aplica, dejalo vacío."}</span>
           </label>
         )}
       </div>
