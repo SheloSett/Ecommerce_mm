@@ -47,7 +47,7 @@ function defaultData(sku) {
     package_verified: false,
     stock_verified: false,
     channels: { ml: true, web: true },
-    web: { cost: 0, price: 0, wholesalePrice: 0, visibility: "AMBOS", categoryId: null, active: true },
+    web: { cost: 0, price: 0, wholesalePrice: 0, visibility: "AMBOS", categoryId: null, supplierId: null, active: true },
   };
 }
 
@@ -163,9 +163,10 @@ function productData(raw, photoIds = []) {
   const w = raw.web && typeof raw.web === "object" ? raw.web : {};
   const visibility = VISIBILITIES.includes(w.visibility) ? w.visibility : "AMBOS";
   const categoryId = w.categoryId == null || w.categoryId === "" ? null : integer(w.categoryId, "Categoría de la web", 1, 1e9);
+  const supplierId = w.supplierId == null || w.supplierId === "" ? null : integer(w.supplierId, "Proveedor", 1, 1e9);
   out.web = {
     cost: money(w.cost, "Costo"), price: money(w.price, "Precio minorista"), wholesalePrice: money(w.wholesalePrice, "Precio mayorista"),
-    visibility, categoryId, active: w.active !== false,
+    visibility, categoryId, supplierId, active: w.active !== false,
   };
   return out;
 }

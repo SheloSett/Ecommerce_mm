@@ -44,6 +44,7 @@ const TABLES = {
     defaults: () => ({ stock: 0, stockUnlimited: false, active: true }),
   },
   productAttribute: { fields: ["id", "productId", "name", "values"], defaults: () => ({}) },
+  supplier: { fields: ["id", "name"], defaults: () => ({}) },
   // El publicador (01/12/2026): las fichas y sus fotos (ids de texto, como los uuid de Prisma).
   pubFicha: {
     fields: ["id", "sku", "data", "version", "state", "result", "productId", "createdBy", "updatedBy", "createdAt", "updatedAt"],

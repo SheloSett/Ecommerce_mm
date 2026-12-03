@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
-import { pubApi, mlApi, categoriesApi } from "../../services/api";
+import { pubApi, mlApi, categoriesApi, suppliersApi } from "../../services/api";
 import { STEPS, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, several, mlSearchLink, parseDecimal, showDecimal, attributeError, attributeWithUnit } from "../../utils/publicador";
 import { flattenTree, indentedLabel } from "../../utils/categoryTree";
 import { parsePackageNumber, packageRoundingHint } from "../../utils/mlTexts";
@@ -383,7 +383,7 @@ function StepDatos({ ficha, form, set, setAttr, cat, ai, similar, busy, onTitles
 }
 
 // ── Paso 3: Precio y paquete ─────────────────────────────────────────────────
-function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories }) {
+function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories, suppliers, suppliersStatus, onRetrySuppliers }) {
   const attrs = form.attributes || {};
   const variants = form.variants || [];
   const w = form.web || {};
@@ -495,15 +495,26 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories }) {
               </select>
             </label>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-start">
             <label className="text-xs font-semibold text-slate-600">Categoría de la web
               <select value={w.categoryId || ""} onChange={(e) => setWeb({ categoryId: e.target.value ? Number(e.target.value) : null })} className={`${input} mt-1 font-normal bg-white`}>
                 <option value="">Sin categoría</option>
                 {flattenTree(webCategories).map((c) => <option key={c.id} value={c.id}>{indentedLabel(c)}</option>)}
               </select>
             </label>
-            <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={w.active !== false} onChange={(e) => setWeb({ active: e.target.checked })} className="w-4 h-4" /> Mostrarlo en la tienda</label>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600">Proveedor
+                <select value={w.supplierId || ""} disabled={suppliersStatus !== "ready"} onChange={(e) => setWeb({ supplierId: e.target.value ? Number(e.target.value) : null })} className={`${input} mt-1 font-normal bg-white disabled:bg-slate-100`}>
+                  <option value="">{suppliersStatus === "loading" ? "Cargando proveedores…" : suppliersStatus === "error" ? "No se pudieron cargar" : "Sin proveedor"}</option>
+                  {w.supplierId && !suppliers.some((s) => s.id === w.supplierId) && <option value={w.supplierId}>Proveedor #{w.supplierId} (no disponible)</option>}
+                  {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </label>
+              {suppliersStatus === "error" && <button type="button" onClick={onRetrySuppliers} className="mt-1 text-xs text-blue-700 underline">Volver a cargar proveedores</button>}
+              <p className="mt-1 text-[11px] text-slate-500">Opcional · solo visible para el equipo de la tienda.</p>
+            </div>
           </div>
+          <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={w.active !== false} onChange={(e) => setWeb({ active: e.target.checked })} className="w-4 h-4" /> Mostrarlo en la tienda</label>
           <p className="text-[11px] text-slate-500">El precio de Mercado Libre suele ser más alto por la comisión: el de la web lo ponés acá aparte.</p>
         </div>
       )}
@@ -675,6 +686,7 @@ function PublishModal({ preview, busy, onConfirm, onClose }) {
             {preview.web.existing
               ? <div>Ya hay en la web un producto con ese código (<b>{preview.web.existing.name}</b>): se usa ese, no se crea otro.</div>
               : <div>Se crea el producto: {preview.web.price ? `minorista ${formatPrice(preview.web.price)}` : ""}{preview.web.price && preview.web.wholesalePrice ? " · " : ""}{preview.web.wholesalePrice ? `mayorista ${formatPrice(preview.web.wholesalePrice)}` : ""}{preview.web.active ? "" : " · oculto en la tienda"}</div>}
+            <div>{preview.web.supplier ? `Proveedor: ${preview.web.supplier.name}${preview.web.existing ? " (se asignará al producto existente)" : ""}.` : preview.web.existing ? "Se conserva el proveedor actual del producto." : "Sin proveedor asignado."}</div>
           </div>
         )}
         <div className="flex justify-end gap-2">
@@ -793,6 +805,17 @@ export default function AdminPublicadorFicha() {
   const [catOpen, setCatOpen] = useState(false);
   const [preview, setPreview] = useState(null);
   const [webCategories, setWebCategories] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
+  const [suppliersStatus, setSuppliersStatus] = useState("loading");
+  const loadSuppliers = useCallback(async () => {
+    setSuppliersStatus("loading");
+    try {
+      setSuppliers((await suppliersApi.getAll()).data || []);
+      setSuppliersStatus("ready");
+    } catch {
+      setSuppliersStatus("error");
+    }
+  }, []);
   // Claude leyendo las fotos: aparte de `busy`, para que mientras lee se puedan seguir ordenando, quitando,
   // apartando o agregando fotos (pedido del dueño, 01/12/2026).
   const [reading, setReading] = useState(false);
@@ -826,6 +849,7 @@ export default function AdminPublicadorFicha() {
   useEffect(() => {
     load();
     categoriesApi.getAll().then((r) => setWebCategories(r.data || [])).catch(() => toast.error("No se pudieron traer las categorías de la web: recargá la página."));
+    loadSuppliers();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (patch) => { setForm((f) => ({ ...f, ...patch })); setDirty(true); };
@@ -1142,7 +1166,7 @@ export default function AdminPublicadorFicha() {
         <fieldset disabled={locked} className="min-w-0">
           {step === "fotos" && <StepFotos ficha={ficha} form={form} set={set} busy={busy} reading={reading} onOrder={onOrder} onRemove={onRemove} onAdd={onAdd} onSplit={onSplit} onManual={onManual} onRead={() => onRead()} onZoom={onZoom} notes={notes} setNotes={setNotes} aiAvailable={aiAvailable} />}
           {step === "datos" && <StepDatos errors={errors} ficha={ficha} form={form} set={set} setAttr={setAttr} cat={cat} ai={ai} similar={similar} busy={busy} onTitles={onTitles} titles={titles} onCategory={() => setCatOpen(true)} />}
-          {step === "precio" && <StepPrecio ficha={ficha} form={form} set={set} setAttr={setAttr} ai={ai} fees={fees} webCategories={webCategories} />}
+          {step === "precio" && <StepPrecio ficha={ficha} form={form} set={set} setAttr={setAttr} ai={ai} fees={fees} webCategories={webCategories} suppliers={suppliers} suppliersStatus={suppliersStatus} onRetrySuppliers={loadSuppliers} />}
         </fieldset>
         {step === "revisar" && <StepRevisar invalidFields={invalid > 0} ficha={ficha} form={form} cat={cat} onCheck={onCheck} onGo={go} onPublish={onPublish} onZoom={onZoom} busy={busy} />}
 

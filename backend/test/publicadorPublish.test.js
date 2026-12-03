@@ -71,6 +71,71 @@ const publish = () => publisher.publish(FICHA, { version: row().version }, "Ana"
 describe("publicar una ficha", () => {
   beforeEach(reset);
 
+  test("el proveedor se guarda en el borrador y el producto, y no se envía a Mercado Libre", async () => {
+    ficha();
+    await fake.supplier.create({ data: { id: 12, name: "Importador de cámaras" } });
+    const data = { ...row().data, web: { ...row().data.web, supplierId: "12" } };
+    await fichas.save(FICHA, { data, version: row().version }, "Ana");
+    assert.equal((await fichas.get(FICHA)).data.web.supplierId, 12);
+    assert.equal((await publisher.preview(FICHA, ctx())).web.supplier.name, "Importador de cámaras");
+    const result = await publish();
+    assert.equal(result.ok, true, result.message);
+    assert.equal(db.product[0].supplierId, 12);
+    assert.doesNotMatch(JSON.stringify(ml.created[0].body), /supplier|proveedor|Importador de cámaras/i);
+  });
+
+  test("puede quitar el proveedor del borrador y publicar sin proveedor", async () => {
+    ficha();
+    row().data.web.supplierId = 12;
+    await fichas.save(FICHA, { data: { ...row().data, web: { ...row().data.web, supplierId: null } }, version: row().version }, "Ana");
+    assert.equal((await fichas.get(FICHA)).data.web.supplierId, null);
+    const result = await publish();
+    assert.equal(result.ok, true, result.message);
+    assert.equal(db.product[0].supplierId, null);
+  });
+
+  test("rechaza un proveedor inexistente al guardar y uno eliminado antes de publicar", async () => {
+    ficha();
+    const data = { ...row().data, web: { ...row().data.web, supplierId: 12 } };
+    await assert.rejects(fichas.save(FICHA, { data, version: row().version }, "Ana"), /proveedor elegido ya no está disponible/);
+    await fake.supplier.create({ data: { id: 12, name: "Proveedor temporal" } });
+    await fichas.save(FICHA, { data, version: row().version }, "Ana");
+    await fake.supplier.deleteMany({ where: { id: 12 } });
+    await assert.rejects(publish(), /proveedor elegido ya no está disponible/);
+    assert.equal(row().state, "draft");
+    assert.equal(db.product.length, 0);
+    assert.equal(ml.created.length, 0);
+  });
+
+  test("asigna el proveedor elegido al producto existente sin duplicarlo", async () => {
+    ficha({ channels: { ml: false, web: true } });
+    await fake.supplier.create({ data: { id: 12, name: "Proveedor nuevo" } });
+    db.product.push({ id: 51, sku: "AUR1", name: "Ya cargado", supplierId: 8, stock: 5, price: 1234 });
+    row().data.web.supplierId = 12;
+    const result = await publish();
+    assert.equal(result.ok, true, result.message);
+    assert.equal(db.product.length, 1);
+    assert.equal(db.product[0].supplierId, 12);
+    assert.equal(db.product[0].price, 1234);
+  });
+
+  test("sin selección conserva el proveedor de un producto existente", async () => {
+    ficha({ channels: { ml: false, web: true } });
+    db.product.push({ id: 51, sku: "AUR1", name: "Ya cargado", supplierId: 8, stock: 5 });
+    const result = await publish();
+    assert.equal(result.ok, true, result.message);
+    assert.equal(db.product[0].supplierId, 8);
+  });
+
+  test("si publica solo en ML, no usa un proveedor guardado para la web", async () => {
+    ficha({ channels: { ml: true, web: false } });
+    row().data.web.supplierId = 12;
+    const result = await publish();
+    assert.equal(result.ok, true, result.message);
+    assert.equal(db.product.length, 0);
+    assert.doesNotMatch(JSON.stringify(ml.created[0].body), /supplier/i);
+  });
+
   test("en los dos canales: crea el producto de la web y la publicación, vinculadas y compartiendo stock", async () => {
     ficha();
     const r = await publish();

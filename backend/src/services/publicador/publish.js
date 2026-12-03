@@ -100,6 +100,7 @@ async function preview(id, rawCtx = {}) {
   const j = fichas.fichaJson(f);
   const d = f.data;
   const ch = d.channels || { ml: true, web: true };
+  const supplier = await fichas.selectedSupplier(d);
   const parts = ch.ml !== false ? rules.listings(d, j.photos, f.sku) : [];
   const existing = ch.web !== false && !f.productId
     ? await prisma.product.findFirst({ where: { sku: { equals: f.sku, mode: "insensitive" } }, select: { id: true, name: true } })
@@ -120,7 +121,7 @@ async function preview(id, rawCtx = {}) {
     sku: f.sku, title: d.title, problems: j.problems, channels: ch, mlMode,
     possibleMl: ch.ml !== false ? (await fichas.possibleDuplicates(f.sku)).filter((item) => ![...inMl.values()].some((known) => known.itemId === item.itemId)) : [],
     listings: parts.map((p) => ({ value: p.value, price: p.price, stock: p.stock, photos: p.photos.length, existing: inMl.get(String(p.attributes.SELLER_SKU || "").toUpperCase()) || null })),
-    web: ch.web !== false ? { existing, price: d.web?.price || 0, wholesalePrice: d.web?.wholesalePrice || 0, visibility: d.web?.visibility || "AMBOS", active: d.web?.active !== false } : null,
+    web: ch.web !== false ? { existing, supplier, price: d.web?.price || 0, wholesalePrice: d.web?.wholesalePrice || 0, visibility: d.web?.visibility || "AMBOS", active: d.web?.active !== false } : null,
   };
 }
 
@@ -139,6 +140,7 @@ async function createWebProduct(f, photos, actor) {
       description: plainToHtml(webDescription(d.description)) || null,
       price: w.price || w.wholesalePrice,
       cost: w.cost || null,
+      supplierId: w.supplierId || null,
       currency: "ARS",
       ivaRate: 21,
       wholesalePrice: w.wholesalePrice || w.price,
@@ -223,6 +225,7 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
   const ch = d.channels || { ml: true, web: true };
   const toMl = ch.ml !== false;
   const toWeb = ch.web !== false;
+  const supplier = await fichas.selectedSupplier(d);
 
   // 1. Mercado Libre, sin crear nada todavía.
   let s = null;
@@ -296,6 +299,8 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
         : await prisma.product.findFirst({ where: { sku: { equals: f.sku, mode: "insensitive" } }, select: { id: true } });
       if (existing) {
         result.productId = existing.id;
+        // Una elección explícita se aplica también al producto reutilizado; vacío conserva el actual.
+        if (supplier) await prisma.product.update({ where: { id: existing.id }, data: { supplierId: supplier.id } });
         units = await unitsOfExisting(existing.id, d);
         result.warnings.push("Ese SKU ya estaba en la web: se usó ese producto (no se creó otro).");
       } else {

@@ -189,10 +189,19 @@ async function bump(f, version, data, actor, extra = {}) {
   if (r.count !== 1) throw new Problem("Otra persona guardó cambios. Recargá la ficha antes de volver a guardar.", 409);
 }
 
+// Se vuelve a comprobar al publicar por si lo eliminaron después de guardar la ficha.
+async function selectedSupplier(data) {
+  if (data.channels?.web === false || !data.web?.supplierId) return null;
+  const supplier = await prisma.supplier.findUnique({ where: { id: data.web.supplierId }, select: { id: true, name: true } });
+  if (!supplier) throw new Problem("El proveedor elegido ya no está disponible. Elegí otro o dejá «Sin proveedor».");
+  return supplier;
+}
+
 /** Guardar un paso: { data, version }. */
 async function save(id, { data, version } = {}, actor) {
   const f = await loadFicha(id);
   const clean = rules.productData(data, f.photos.map((p) => p.id));
+  await selectedSupplier(clean);
   await bump(f, version, clean, actor);
   return get(id);
 }
@@ -200,6 +209,7 @@ async function save(id, { data, version } = {}, actor) {
 async function validateDraft(id, data) {
   const ficha = await loadFicha(id);
   const clean = rules.productData(data, ficha.photos.map((photo) => photo.id));
+  await selectedSupplier(clean);
   return { problems: rules.publishProblems(clean, ficha.photos) };
 }
 
@@ -493,5 +503,5 @@ async function similar(id, title) {
 
 module.exports = {
   list, get, create, save, validateDraft, remove, possibleDuplicates, liveMlPrices, addPhoto, orderPhotos, deletePhoto, aiDraft, suggestVariants, titles,
-  searchCategories, categoryInfo, similar, cleanPhoto, fichaJson, loadFicha, jaccard, resetLimits, LOCKED,
+  searchCategories, categoryInfo, similar, cleanPhoto, fichaJson, loadFicha, selectedSupplier, jaccard, resetLimits, LOCKED,
 };

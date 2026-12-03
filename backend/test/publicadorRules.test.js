@@ -97,6 +97,15 @@ describe("lo que le falta para publicar", () => {
 });
 
 describe("datos de la ficha", () => {
+  test("el proveedor es opcional y acepta solo un identificador entero positivo", () => {
+    for (const supplierId of [undefined, null, ""]) {
+      assert.equal(r.productData(listo({ web: { ...listo().web, supplierId } })).web.supplierId, null);
+    }
+    assert.equal(r.productData(listo({ web: { ...listo().web, supplierId: "12" } })).web.supplierId, 12);
+    for (const supplierId of [0, -1, 1.5, "abc", 1e10]) {
+      assert.throws(() => r.productData(listo({ web: { ...listo().web, supplierId } })), /Proveedor/);
+    }
+  });
   test("lista blanca: un campo de más no pasa", () => {
     assert.throws(() => r.productData({ ...listo(), hack: 1 }), /campos no permitidos/);
   });
