@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
+import PublicadorNav from "../../components/PublicadorNav";
 import { pubApi } from "../../services/api";
 import { estadoText } from "../../utils/publicador";
 import { formatPrice } from "../../utils/formatPrice";
@@ -247,6 +248,7 @@ export default function AdminPublicador() {
   return (
     <AdminLayout title="Publicar producto">
       <div className="space-y-5">
+        <PublicadorNav />
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-slate-800">Publicador</h2>

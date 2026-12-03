@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams, useLocation, Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
 import { pubApi, mlApi, categoriesApi, suppliersApi } from "../../services/api";
@@ -8,6 +8,7 @@ import { flattenTree, indentedLabel } from "../../utils/categoryTree";
 import { parsePackageNumber, packageRoundingHint } from "../../utils/mlTexts";
 import { formatPrice } from "../../utils/formatPrice";
 import { shrink } from "./AdminPublicador";
+import { catalogReturn } from "../../utils/adminNav";
 
 // La ficha del publicador en 4 pasos: Fotos → Datos → Precio y paquete → Revisar y publicar (01/12/2026). Es la
 // pantalla de trastienda (equipo/static/app.js: openProduct, stepPhotos, stepData, stepPrice, stepReview) con
@@ -762,6 +763,7 @@ function DoneModal({ result, sku, onClose }) {
 export default function AdminPublicadorFicha() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const [params] = useSearchParams();
   const [ficha, setFicha] = useState(null);
   const [form, setForm] = useState(null);
@@ -1125,7 +1127,13 @@ export default function AdminPublicadorFicha() {
     <AdminLayout title={ficha.sku}>
       <div className="max-w-5xl mx-auto space-y-4 pb-24">
         <div className="flex items-center justify-between gap-2">
-          <button type="button" onClick={async () => { if (!locked && dirty && !(await save())) return; navigate("/admin/publicador"); }} className="text-sm text-emerald-700 hover:underline">‹ Todos los productos</button>
+          <button type="button" onClick={async () => {
+            if (!locked && dirty && !(await save())) return;
+            navigate(location.state?.supplierCatalog || form.source?.supplier === "impotekno"
+              ? catalogReturn(location.state?.supplierCatalog) : "/admin/publicador");
+          }} className="text-sm font-semibold text-emerald-700 hover:underline">
+            {location.state?.supplierCatalog || form.source?.supplier === "impotekno" ? "Volver al catálogo de mayoristas" : "Volver a mis fichas"}
+          </button>
           <span className="text-xs text-slate-500">{statusText}</span>
         </div>
         <h1 className="text-lg font-bold text-slate-800">{form.title}</h1>

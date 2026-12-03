@@ -3,6 +3,10 @@
 El panel permite consultar Jorgito/Impotekno y crear un borrador en el publicador, con foto real,
 código de origen y costo. La lectura del sitio del proveedor sigue en Trastienda durante esta etapa.
 El acceso está en **Productos → Catálogo de mayoristas** y **Publicar producto → Desde un mayorista**.
+El menú Productos queda abierto durante el recorrido. Los accesos superiores permiten alternar entre
+productos, fichas y mayoristas; el catálogo ofrece tarjetas o lista y paginación arriba y abajo.
+Al abrir una ficha desde el catálogo, **Volver al catálogo de mayoristas** conserva la búsqueda, los
+filtros, la página y la vista elegida. En celular, tocar una opción cierra el menú lateral.
 
 ## Qué hace
 
@@ -57,3 +61,5 @@ un faltante y una reposición con un producto autorizado. Trastienda sigue prest
 - En Trastienda: pruebas de proveedores y del token interno; catálogo sólo de lectura y con autenticación.
 - Pantalla probada con datos ficticios en Edge: buscar, paginar, crear, abrir existente, doble clic, error de
   descarga/reintento, lectura vieja, caída al actualizar, escritorio y celular sin desborde.
+- Navegación: sección Productos activa, submenú único, vistas de tarjetas/lista, regreso desde una ficha
+  conservando filtros y página, acceso a Mis fichas y apertura/cierre del menú en celular.

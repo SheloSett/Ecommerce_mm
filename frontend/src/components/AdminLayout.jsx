@@ -4,6 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import { useBadges } from "../context/BadgeContext";
 import toast from "react-hot-toast";
 import { storageGet, storageSet } from "../utils/storage";
+import { sectionActive, subItemActive } from "../utils/adminNav";
 
 // Layout compartido para todas las páginas del panel de administración
 export default function AdminLayout({ children, title }) {
@@ -151,12 +152,12 @@ export default function AdminLayout({ children, title }) {
   // Solo mostrar ítems que el usuario tiene permiso de ver
   const navItems = allNavItems.filter((item) => !item.permission || hasPermission(item.permission));
 
-  const isActive = (path) =>
-    path === "/admin" ? location.pathname === "/admin" : location.pathname.startsWith(path);
+  const isActive = (path) => sectionActive(allNavItems.find((item) => item.path === path) || { path }, location.pathname);
 
   // Apertura manual de submenús (flechita): guarda el override del usuario por path.
   // Sin override, el submenú se abre solo cuando la sección está activa (comportamiento original).
   const [openMenus, setOpenMenus] = useState({});
+  useEffect(() => { setOpenMenus({}); }, [location.pathname]);
   const submenuOpen = (item) =>
     openMenus[item.path] !== undefined ? openMenus[item.path] : isActive(item.path);
   const toggleSubmenu = (item) =>
@@ -247,13 +248,14 @@ export default function AdminLayout({ children, title }) {
                     // Con ruta propia (sub.href): activo en esa ruta. Por ?tab=: activo salvo que se esté en
                     // la ruta propia de otro subítem (en "Etiquetas de envío" no se marca "Todos los pedidos").
                     // Antes: const subActive = !sub.href && currentTab === sub.tab;
-                    const enOtraRuta = item.subItems.some((o) => o.href && location.pathname.startsWith(o.href));
-                    const subActive = sub.href ? location.pathname.startsWith(sub.href) : (!enOtraRuta && currentTab === sub.tab);
+                    const subActive = subItemActive(item, sub, location.pathname, currentTab);
                     return (
                       <Link
                         key={sub.href || sub.tab}
                         to={to}
-                        className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+                        onClick={() => setSidebarOpen(false)}
+                        aria-current={subActive ? "page" : undefined}
+                        className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
                           subActive
                             ? "bg-slate-700 text-white"
                             : "text-slate-400 hover:bg-slate-800 hover:text-white"
