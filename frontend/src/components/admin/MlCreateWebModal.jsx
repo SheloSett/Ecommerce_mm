@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
-import { mlApi, productsApi, categoriesApi } from "../../services/api";
+import { mlApi, productsApi, categoriesApi, suppliersApi } from "../../services/api";
 import { flattenTree, indentedLabel } from "../../utils/categoryTree";
 import { plainToHtml } from "../../utils/plainToHtml";
 import { formatPrice } from "../../utils/formatPrice";
@@ -23,6 +23,9 @@ export default function MlCreateWebModal({ pool, onClose, onDone }) {
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState(null);
   const [categories, setCategories] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
+  const [suppliersStatus, setSuppliersStatus] = useState("loading");
+  const [suppliersRetry, setSuppliersRetry] = useState(0);
   const [form, setForm] = useState(null);
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState("");
@@ -37,7 +40,7 @@ export default function MlCreateWebModal({ pool, onClose, onDone }) {
         setForm({
           name: d.name, description: d.description, sku: d.sku || "", currency: d.currency || "ARS",
           cost: "", price: d.price != null ? String(d.price) : "", wholesalePrice: "",
-          stock: String(d.qty ?? 0), visibility: "AMBOS", active: true, categoryId: "",
+          stock: String(d.qty ?? 0), visibility: "AMBOS", active: true, categoryId: "", supplierId: "",
           photos: d.photos.map((url) => ({ url, selected: true })),
         });
       })
@@ -45,6 +48,19 @@ export default function MlCreateWebModal({ pool, onClose, onDone }) {
     categoriesApi.getAll().then((res) => { if (alive) setCategories(res.data || []); }).catch(() => {});
     return () => { alive = false; };
   }, [pool.id]);
+
+  useEffect(() => {
+    let alive = true;
+    setSuppliersStatus("loading");
+    suppliersApi.getAll()
+      .then((res) => {
+        if (!alive) return;
+        setSuppliers(res.data || []);
+        setSuppliersStatus("ready");
+      })
+      .catch(() => { if (alive) setSuppliersStatus("error"); });
+    return () => { alive = false; };
+  }, [suppliersRetry]);
 
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   const togglePhoto = (url) => setForm((f) => ({ ...f, photos: f.photos.map((p) => (p.url === url ? { ...p, selected: !p.selected } : p)) }));
@@ -86,6 +102,7 @@ export default function MlCreateWebModal({ pool, onClose, onDone }) {
       fd.append("stock", String(Math.max(0, parseInt(form.stock, 10) || 0)));
       fd.append("stockUnlimited", "false");
       fd.append("sku", form.sku.trim());
+      fd.append("supplierId", form.supplierId);
       fd.append("visibility", form.visibility);
       fd.append("active", String(form.active));
       fd.append("priceTiers", "[]");
@@ -171,7 +188,7 @@ export default function MlCreateWebModal({ pool, onClose, onDone }) {
             </div>
             <p className="text-[11px] text-slate-500 -mt-2">El precio minorista viene con el de Mercado Libre, que suele incluir la comisión: ajustalo para la web.</p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <label className="text-xs font-semibold text-slate-600">SKU
                 <input value={form.sku} onChange={(e) => set({ sku: e.target.value })} className={`${input} mt-1`} />
               </label>
@@ -188,6 +205,17 @@ export default function MlCreateWebModal({ pool, onClose, onDone }) {
                   {flattenTree(categories).map((c) => <option key={c.id} value={c.id}>{indentedLabel(c)}</option>)}
                 </select>
               </label>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600">Proveedor
+                  <select value={form.supplierId} disabled={busy || suppliersStatus !== "ready"}
+                    onChange={(e) => set({ supplierId: e.target.value })} className={`${input} mt-1 font-normal bg-white disabled:bg-slate-100`}>
+                    <option value="">{suppliersStatus === "loading" ? "Cargando proveedores…" : suppliersStatus === "error" ? "No se pudieron cargar" : "Sin proveedor"}</option>
+                    {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </label>
+                {suppliersStatus === "error" && <button type="button" onClick={() => setSuppliersRetry((n) => n + 1)} className="mt-1 text-xs text-blue-700 underline">Volver a cargar proveedores</button>}
+                <p className="mt-1 text-[11px] text-slate-500">Opcional · solo visible para el equipo de la tienda.</p>
+              </div>
             </div>
 
             <label className="block text-xs font-semibold text-slate-600">Descripción (sin el membrete ni el cierre de Mercado Libre)
