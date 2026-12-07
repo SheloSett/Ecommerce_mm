@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
-import { pubApi, mlApi, categoriesApi, suppliersApi } from "../../services/api";
+import { pubApi, mlApi, categoriesApi, suppliersApi, aiApi } from "../../services/api";
 import { STEPS, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, several, mlSearchLink, parseDecimal, showDecimal, attributeError, attributeWithUnit } from "../../utils/publicador";
 import { flattenTree, indentedLabel } from "../../utils/categoryTree";
 import { parsePackageNumber, packageRoundingHint } from "../../utils/mlTexts";
@@ -80,6 +80,79 @@ function Lightbox({ photos, index, onClose }) {
 // La placa de IGWT que va sola al final de cada publicación de Mercado Libre (frontend/public/ml).
 const TRUST_PHOTO = { url: "/ml/confianza-igwt.jpg", label: "placa de IGWT: va sola al final en Mercado Libre" };
 
+// Fotos con IA a partir de una foto real de la ficha (07/12/2026, pedido del dueño para el publicador). Usa el
+// mismo generador que "Generar fotos similares" de Nuevo producto (/api/ai/suggest-images, Gemini): el mismo
+// producto con otro fondo, ángulo o en uso. Nada se agrega solo: el admin elige cuáles suma a la ficha.
+// Mercado Libre pide que la foto muestre el producto real, sin texto ni logos: por eso se revisan antes.
+function AiPhotosModal({ photo, onAdd, onClose }) {
+  const [images, setImages] = useState(null);
+  const [error, setError] = useState("");
+  const [picked, setPicked] = useState(() => new Set());
+  const [adding, setAdding] = useState(false);
+  const generate = async () => {
+    setError("");
+    setImages(null);
+    setPicked(new Set());
+    try {
+      const blob = await (await fetch(photo.url)).blob();
+      const fd = new FormData();
+      fd.append("image", new File([blob], "base.jpg", { type: blob.type || "image/jpeg" }));
+      fd.append("count", "3");
+      const r = await aiApi.suggestImages(fd);
+      setImages(r.data.images || []);
+    } catch (err) {
+      setError(errorText(err, "No se pudieron generar las fotos. Probá de nuevo en un momento."));
+    }
+  };
+  useEffect(() => { generate(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggle = (i) => setPicked((prev) => { const next = new Set(prev); if (next.has(i)) next.delete(i); else next.add(i); return next; });
+  const add = async () => {
+    setAdding(true);
+    try {
+      const files = [];
+      for (const i of [...picked].sort()) {
+        const blob = await (await fetch(images[i])).blob();
+        files.push(new File([blob], `ia-${i + 1}.jpg`, { type: blob.type || "image/jpeg" }));
+      }
+      await onAdd(files);
+      onClose();
+    } finally {
+      setAdding(false);
+    }
+  };
+  return (
+    <div className="fixed inset-0 z-50 bg-black/50 flex items-start sm:items-center justify-center p-3 overflow-y-auto" onClick={adding ? undefined : onClose}>
+      <div className="w-full max-w-3xl bg-white rounded-2xl shadow-xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div>
+          <h3 className="font-bold text-slate-800">Fotos con IA a partir de esta foto</h3>
+          <p className="text-xs text-slate-500">Genera 3 variantes del mismo producto (otro fondo, otro ángulo, en uso). Mirá que el producto sea idéntico al real y que no tengan texto ni logos: Mercado Libre puede sancionar las que no lo cumplen. Cada generación tiene un costo en la cuenta de Google.</p>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div>
+            <img src={photo.url} alt="" className="w-full aspect-square object-contain bg-white rounded-xl border border-slate-200" />
+            <div className="text-[11px] text-center text-slate-500 mt-1">La foto real</div>
+          </div>
+          {!images && !error && [0, 1, 2].map((i) => <div key={i} className="aspect-square rounded-xl bg-slate-100 animate-pulse" />)}
+          {(images || []).map((src, i) => (
+            <button key={i} type="button" onClick={() => toggle(i)} className={`rounded-xl border-2 overflow-hidden text-left ${picked.has(i) ? "border-emerald-500" : "border-slate-200"}`}>
+              <img src={src} alt="" className="w-full aspect-square object-contain bg-white" />
+              <div className={`text-[11px] text-center py-1 font-semibold ${picked.has(i) ? "bg-emerald-500 text-white" : "bg-slate-100 text-slate-600"}`}>{picked.has(i) ? "Se agrega" : "Tocá para agregarla"}</div>
+            </button>
+          ))}
+        </div>
+        {!images && !error && <p className="text-sm text-slate-500">Generando… tarda alrededor de un minuto.</p>}
+        {error && <p className="text-sm text-red-600">{error}</p>}
+        {images && images.length === 0 && <p className="text-sm text-slate-600">La IA no devolvió ninguna foto. Probá de nuevo.</p>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" onClick={onClose} disabled={adding} className={`${btn} border border-slate-300 text-slate-700`}>Cerrar</button>
+          {(images || error) && <button type="button" onClick={generate} disabled={adding} className={`${btn} border border-slate-300 text-slate-700`}>Generar otras</button>}
+          {images?.length > 0 && <button type="button" onClick={add} disabled={adding || !picked.size} className={`${btn} bg-emerald-600 text-white`}>{adding ? "Agregando…" : `Agregar ${picked.size || ""} a la ficha`}</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // Las características vacías no se mandan.
 function withoutEmpty(data) {
   return { ...data, attributes: Object.fromEntries(Object.entries(data.attributes || {}).filter(([, v]) => String(v ?? "").trim())) };
@@ -93,7 +166,7 @@ function writeAi(id, value) {
 }
 
 // ── Paso 1: Fotos ────────────────────────────────────────────────────────────
-function StepFotos({ ficha, form, set, busy, reading, onOrder, onRemove, onAdd, onSplit, onManual, onRead, onZoom, notes, setNotes, aiAvailable }) {
+function StepFotos({ ficha, form, set, busy, reading, onOrder, onRemove, onAdd, onSplit, onManual, onRead, onZoom, onAi, notes, setNotes, aiAvailable }) {
   const skip = new Set(form.skip_photos || []);
   const variants = form.variants || [];
   const photos = ficha.photos;
@@ -141,6 +214,9 @@ function StepFotos({ ficha, form, set, busy, reading, onOrder, onRemove, onAdd, 
                   <button type="button" title="Quitar foto" disabled={busy} onClick={() => onRemove(p.id)} className="rounded bg-slate-100 text-xs py-1">✕</button>
                 </div>
                 <button type="button" onClick={() => toggleSkip(p.id)} className="w-full rounded bg-slate-100 text-[11px] font-semibold py-1">{skip.has(p.id) ? "Publicarla" : "No publicarla"}</button>
+                {aiAvailable && !skip.has(p.id) && photos.length < 30 && (
+                  <button type="button" disabled={!!busy} onClick={() => onAi(p)} className="w-full rounded bg-violet-100 text-violet-800 text-[11px] font-semibold py-1 disabled:opacity-50">Más fotos con IA</button>
+                )}
                 {variants.length > 0 && !skip.has(p.id) && (
                   <select value={variantOf(p.id)} onChange={(e) => assign(p.id, e.target.value)} className="w-full rounded border border-slate-300 text-[11px] py-1">
                     <option value="">Todas</option>
@@ -819,6 +895,7 @@ export default function AdminPublicadorFicha() {
   // Claude leyendo las fotos: aparte de `busy`, para que mientras lee se puedan seguir ordenando, quitando,
   // apartando o agregando fotos (pedido del dueño, 01/12/2026).
   const [reading, setReading] = useState(false);
+  const [aiPhoto, setAiPhoto] = useState(null); // foto de la ficha de la que se están generando variantes con IA
   const [done, setDone] = useState(null); // lo que devolvió publicar, para la ventana con los links
   const [zoom, setZoom] = useState(null); // { photos: [{ url, label }], index }: la foto en grande
   const onZoom = useCallback((photos, index) => setZoom({ photos, index }), []);
@@ -1164,7 +1241,7 @@ export default function AdminPublicadorFicha() {
           {rejection.other.map((p, i) => <p key={i}>{p}</p>)}
         </div>}
         <fieldset disabled={locked} className="min-w-0">
-          {step === "fotos" && <StepFotos ficha={ficha} form={form} set={set} busy={busy} reading={reading} onOrder={onOrder} onRemove={onRemove} onAdd={onAdd} onSplit={onSplit} onManual={onManual} onRead={() => onRead()} onZoom={onZoom} notes={notes} setNotes={setNotes} aiAvailable={aiAvailable} />}
+          {step === "fotos" && <StepFotos ficha={ficha} form={form} set={set} busy={busy} reading={reading} onOrder={onOrder} onRemove={onRemove} onAdd={onAdd} onSplit={onSplit} onManual={onManual} onRead={() => onRead()} onZoom={onZoom} onAi={setAiPhoto} notes={notes} setNotes={setNotes} aiAvailable={aiAvailable} />}
           {step === "datos" && <StepDatos errors={errors} ficha={ficha} form={form} set={set} setAttr={setAttr} cat={cat} ai={ai} similar={similar} busy={busy} onTitles={onTitles} titles={titles} onCategory={() => setCatOpen(true)} />}
           {step === "precio" && <StepPrecio ficha={ficha} form={form} set={set} setAttr={setAttr} ai={ai} fees={fees} webCategories={webCategories} suppliers={suppliers} suppliersStatus={suppliersStatus} onRetrySuppliers={loadSuppliers} />}
         </fieldset>
@@ -1180,6 +1257,7 @@ export default function AdminPublicadorFicha() {
       </div>
       {catOpen && <CategoryModal initialQuery={ai.query || (form.title.startsWith("Producto ") ? "" : form.title)}alternatives={ai.categories || []} current={form.category} onPick={onPickCategory} onClose={() => setCatOpen(false)} />}
       {done && <DoneModal result={done} sku={ficha.sku} onClose={() => setDone(null)} />}
+      {aiPhoto && <AiPhotosModal photo={aiPhoto} onAdd={onAdd} onClose={() => setAiPhoto(null)} />}
       {zoom && <Lightbox photos={zoom.photos} index={zoom.index} onClose={closeZoom} />}
       {preview && <PublishModal preview={preview} busy={busy === "publish"} onConfirm={onConfirm} onClose={() => setPreview(null)} />}
     </AdminLayout>

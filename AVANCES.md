@@ -544,6 +544,8 @@ funciona -> preguntar si esta bien que deje sumar mas del stock disponible... el
 
 263- Dashboard: la ganancia de Mercado Libre se suma a la ganancia bruta (07/12/2026): el dueño, al ver el renglón aparte: "sumalo al número grande". La ganancia bruta de Este mes, Mes anterior y Acumulado del año (y por lo tanto Ganancia local y Total) ahora es la de la tienda más la de las ventas de Mercado Libre con todo vinculado y con costo. Ventas y Costo siguen siendo los de la tienda; Mercado Libre va en su renglón, con "+". Si lo de Mercado Libre no se puede calcular, no se suma y se avisa. Las ventas sin vincular o sin costo siguen sin sumar, con su aviso. Todavía no resta las retenciones de impuestos de Mercado Libre. Solo pantalla, sin migración. ✅
 
+264- Publicador: más fotos con IA (07/12/2026): pedido del dueño ("agregar fotos con IA… al menos que se generen"). En el paso Fotos de la ficha, cada foto que se publica tiene «Más fotos con IA»: genera 3 variantes del mismo producto a partir de esa foto real (fondo de estudio, otro ángulo, detalle), con el generador que ya tenía la tienda (/api/ai/suggest-images, Gemini con OpenAI de respaldo; misma clave). Se ven al lado de la foto real, el admin toca las que quiere y se suman a la ficha como cualquier otra foto; «Generar otras» repite. Nada se agrega solo, y la ventana recuerda la regla de Mercado Libre (el producto idéntico al real, sin texto ni logos) y que cada generación tiene costo. El video con IA (Veo) queda para después. Solo pantalla, sin migración. ✅
+
 ##
 
 
