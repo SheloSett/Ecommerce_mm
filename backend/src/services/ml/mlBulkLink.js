@@ -41,7 +41,7 @@ async function plan() {
     if (p.productId || !ls) continue;
     const skus = [...new Set(ls.map((l) => normSku(l.sku)).filter(Boolean))];
     const main = ls.find((l) => l.status === "active") || ls[0];
-    open.push({ pool: p, skus, listing: { itemId: main.itemId, title: main.title, sku: main.sku, thumbnail: main.thumbnail, price: main.price ?? null, quantity: main.quantity ?? null, status: main.status, permalink: main.permalink, count: ls.length } });
+    open.push({ pool: p, skus, isVariation: ls.some((l) => l.variationId), listing: { itemId: main.itemId, title: main.title, sku: main.sku, thumbnail: main.thumbnail, price: main.price ?? null, quantity: main.quantity ?? null, status: main.status, permalink: main.permalink, count: ls.length } });
   }
   const poolsBySku = new Map();
   for (const o of open) if (o.skus.length === 1) poolsBySku.set(o.skus[0], (poolsBySku.get(o.skus[0]) || 0) + 1);
@@ -59,6 +59,7 @@ async function plan() {
     const found = unitsBySku.get(o.skus[0]) || [];
     if (!found.length) { out.unmatched++; continue; }
     if (found.length > 1) { doubt(`Ese SKU está en ${found.length} productos o variantes de la web: elegí cuál es.`, found); continue; }
+    if (o.isVariation && found[0].variantId == null) { doubt("Es un color adentro de una publicación y el producto de la web con ese SKU no tiene variantes: creale las variantes en la web y vinculá cada color con la suya."); continue; }
     if (linked.has(keyOf(found[0]))) { doubt("El producto de la web con ese SKU ya está vinculado con otra publicación.", found); continue; }
     if (poolsBySku.get(o.skus[0]) > 1) { doubt("Hay más de una publicación sin vincular con ese SKU: elegí cuál va con este producto.", found); continue; }
     const u = found[0];
@@ -108,26 +109,37 @@ async function planByTitle({ state = "active" } = {}) {
     if (!byPool.has(l.poolId)) byPool.set(l.poolId, []);
     byPool.get(l.poolId).push(l);
   }
-  const out = { pairs: [], without: 0 };
+  // Una publicación con los colores ADENTRO (variaciones: cada color es un pozo con su variationId) solo se
+  // puede vincular con una VARIANTE de la web. Si el producto de la web no tiene variantes, vincular tres
+  // colores con el mismo producto no cierra (el dueño lo encontró con el parlante, 07/12/2026): no se propone
+  // el par y va a needVariants, con el producto de la web al que hay que crearle las variantes.
+  const whole = units.filter((u) => u.variantId == null).map((u) => ({ u, words: wordsOf(u.name) }));
+  const out = { pairs: [], without: 0, needVariants: [] };
   for (const p of pools) {
     const ls = byPool.get(p.id);
     if (p.productId || !ls) continue;
     const main = ls.find((l) => l.status === "active") || ls[0];
     const words = wordsOf(ls.map((l) => l.title).join(" "));
-    const options = free
+    const isVariation = ls.some((l) => l.variationId);
+    const options = (isVariation ? free.filter(({ u }) => u.variantId != null) : free)
       .map(({ u, words: w }) => ({ u, score: similarity(words, w) }))
       .filter((x) => x.score >= MIN_SCORE)
       .sort((a, b) => b.score - a.score || a.u.name.localeCompare(b.u.name, "es"))
       .slice(0, 3)
       .map(({ u, score }) => ({ productId: u.productId, variantId: u.variantId, name: u.name, sku: u.sku, qty: u.qty, stockUnlimited: u.stockUnlimited, image: u.image || null, slug: u.slug || null, score: Math.round(score * 100) }));
-    if (!options.length) { out.without++; continue; }
-    out.pairs.push({
-      poolId: p.id,
-      listing: { itemId: main.itemId, title: main.title, sku: main.sku, thumbnail: main.thumbnail, price: main.price ?? null, quantity: main.quantity ?? null, status: main.status, permalink: main.permalink },
-      options,
-    });
+    const listing = { itemId: main.itemId, title: main.title, sku: main.sku, thumbnail: main.thumbnail, price: main.price ?? null, quantity: main.quantity ?? null, status: main.status, permalink: main.permalink };
+    if (!options.length) {
+      const base = isVariation
+        ? whole.map(({ u, words: w }) => ({ u, score: similarity(words, w) })).filter((x) => x.score >= MIN_SCORE).sort((a, b) => b.score - a.score)[0]
+        : null;
+      if (base) out.needVariants.push({ poolId: p.id, listing, product: { productId: base.u.productId, name: base.u.name, sku: base.u.sku, image: base.u.image || null, slug: base.u.slug || null } });
+      else out.without++;
+      continue;
+    }
+    out.pairs.push({ poolId: p.id, listing, options });
   }
   out.pairs.sort((a, b) => b.options[0].score - a.options[0].score || (a.listing.title || "").localeCompare(b.listing.title || "", "es"));
+  out.needVariants.sort((a, b) => (a.listing.title || "").localeCompare(b.listing.title || "", "es"));
   return out;
 }
 
@@ -138,12 +150,14 @@ async function applyPairs(pairs, actor) {
   if (!list.length) return { ok: false, error: "No elegiste ningún par", status: 400 };
   const pools = await prisma.mlPool.findMany({});
   const taken = new Set(pools.filter((p) => p.productId).map((p) => keyOf(p)));
+  const variationPools = new Set((await prisma.mlListing.findMany({ where: { poolId: { in: list.map((x) => x.poolId) } } })).filter((l) => l.variationId).map((l) => l.poolId));
   const result = { ok: true, linked: 0, failed: [] };
   for (const pair of list) {
     const key = keyOf(pair);
     const pool = pools.find((p) => p.id === pair.poolId);
     if (!pool) { result.failed.push({ poolId: pair.poolId, error: "No existe esa publicación" }); continue; }
     if (pool.productId) { result.failed.push({ poolId: pair.poolId, error: "Esa publicación ya está vinculada" }); continue; }
+    if (variationPools.has(pair.poolId) && pair.variantId == null) { result.failed.push({ poolId: pair.poolId, error: "Es un color adentro de una publicación: se vincula con una variante de la web. Creá las variantes en ese producto primero." }); continue; }
     if (taken.has(key)) { result.failed.push({ poolId: pair.poolId, error: "Ese producto ya está vinculado con otra publicación (elegiste el mismo dos veces, o se vinculó recién)" }); continue; }
     const r = await mlPools.linkPool(pair.poolId, { productId: pair.productId, variantId: pair.variantId }, actor);
     if (r.ok) { result.linked++; taken.add(key); }

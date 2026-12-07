@@ -68,6 +68,25 @@ describe("vincular por SKU", () => {
     assert.equal((await bulk.planByTitle({ state: "all" })).pairs.length, 2);
   });
 
+  test("una publicación con los colores adentro solo se propone con variantes de la web", async () => {
+    db.product.push({ id: 20, name: "PARLANTE BLUETOOTH CON CARGADOR WIRELESS", sku: "PAR006", stock: 26 });
+    for (const [id, color] of [[1, "Azul"], [2, "Dorado"]]) {
+      pool(id, "PAR006", { listing: { itemId: "MLA810400040", variationId: String(id), title: `Parlante Bluetooth Con Cargador Wireless — Color: ${color}` } });
+    }
+    let p = await bulk.planByTitle();
+    assert.equal(p.pairs.length, 0, "no se propone el producto sin variantes");
+    assert.deepEqual(p.needVariants.map((n) => [n.poolId, n.product.productId]), [[1, 20], [2, 20]]);
+    assert.match((await bulk.plan()).ambiguous[0].reason, /no tiene variantes/);
+    const r = await bulk.applyPairs([{ poolId: 1, productId: 20, variantId: null }], "Ana");
+    assert.equal(r.linked, 0);
+    assert.match(r.failed[0].error, /variante de la web/);
+    // Con las variantes creadas en la web, cada color va con la suya
+    db.productVariant.push({ id: 51, productId: 20, sku: null, stock: 5, combination: [{ name: "Color", value: "Azul" }] }, { id: 52, productId: 20, sku: null, stock: 3, combination: [{ name: "Color", value: "Dorado" }] });
+    p = await bulk.planByTitle();
+    assert.deepEqual(p.pairs.map((x) => [x.poolId, x.options[0].variantId]).sort(), [[1, 51], [2, 52]]);
+    assert.equal(p.needVariants.length, 0);
+  });
+
   test("por nombre: vincula los pares elegidos; un producto no queda en dos publicaciones", async () => {
     db.product.push({ id: 20, name: "CARGADOR ROKU", sku: "X1", stock: 4 });
     pool(1, null, { listing: { title: "Cargador Roku Uno" } });

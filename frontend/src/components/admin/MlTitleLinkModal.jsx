@@ -135,6 +135,24 @@ export default function MlTitleLinkModal({ onClose, onDone }) {
                   })}
                 </div>
               )}
+              {(plan.needVariants || []).length > 0 && (
+                <details className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+                  <summary className="text-sm font-semibold text-amber-900 cursor-pointer">{plan.needVariants.length} color{plan.needVariants.length === 1 ? "" : "es"} de publicaciones con variantes: primero hay que crear las variantes en la web</summary>
+                  <p className="text-xs text-amber-900 mt-2">En Mercado Libre son colores (o medidas) adentro de una misma publicación, y en la web el producto parecido no tiene variantes. Un producto no se puede vincular con varios colores: entrá al producto, creale las variantes con su stock y volvé a abrir esta lista. Cada color se va a proponer con la suya.</p>
+                  <ul className="mt-2 divide-y divide-amber-100 max-h-72 overflow-y-auto">
+                    {plan.needVariants.map((n) => (
+                      <li key={n.poolId} className="py-2 flex items-center gap-3 text-sm">
+                        {n.listing.thumbnail ? <img src={n.listing.thumbnail} alt="" className="w-11 h-11 rounded-lg object-contain bg-white border border-slate-200 shrink-0" /> : <div className="w-11 h-11 rounded-lg bg-slate-100 shrink-0" />}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-slate-800">{n.listing.title}</div>
+                          <div className="text-xs text-slate-500">{n.listing.itemId} · en la web: <b>{n.product.name}</b>{n.product.sku ? ` (SKU ${n.product.sku})` : ""}</div>
+                        </div>
+                        <a href={`/admin/productos?search=${encodeURIComponent(n.product.sku || n.product.name)}`} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-blue-700 underline shrink-0">Abrir el producto</a>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               {pairs.length > limit && <button type="button" onClick={() => setLimit((n) => n + PAGE)} className="text-sm font-semibold text-blue-700 underline">Ver más ({pairs.length - limit} más)</button>}
               {repeated && <p className="text-xs text-red-600 font-semibold">Tildaste el mismo producto de la web para más de una publicación: solo se va a vincular con la primera.</p>}
             </>
