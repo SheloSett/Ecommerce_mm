@@ -691,9 +691,9 @@ export default function Home() {
                 {featuredProducts
                   .slice(featuredOffset, featuredOffset + CAROUSEL_PAGE_SIZE)
                   .map((p) => (
-                    // Acá todos son destacados: la tarjeta llamativa solo para los que además
-                    // son "Más vendido" u "Oferta" (si no, todas iguales y no resalta ninguna)
-                    <ProductCard key={p.id} product={p} skipHighlight="featured" />
+                    // Con la tarjeta llamativa de Destacado: el dueño la pidió acá también (07/12/2026).
+                    // Antes se apagaba (skipHighlight="featured") porque todos son destacados.
+                    <ProductCard key={p.id} product={p} />
                   ))}
               </div>
 

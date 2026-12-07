@@ -251,7 +251,7 @@ describe("explainHighlight: el texto del recuadro", () => {
   });
 
   test("avisa dónde no se distingue a propósito (secciones del inicio, filtro, regla)", () => {
-    assert.match(explainHighlight(prod({ featured: true })).notes[0], /Productos destacados/);
+    assert.deepEqual(explainHighlight(prod({ featured: true })).notes, [], "en Productos destacados del inicio ahora sí se distingue");
     assert.match(explainHighlight(prod({ onSale: true })).notes[0], /se ve como las demás/);
     assert.match(explainHighlight(prod({ onSale: true, featured: true })).notes[0], /se ve como ⭐ Destacado/);
     assert.match(explainHighlight(prod({ hotSeller: true })).notes[0], /regla «Más vendidos»/);
