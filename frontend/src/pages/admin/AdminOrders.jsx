@@ -909,7 +909,8 @@ export default function AdminOrders() {
     setMlBusy(true);
     try {
       const r = await mlApi.refreshSales();
-      toast.success(r.data.saved ? `Mercado Libre: ${r.data.saved} venta${r.data.saved === 1 ? "" : "s"} revisada${r.data.saved === 1 ? "" : "s"}` : "Mercado Libre: no hay ventas nuevas");
+      if (r.data.running) toast("Mercado Libre: ya se están trayendo las ventas. En un minuto aparecen las últimas.", { id: "ml-ventas" });
+      else toast.success(r.data.saved ? `Mercado Libre: ${r.data.saved} venta${r.data.saved === 1 ? "" : "s"} revisada${r.data.saved === 1 ? "" : "s"}` : "Mercado Libre: no hay ventas nuevas");
     } catch (err) {
       toast.error(err?.response?.data?.error || "No se pudieron traer las ventas de Mercado Libre", { duration: 8000 });
     } finally {

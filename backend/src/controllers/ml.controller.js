@@ -279,6 +279,8 @@ async function getSale(req, res) {
 }
 async function refreshSales(req, res) {
   const days = Math.min(90, Math.max(0, parseInt(req.body?.days, 10) || 0)) || null;
+  // Si justo las está trayendo sola (cada 10 minutos, o completando envíos), no es un error.
+  if (mlSales.status().running) return res.json({ ok: true, running: true });
   const r = await mlSales.sync({}, { days });
   if (!r.ok) return res.status(409).json({ error: r.error });
   res.json(r);
