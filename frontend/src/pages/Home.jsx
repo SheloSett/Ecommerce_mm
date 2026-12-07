@@ -771,8 +771,8 @@ export default function Home() {
                 {saleProducts
                   .slice(saleOffset, saleOffset + CAROUSEL_PAGE_SIZE)
                   .map((p) => (
-                    // Ídem: en "Ofertas" todos tienen el tilde de oferta
-                    <ProductCard key={p.id} product={p} skipHighlight="onSale" />
+                    // También con su tarjeta llamativa (pedido del dueño, 07/12/2026)
+                    <ProductCard key={p.id} product={p} />
                   ))}
               </div>
 

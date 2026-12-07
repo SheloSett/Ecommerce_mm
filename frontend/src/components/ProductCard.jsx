@@ -111,8 +111,8 @@ function HighlightOverlay({ highlight, extras }) {
   );
 }
 
-// skipHighlight: tildes que en ese lugar no hacen la tarjeta especial (ej. "onSale" en la sección
-// "Ofertas" del Home, donde todos lo son). Ver utils/productHighlight.js.
+// skipHighlight: tildes que en ese lugar no hacen la tarjeta especial (ej. "onSale" con el filtro
+// "En oferta" del catálogo, donde todos lo son). Ver utils/productHighlight.js.
 // preview: miniatura del admin (components/admin/ProductCardPreview.jsx). Se ve como la ve un cliente
 // minorista sin sesión: no mira el carrito ni los favoritos del navegador del admin, ni su sesión de
 // cliente si tuviera una. Que no se pueda tocar lo resuelve el envoltorio (inert).

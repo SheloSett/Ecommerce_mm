@@ -110,7 +110,7 @@ export function explainHighlight(product) {
   // Ahí no cuenta la ganadora: se ve con la que sigue, o como las demás si no hay otra
   const after = extras[0] ? `como ${label(extras[0])}` : "como las demás";
   const notes = [];
-  if (winner.key === "onSale") notes.push(`En la sección «Ofertas» del inicio y con el filtro «En oferta» del catálogo se ve ${after}: ahí todos son ofertas.`);
+  if (winner.key === "onSale") notes.push(`Con el filtro «En oferta» del catálogo se ve ${after}: ahí todos son ofertas.`);
   if (winner.key === "hotSeller") notes.push(`En una categoría con la regla «Más vendidos» se ve ${after}: ahí todos lo son.`);
   return { title: `Se ve como ${label(winner)} ${origen(winner)}.`, detail, notes };
 }
