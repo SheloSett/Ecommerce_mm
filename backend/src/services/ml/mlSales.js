@@ -244,7 +244,11 @@ async function tick(rawCtx = {}) {
 async function attachProducts(sales) {
   const itemIds = [...new Set(sales.flatMap((s) => (Array.isArray(s.items) ? s.items : []).map((it) => it.itemId)).filter(Boolean))];
   if (!itemIds.length) return sales;
-  const listings = await prisma.mlListing.findMany({ where: { itemId: { in: itemIds }, poolId: { not: null } } });
+  // Todas las publicaciones de esas ventas: la foto sirve aunque no esté vinculada (el dueño: "no me trae
+  // foto, es más difícil darse cuenta del artículo").
+  const allListings = await prisma.mlListing.findMany({ where: { itemId: { in: itemIds } } });
+  const photoOf = (it) => (allListings.find((x) => x.itemId === it.itemId && x.variationId === (it.variationId || "") && x.thumbnail) || allListings.find((x) => x.itemId === it.itemId && x.thumbnail))?.thumbnail || null;
+  const listings = allListings.filter((l) => l.poolId != null);
   const pools = await prisma.mlPool.findMany({ where: { id: { in: [...new Set(listings.map((l) => l.poolId))] }, productId: { not: null } } });
   const poolById = new Map(pools.map((p) => [p.id, p]));
   const products = await prisma.product.findMany({
@@ -265,7 +269,7 @@ async function attachProducts(sales) {
       cost: v?.cost ?? p.cost ?? null, currency: p.currency || "ARS",
     };
   };
-  return sales.map((s) => ({ ...s, items: (Array.isArray(s.items) ? s.items : []).map((it) => ({ ...it, product: find(it) })) }));
+  return sales.map((s) => ({ ...s, items: (Array.isArray(s.items) ? s.items : []).map((it) => ({ ...it, product: find(it), thumbnail: photoOf(it) })) }));
 }
 
 const withNet = (s) => ({ ...s, net: netOf(s), netPending: s.shippingCost == null && s.status !== "cancelled" });
@@ -297,6 +301,30 @@ async function get(orderId) {
   return row ? withNet((await attachProducts([row]))[0]) : null;
 }
 
+/**
+ * Para el Dashboard (07/12/2026, regla del dueño): una venta pagada cuenta solo si TODOS sus productos están
+ * vinculados con uno de la web que tiene costo en pesos y ya se sabe el envío. Si le falta algo no suma nada
+ * de esa venta, y se informa cuántas quedaron afuera. El costo es el de hoy en la web.
+ * from/to: Date. Devuelve { counted, revenue, net, cost, profit, skipped, skippedNet, cancelled }.
+ */
+async function summary({ from, to } = {}) {
+  const where = { status: { not: "cancelled" } };
+  if (from || to) where.dateCreated = { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) };
+  const rows = await attachProducts(await prisma.mlSale.findMany({ where }));
+  const out = { counted: 0, revenue: 0, net: 0, cost: 0, profit: 0, skipped: 0, skippedNet: 0 };
+  for (const s of rows) {
+    if (s.status !== "paid") continue; // sin cobrar todavía
+    const items = Array.isArray(s.items) ? s.items : [];
+    const ready = s.shippingCost != null && items.length > 0 && items.every((it) => it.product && it.product.cost != null && (it.product.currency || "ARS") === "ARS");
+    const net = round(num(s.total) - num(s.saleFee) - num(s.shippingCost));
+    if (!ready) { out.skipped++; out.skippedNet += net; continue; }
+    const cost = items.reduce((a, it) => a + it.product.cost * it.quantity, 0);
+    out.counted++; out.revenue += num(s.total); out.net += net; out.cost += cost; out.profit += net - cost;
+  }
+  for (const k of ["revenue", "net", "cost", "profit", "skippedNet"]) out[k] = round(out[k]);
+  return out;
+}
+
 /** La etiqueta del envío en PDF: { ok, buffer } o { ok: false, status, error }. */
 async function label(orderId, rawCtx = {}) {
   const ctx = makeCtx(rawCtx);
@@ -313,4 +341,4 @@ async function label(orderId, rawCtx = {}) {
   return { ok: true, buffer: r.buffer };
 }
 
-module.exports = { saleFromOrder, shippingFromShipment, sellerShippingCost, billingFromInfo, netOf, sync, tick, noteOrder, list, get, label, status };
+module.exports = { saleFromOrder, shippingFromShipment, sellerShippingCost, billingFromInfo, netOf, sync, tick, noteOrder, list, get, label, status, summary };

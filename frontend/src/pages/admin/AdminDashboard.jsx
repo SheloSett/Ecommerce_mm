@@ -4,7 +4,7 @@ import AdminLayout from "../../components/AdminLayout";
 import FitText from "../../components/FitText";
 import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import { useAuth } from "../../context/AuthContext";
-import { ordersApi, gastosApi } from "../../services/api";
+import { ordersApi, gastosApi, mlApi } from "../../services/api";
 import { formatPrice as formatMoney } from "../../utils/formatPrice";
 import { localDay } from "../../utils/localDate";
 
@@ -34,6 +34,7 @@ export default function AdminDashboard() {
   const [statsUsdPrev, setStatsUsdPrev] = useState(null);
   const [gastosUsdPrev, setGastosUsdPrev] = useState([]);
   const [statsUsdYear, setStatsUsdYear] = useState(null);
+  const [ml, setMl] = useState(null); // Mercado Libre aparte: { cur, prev, year }
   const [gastosUsdYear, setGastosUsdYear] = useState([]);
   // loadError (01/12/2026): antes el catch solo hacía console.error y el tablero quedaba sin los cuadros
   // y con "no hay órdenes recientes", como si no hubiera habido ventas. Ahora: "No se pudo — Reintentar".
@@ -100,9 +101,38 @@ export default function AdminDashboard() {
       // Antes: .catch(console.error)
       .catch((err) => { console.error(err); setLoadError(true); })
       .finally(() => setLoading(false));
+
+    // Mercado Libre, aparte (07/12/2026): lo que dejaron las ventas vinculadas con un producto de la web con
+    // costo. Va por separado de los pedidos de la tienda y NO se suma a los totales. Si falla, se avisa en su
+    // renglón (no rompe el resto del Dashboard ni se muestra como 0).
+    const mlPeriod = (dateFrom, dateTo) => mlApi.salesSummary({ dateFrom, dateTo }).then((r) => r.data).catch(() => ({ failed: true }));
+    Promise.all([mlPeriod(curFrom, curTo), mlPeriod(prevFrom, prevTo), mlPeriod(yearFrom, yearTo)])
+      .then(([cur, prev, year]) => setMl({ cur, prev, year }));
   }, [canSeeFinances, reloadKey]);
 
   const formatPrice    = (price) => formatMoney(price, "ARS");
+  // Renglones de Mercado Libre de un período (dark: sobre la tarjeta verde)
+  const mlLines = (m, dark = false) => {
+    if (!m) return null;
+    const soft = dark ? "text-emerald-100" : "text-slate-500";
+    const strong = dark ? "text-white" : "text-slate-800";
+    if (m.failed) return <div className={`text-xs ${dark ? "text-amber-200" : "text-red-600"}`}>Mercado Libre: no se pudo calcular.</div>;
+    if (!m.counted && !m.skipped) return null;
+    return (
+      <div className={`pt-2 mt-1 border-t ${dark ? "border-white/20" : "border-slate-200"} space-y-1`}>
+        <div className={`flex justify-between gap-2 ${dark ? "text-xs" : "text-sm"} ${soft}`}>
+          <span>Mercado Libre (aparte) · {m.counted} venta{m.counted === 1 ? "" : "s"}</span>
+          <span className={`font-semibold ${strong}`}>{formatMoney(m.profit, "ARS")}</span>
+        </div>
+        {m.counted > 0 && <div className={`text-[11px] ${soft}`}>Te dejó {formatMoney(m.net, "ARS")} − costo {formatMoney(m.cost, "ARS")}. No está sumado arriba.</div>}
+        {m.skipped > 0 && (
+          <Link to="/admin/ordenes" className={`block text-[11px] font-semibold underline ${dark ? "text-amber-200" : "text-amber-700"}`}>
+            {m.skipped} venta{m.skipped === 1 ? "" : "s"} de Mercado Libre sin contar ({formatMoney(m.skippedNet, "ARS")}): falta vincular algún producto o cargarle el costo.
+          </Link>
+        )}
+      </div>
+    );
+  };
   const formatPriceUsd = (price) => formatMoney(price, "USD");
 
   const formatDate = (dateStr) =>
@@ -192,6 +222,7 @@ export default function AdminDashboard() {
                       <span>Costo</span>
                       <span className="font-semibold text-white">−{formatPrice(stats.totalCost)}</span>
                     </div>
+                    {mlLines(ml?.cur, true)}
                     {/* El envío se le cobra al cliente y se le paga al correo o a la moto: no es ganancia */}
                     {stats.totalShipping > 0 && (
                       <div className="flex justify-between text-xs text-emerald-100">
@@ -290,6 +321,7 @@ export default function AdminDashboard() {
                   <Row label="Ganancia local"   value={formatPrice(prev.local)} />
                   <Row label="👤 Gastos personales" value={`−${formatPrice(prev.gastosPer)}`} red />
                   <TotalRow label="= Total neto" value={formatPrice(prev.total)} pos={prev.total} />
+                  {mlLines(ml?.prev)}
                 </div>
 
                 {/* Acumulado del año */}
@@ -305,6 +337,7 @@ export default function AdminDashboard() {
                   <Row label="Ganancia local"   value={formatPrice(year.local)} />
                   <Row label="👤 Gastos personales" value={`−${formatPrice(year.gastosPer)}`} red />
                   <TotalRow label="= Total neto" value={formatPrice(year.total)} pos={year.total} />
+                  {mlLines(ml?.year)}
                 </div>
 
               </div>

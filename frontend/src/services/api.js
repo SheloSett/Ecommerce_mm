@@ -156,6 +156,7 @@ export const mlApi = {
   missingAi:    () => api.post("/ml/missing/ai"),
   // Ventas de Mercado Libre en Órdenes (07/12/2026)
   sales:        (params) => api.get("/ml/sales", { params, timeout: 30000 }),
+  salesSummary: (params) => api.get("/ml/sales/summary", { params, timeout: 30000 }),
   sale:         (orderId) => api.get(`/ml/sales/${orderId}`),
   refreshSales: (days) => api.post("/ml/sales/refresh", days ? { days } : {}, { timeout: 120000 }),
   saleLabel:    (orderId) => api.get(`/ml/sales/${orderId}/label`, { responseType: "blob", timeout: 40000 }),

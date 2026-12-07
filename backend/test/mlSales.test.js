@@ -168,6 +168,18 @@ describe("ventas de Mercado Libre", () => {
     assert.deepEqual([s.billing.name, s.billing.docNumber], ["Débora J", "28999111"]);
   });
 
+  test("Dashboard: suma solo las ventas con todo vinculado y con costo; las otras se informan aparte", async () => {
+    ml.orders = [order(), order({ id: 2000001111222444, order_items: [{ item: { id: "MLA999000111", title: "Otro" }, quantity: 1, unit_price: 10000, sale_fee: 1500 }], total_amount: 10000, shipping: { id: null } })];
+    db.product.push({ id: 7, name: "TAPA", sku: "HT-44", stock: 8, cost: 5000, currency: "ARS" });
+    db.mlPool.push({ id: 3, key: "UP:MLAU1", productId: 7, variantId: null, active: true, status: "OK" });
+    db.mlListing.push({ id: 1, itemId: "MLA2340672061", variationId: "", poolId: 3, title: "Tapa", status: "active", thumbnail: "https://http2.mlstatic.com/x.jpg" });
+    await mlSales.sync(ctx());
+    const r = await mlSales.summary({});
+    assert.deepEqual(r, { counted: 1, revenue: 59998, net: 40558.32, cost: 10000, profit: 30558.32, skipped: 1, skippedNet: 8500 });
+    assert.equal((await mlSales.summary({ to: new Date("2026-01-01") })).counted, 0);
+    assert.equal((await mlSales.get("2000001111222333")).items[0].thumbnail, "https://http2.mlstatic.com/x.jpg");
+  });
+
   test("facturación en formato de lista (additional_info)", () => {
     const b = mlSales.billingFromInfo({ billing_info: { doc_type: "CUIT", doc_number: "30712345678", additional_info: [{ type: "BUSINESS_NAME", value: "ACME SA" }, { type: "TAXPAYER_TYPE_ID", value: "IVA Responsable Inscripto" }, { type: "STREET_NAME", value: "Rivadavia" }, { type: "STREET_NUMBER", value: "100" }] } });
     assert.deepEqual([b.name, b.docType, b.docNumber, b.taxType, b.address], ["ACME SA", "CUIT", "30712345678", "IVA Responsable Inscripto", "Rivadavia 100"]);

@@ -20,6 +20,7 @@ const errorText = (err, fallback) => err?.response?.data?.error || fallback;
 export function MlSaleRow({ sale, onOpen }) {
   const st = saleStatus(sale.status);
   const units = (sale.items || []).reduce((s, it) => s + it.quantity, 0);
+  const photo = (sale.items || [])[0]?.thumbnail || (sale.items || [])[0]?.product?.image || null;
   return (
     // Sin fondo de color (el dueño: "que esté en amarillo no", se confunde con los pedidos nuevos): alcanza con el
     // canal en amarillo. Sin casilla: las acciones en lote son de los pedidos de la tienda.
@@ -27,8 +28,13 @@ export function MlSaleRow({ sale, onOpen }) {
       <td className="px-4 py-3" />
       <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-600 whitespace-nowrap" title={`Venta ${sale.orderId} de Mercado Libre`}>ML …{sale.orderId.slice(-6)}</td>
       <td className="px-4 py-3">
-        <div className="font-medium text-slate-800">{buyerText(sale)}</div>
-        <div className="text-xs text-slate-500 truncate max-w-[16rem]">{units} u. · {(sale.items || [])[0]?.title}{(sale.items || []).length > 1 ? ` (+${sale.items.length - 1})` : ""}</div>
+        <div className="flex items-center gap-2">
+          {photo ? <img src={photo} alt="" className="w-9 h-9 rounded-md object-contain bg-white border border-slate-200 shrink-0" /> : <div className="w-9 h-9 rounded-md bg-slate-100 shrink-0" />}
+          <div className="min-w-0">
+            <div className="font-medium text-slate-800">{buyerText(sale)}</div>
+            <div className="text-xs text-slate-500 truncate max-w-[16rem]">{units} u. · {(sale.items || [])[0]?.title}{(sale.items || []).length > 1 ? ` (+${sale.items.length - 1})` : ""}</div>
+          </div>
+        </div>
       </td>
       <td className="px-4 py-3 hidden lg:table-cell text-xs text-slate-500">Minorista</td>
       <td className="px-4 py-3 hidden lg:table-cell"><span className="px-2 py-0.5 rounded-full bg-yellow-300 text-yellow-950 text-xs font-semibold whitespace-nowrap">Mercado Libre</span></td>
@@ -149,7 +155,7 @@ export function MlSaleModal({ orderId, onClose }) {
                 <h4 className="text-xs font-bold uppercase text-slate-500">Productos</h4>
                 {(sale.items || []).map((it, i) => (
                   <div key={i} className="flex gap-3 items-start border-b border-slate-100 last:border-0 pb-2 last:pb-0">
-                    {it.product?.image ? <img src={it.product.image} alt="" className="w-12 h-12 rounded-lg object-cover border border-slate-100" /> : <div className="w-12 h-12 rounded-lg bg-slate-100" />}
+                    {it.thumbnail || it.product?.image ? <img src={it.thumbnail || it.product.image} alt="" className="w-16 h-16 rounded-lg object-contain bg-white border border-slate-200" /> : <div className="w-16 h-16 rounded-lg bg-slate-100" />}
                     <div className="flex-1 min-w-0 text-sm">
                       <div className="font-medium text-slate-800">{it.title}</div>
                       <div className="text-xs text-slate-500">{[it.variation, it.sku ? `SKU ${it.sku}` : null, it.itemId].filter(Boolean).join(" · ")}</div>

@@ -277,6 +277,17 @@ async function getSale(req, res) {
     res.status(500).json({ error: "No se pudo leer la venta" });
   }
 }
+// Para el Dashboard: lo de Mercado Libre de un período (días en hora argentina, como las estadísticas).
+async function salesSummary(req, res) {
+  try {
+    const { isDay, arDayStart, arDayEnd } = require("../utils/arDates");
+    const { dateFrom, dateTo } = req.query;
+    res.json(await mlSales.summary({ from: isDay(dateFrom) ? arDayStart(dateFrom) : null, to: isDay(dateTo) ? arDayEnd(dateTo) : null }));
+  } catch (err) {
+    console.error("[mercadolibre] resumen de ventas:", err);
+    res.status(500).json({ error: "No se pudo calcular lo de Mercado Libre" });
+  }
+}
 async function refreshSales(req, res) {
   const days = Math.min(90, Math.max(0, parseInt(req.body?.days, 10) || 0)) || null;
   // Si justo las está trayendo sola (cada 10 minutos, o completando envíos), no es un error.
@@ -300,7 +311,7 @@ async function saleLabel(req, res) {
 }
 
 module.exports = {
-  listSales, getSale, refreshSales, saleLabel,
+  listSales, getSale, refreshSales, saleLabel, salesSummary,
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,
   listMissing, missingOne, webDraft, mlImage, skipProduct, dismissMatch, startAiSearch,
