@@ -42,7 +42,8 @@ export function paymentText(sale) {
 
 // El comprador: nombre si Mercado Libre lo da, si no el apodo.
 export function buyerText(sale) {
-  return sale?.buyerName || sale?.buyerNickname || "Comprador de Mercado Libre";
+  // Mercado Libre muchas veces no da el nombre: sirve el de quien recibe el envío.
+  return sale?.buyerName || sale?.shipping?.receiver || sale?.buyerNickname || "Comprador de Mercado Libre";
 }
 
 // ¿Entra esta venta con los filtros de Órdenes? status: el filtro de estado de los pedidos de la tienda.

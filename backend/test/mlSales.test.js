@@ -149,6 +149,25 @@ describe("ventas de Mercado Libre", () => {
     assert.equal((await mlSales.list({ from: "2026-12-01T00:00:00Z" })).sales.length, 1);
   });
 
+  test("si Mercado Libre no deja ver la facturación (403), queda anotado y no se reintenta para siempre", async () => {
+    ml.salesFail = { billing: 403 };
+    await mlSales.sync(ctx());
+    const s = await mlSales.get("2000001111222333");
+    assert.deepEqual(s.billing, { denied: true });
+    assert.ok(s.detailsAt, "lo demás quedó bien: no vuelve a pedirse en cada vuelta");
+    assert.equal(s.detailsError, null);
+    assert.equal(s.shippingCost, 3200);
+  });
+
+  test("si la venta trae el número de facturación, se pide por la forma nueva", async () => {
+    ml.salesFail = { billing: 403 }; // la forma vieja, rechazada
+    ml.orders = [order({ buyer: { id: 1, nickname: "N", billing_info: { id: 778899001122 } } })];
+    ml.billingById = new Map([["778899001122", { buyer: { billing_info: { name: "Débora", last_name: "J", identification: { type: "DNI", number: "28999111" } } } }]]);
+    await mlSales.sync(ctx());
+    const s = await mlSales.get("2000001111222333");
+    assert.deepEqual([s.billing.name, s.billing.docNumber], ["Débora J", "28999111"]);
+  });
+
   test("facturación en formato de lista (additional_info)", () => {
     const b = mlSales.billingFromInfo({ billing_info: { doc_type: "CUIT", doc_number: "30712345678", additional_info: [{ type: "BUSINESS_NAME", value: "ACME SA" }, { type: "TAXPAYER_TYPE_ID", value: "IVA Responsable Inscripto" }, { type: "STREET_NAME", value: "Rivadavia" }, { type: "STREET_NUMBER", value: "100" }] } });
     assert.deepEqual([b.name, b.docType, b.docNumber, b.taxType, b.address], ["ACME SA", "CUIT", "30712345678", "IVA Responsable Inscripto", "Rivadavia 100"]);

@@ -267,6 +267,12 @@ function getBillingInfo(token, orderId, opts = {}) {
   if (!isId("order", String(orderId))) return Promise.resolve(bad("Venta inválida"));
   return call({ path: `/orders/${orderId}/billing_info`, token, extraHeaders: { "x-version": "2" }, ...opts });
 }
+// Lo mismo por el número de los datos de facturación que trae la venta (buyer.billing_info.id): es la forma
+// nueva; la de arriba la rechaza con "policy returned UNAUTHORIZED" (visto en producción el 07/12/2026).
+function getBillingInfoById(token, billingInfoId, opts = {}) {
+  if (!isId("order", String(billingInfoId))) return Promise.resolve(bad("Facturación inválida"));
+  return call({ path: `/orders/billing-info/MLA/${billingInfoId}`, token, ...opts });
+}
 function getShipment(token, shipmentId, opts = {}) {
   if (!isId("order", String(shipmentId))) return Promise.resolve(bad("Envío inválido"));
   return call({ path: `/shipments/${shipmentId}`, token, ...opts });
@@ -316,5 +322,5 @@ module.exports = {
   API_BASE, AUTH_URL, PATTERNS, isId, classify, reasonOf,
   call, getMe, getItem, searchItemIds, putItemQuantity, oauthToken, authorizationUrl,
   domainDiscovery, getCategory, getCategoryAttributes, listingPrices, searchBySku, validateItem, createItem, setDescription, getDescription, getTrends,
-  searchOrders, getOrder, getBillingInfo, getShipment, getShipmentCosts, getShipmentLabel,
+  searchOrders, getOrder, getBillingInfo, getBillingInfoById, getShipment, getShipmentCosts, getShipmentLabel,
 };

@@ -54,7 +54,7 @@ export function MlSalesBar({ info, error, busy, onRefresh, onRetry }) {
   const sync = info.sync || {};
   return (
     <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-yellow-200 bg-yellow-50 px-3 py-2 text-xs text-yellow-900">
-      <span><b>🤝 Mercado Libre:</b> {info.total} venta{info.total === 1 ? "" : "s"} traída{info.total === 1 ? "" : "s"}, intercaladas por fecha.</span>
+      <span><b>Mercado Libre:</b> {info.total} venta{info.total === 1 ? "" : "s"} traída{info.total === 1 ? "" : "s"}, intercaladas por fecha.</span>
       {sync.at && sync.ok && <span className="text-yellow-800/80">Actualizado {when(sync.at)}.</span>}
       {sync.ok === false && <span className="font-semibold text-red-700">No se pudieron traer las últimas: {sync.error}</span>}
       {info.more && <span className="font-semibold">En este tramo hay más de las que se muestran: usá el buscador.</span>}
@@ -105,7 +105,7 @@ export function MlSaleModal({ orderId, onClose }) {
       <div className="w-full max-w-3xl bg-white rounded-2xl shadow-xl my-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-100 bg-yellow-50 rounded-t-2xl">
           <div>
-            <h3 className="font-bold text-slate-800">🤝 Venta de Mercado Libre {orderId}</h3>
+            <h3 className="font-bold text-slate-800">Venta de Mercado Libre {orderId}</h3>
             {sale && <p className="text-xs text-slate-500">{when(sale.dateCreated)}{sale.packId ? ` · carrito ${sale.packId}` : ""}</p>}
           </div>
           <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700 text-xl" title="Cerrar">✕</button>
@@ -127,12 +127,14 @@ export function MlSaleModal({ orderId, onClose }) {
                   <h4 className="text-xs font-bold uppercase text-slate-500">Comprador</h4>
                   <div className="text-sm font-semibold text-slate-800">{buyerText(sale)}</div>
                   {sale.buyerNickname && <div className="text-xs text-slate-500">Usuario: {sale.buyerNickname}</div>}
-                  {ship?.phone && <div className="text-xs text-slate-600">Tel.: {ship.phone}</div>}
+                  {ship?.phone && !/^x+$/i.test(ship.phone) && <div className="text-xs text-slate-600">Tel.: {ship.phone}</div>}
                   <p className="text-[11px] text-slate-400">Mercado Libre no entrega el email del comprador.</p>
                 </div>
                 <div className="rounded-xl border border-slate-200 p-3 space-y-1">
                   <h4 className="text-xs font-bold uppercase text-slate-500">Datos para la factura</h4>
-                  {bill ? (
+                  {bill?.denied ? (
+                    <div className="text-xs text-slate-500">Mercado Libre no deja ver los datos de facturación de esta venta con el acceso actual. Están en Mercado Libre, en el detalle de la venta.</div>
+                  ) : bill ? (
                     <>
                       <div className="text-sm font-semibold text-slate-800">{bill.name || "—"}</div>
                       <div className="text-xs text-slate-600">{[bill.docType, bill.docNumber].filter(Boolean).join(" ") || "Sin documento"}</div>
@@ -191,7 +193,7 @@ export function MlSaleModal({ orderId, onClose }) {
                   ) : <div className="text-xs text-slate-500">Todavía no se trajo el envío.</div>}
                   {sale.shippingId && (
                     <button type="button" onClick={printLabel} disabled={printing} className="mt-2 px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-semibold disabled:opacity-50">
-                      {printing ? "Trayendo la etiqueta…" : "🖨 Imprimir etiqueta de Mercado Libre"}
+                      {printing ? "Trayendo la etiqueta…" : "Imprimir etiqueta de Mercado Libre"}
                     </button>
                   )}
                 </div>

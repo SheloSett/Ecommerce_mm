@@ -158,6 +158,10 @@ class FakeMl {
       const hit = (m[2] ? this.shipmentCosts : this.shipments)?.get(m[1]);
       return hit ? response(200, hit) : response(404, { message: "shipment not found" });
     }
+    if (method === "GET" && (m = u.pathname.match(/^\/orders\/billing-info\/MLA\/(\d+)$/))) {
+      const hit = this.billingById?.get(m[1]);
+      return hit ? response(200, hit) : response(404, { message: "billing not found" });
+    }
     if (method === "GET" && (m = u.pathname.match(/^\/orders\/(\d+)\/billing_info$/))) {
       if (this.salesFail?.billing) return response(this.salesFail.billing, { message: "falla" });
       const hit = this.billing?.get(m[1]);

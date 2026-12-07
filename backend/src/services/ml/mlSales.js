@@ -134,7 +134,10 @@ let state = { at: null, ok: null, error: null, saved: 0, running: false };
 let wanted = true; // hay que traer apenas se pueda (arranque, o llegó un aviso de venta)
 const status = () => ({ at: state.at, ok: state.ok, error: state.error, saved: state.saved, running: state.running });
 
-async function details(token, sale, ctx) {
+// El número de los datos de facturación que trae la venta (para pedirlos por la forma nueva).
+const billingIdOf = (o) => (o?.buyer?.billing_info?.id != null && api.isId("order", String(o.buyer.billing_info.id)) ? String(o.buyer.billing_info.id) : null);
+
+async function details(token, sale, ctx, billingId = null) {
   const opts = { fetchImpl: ctx.fetchImpl };
   const out = { detailsAt: ctx.now(), detailsError: null };
   const problems = [];
@@ -150,8 +153,15 @@ async function details(token, sale, ctx) {
   } else {
     out.shippingCost = 0; // se entrega en mano: no hay envío que pagar
   }
-  const b = await api.getBillingInfo(token, sale.orderId, opts);
+  // Facturación: primero por su número (forma nueva); si no hay o falla, por la venta. Si Mercado Libre NO DEJA
+  // verla con este acceso (403), no es una falla que se arregle reintentando: queda anotado y no se insiste.
+  let b = billingId ? await api.getBillingInfoById(token, billingId, opts) : null;
+  if (!b || !b.ok) {
+    const byOrder = await api.getBillingInfo(token, sale.orderId, opts);
+    if (byOrder.ok || !b) b = byOrder;
+  }
   if (b.ok) out.billing = billingFromInfo(b.data);
+  else if (b.kind === "forbidden" || b.kind === "auth") out.billing = { denied: true };
   else if (b.kind !== "not_found") note(b, "facturación");
   if (problems.length) { out.detailsAt = null; out.detailsError = problems.join(" | ").slice(0, 300); }
   return { data: out, limited };
@@ -173,6 +183,7 @@ async function sync(rawCtx = {}, { days = null } = {}) {
       : new Date(newest.lastUpdated.getTime() - OVERLAP_MS);
 
     const pending = [];
+    const billingIds = new Map();
     for (let page = 0; page < MAX_PAGES; page++) {
       const r = await api.searchOrders(s.token, s.account.mlUserId, { from, offset: page * 50 }, { fetchImpl: ctx.fetchImpl });
       if (!r.ok) {
@@ -189,6 +200,8 @@ async function sync(rawCtx = {}, { days = null } = {}) {
         // El envío y la facturación: si nunca se trajeron bien, o si la venta cambió desde entonces.
         const changed = !before || !before.detailsAt || (sale.lastUpdated && before.lastUpdated && sale.lastUpdated > before.lastUpdated) || before.status !== sale.status;
         if (changed) pending.push(sale);
+        const bid = billingIdOf(o);
+        if (bid) billingIds.set(sale.orderId, bid);
       }
       const total = num(r.data?.paging?.total);
       if (!results.length || (page + 1) * 50 >= total) break;
@@ -197,7 +210,7 @@ async function sync(rawCtx = {}, { days = null } = {}) {
     // Las que quedaron sin detalle de pasadas anteriores también cuentan.
     const stale = await prisma.mlSale.findMany({ where: { detailsAt: null, orderId: { notIn: pending.map((p) => p.orderId) } }, orderBy: { dateCreated: "desc" }, take: MAX_DETAILS });
     for (const sale of [...pending, ...stale].slice(0, MAX_DETAILS)) {
-      const d = await details(s.token, sale, ctx);
+      const d = await details(s.token, sale, ctx, billingIds.get(sale.orderId) || null);
       await prisma.mlSale.update({ where: { orderId: sale.orderId }, data: d.data });
       if (d.limited) { await brake(ctx, d.limited.retryAfterMs); wanted = true; break; }
       await ctx.sleep?.(150);
