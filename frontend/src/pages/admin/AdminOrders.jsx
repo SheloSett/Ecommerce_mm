@@ -49,6 +49,7 @@ const CHANNEL_LABEL = {
   WHATSAPP:   { label: "WhatsApp",   icon: "💬" },
   INSTAGRAM:  { label: "Instagram",  icon: "📸" },
   TELEFONO:   { label: "Teléfono",   icon: "📞" },
+  MERCADOLIBRE: { label: "Mercado Libre", icon: "🤝" }, // 07/12/2026: pedido del dueño
   MANUAL:     { label: "Manual",     icon: "✏️" },
   OTRO:       { label: "Otro",       icon: "📋" },
 };
@@ -3573,6 +3574,7 @@ ${pagesHtml}
                     <option value="WHATSAPP">💬 WhatsApp</option>
                     <option value="INSTAGRAM">📸 Instagram</option>
                     <option value="TELEFONO">📞 Teléfono</option>
+                    <option value="MERCADOLIBRE">🤝 Mercado Libre</option>
                     <option value="OTRO">📋 Otro</option>
                   </select>
                 </div>

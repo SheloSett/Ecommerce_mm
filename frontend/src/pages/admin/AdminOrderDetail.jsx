@@ -52,6 +52,7 @@ const CHANNEL_LABEL = {
   WHATSAPP:  { label: "WhatsApp",  icon: "💬" },
   INSTAGRAM: { label: "Instagram", icon: "📸" },
   TELEFONO:  { label: "Teléfono",  icon: "📞" },
+  MERCADOLIBRE: { label: "Mercado Libre", icon: "🤝" },
   MANUAL:    { label: "Manual",    icon: "✏️" },
   OTRO:      { label: "Otro",      icon: "📋" },
 };

@@ -304,7 +304,7 @@ async function getOrigen(req, res) {
 
     const LABELS = {
       MINORISTA: "Minorista", MAYORISTA: "Mayorista",
-      WEB: "Tienda online", MOSTRADOR: "Venta manual / mostrador",
+      WEB: "Tienda online", MOSTRADOR: "Venta manual / mostrador", MERCADOLIBRE: "Mercado Libre",
       MERCADOPAGO: "Mercado Pago", EFECTIVO: "Efectivo", TRANSFERENCIA: "Transferencia",
       COTIZACION: "Cotización", A_CONVENIR: "A convenir",
       RETIRO: "Retiro en el local", ENVIO: "Acordar envío", CORREO_ARGENTINO: "Correo", MOTO: "Moto",

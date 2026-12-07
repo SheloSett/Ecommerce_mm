@@ -532,6 +532,8 @@ funciona -> preguntar si esta bien que deje sumar mas del stock disponible... el
 
 257- Menú «Mercado Libre» en el panel (07/12/2026): pedido del dueño, todo lo de Mercado Libre junto en un submenú debajo de Productos: Publicaciones y stock, En la web y no en ML, 🚀 Publicar producto y ⚙ Conexión y modo (abre Configuración → Mercado Libre; solo para quien puede entrar a Configuración). Salieron del submenú de Productos «Publicar producto» y «Mercado Libre». Las pestañas de la pantalla de Mercado Libre ahora van en la dirección (?tab=faltan) y Configuración abre una sección con ?seccion=. Solo pantalla, sin migración. ✅
 
+258- Canal de venta «Mercado Libre» (07/12/2026): pedido del dueño. En Nueva venta se puede elegir 🤝 Mercado Libre como canal, y se ve con su nombre en la lista de pedidos, el detalle y Analíticas. Es el canal que van a usar las ventas de Mercado Libre cuando entren solas al panel. El menú pasó a llamarse «🤖 Publicar con IA (ML + web)» y «Vincular publicaciones». Sin migración. ✅
+
 ##
 
 
