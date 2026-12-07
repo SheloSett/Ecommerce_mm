@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
 import MlMissingTab from "../../components/admin/MlMissingTab";
@@ -248,7 +248,10 @@ export default function AdminMercadoLibre() {
   useEffect(() => { setLimit(PAGE); }, [filter, q, mlState]);
   const [modal, setModal] = useState(null); // { type, pool }
   const [busyId, setBusyId] = useState(null);
-  const [tab, setTab] = useState("publicaciones");
+  // La pestaña va en la dirección (?tab=faltan) para que el menú de la izquierda pueda abrir cada una.
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "faltan" ? "faltan" : "publicaciones";
+  const setTab = (id) => setParams(id === "faltan" ? { tab: "faltan" } : {}, { replace: true });
 
   // Una carga que falla no se guarda como "no hay publicaciones": queda el error con Reintentar y lo que ya
   // estaba en pantalla. `loads` sube en cada intento (bien o mal) para que el sondeo de "Trayendo…" siga

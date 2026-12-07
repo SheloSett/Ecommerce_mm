@@ -75,6 +75,7 @@ export default function AdminLayout({ children, title }) {
       label: "Productos",
       icon: "📦",
       permission: "productos",
+      except: ["/admin/productos/mercadolibre"], // eso es del menú Mercado Libre (abajo)
       subItems: [
         { label: "Todos los productos", tab: "" },
         // Comentado: el filtro "Sin stock" ya está accesible desde la vista
@@ -82,13 +83,27 @@ export default function AdminLayout({ children, title }) {
         // que tenerlo también en el sidebar es redundante.
         // { label: "Sin stock",           tab: "sinstock" },
         { label: "+ Nuevo producto",    href: "/admin/productos/nuevo" },
-        // El publicador de trastienda adentro de la tienda (01/12/2026): fotos → Claude → web y Mercado Libre
-        { label: "🚀 Publicar producto", href: "/admin/publicador" },
         { label: "🏷 Ofertas / Campañas", href: "/admin/productos/ofertas" },
         // Descuento por monto de compra (Black Friday): "desde $X, Y% off" sobre el total del carrito
         { label: "🎉 Descuento por monto", href: "/admin/productos/descuento-por-monto" },
-        { label: "🤝 Mercado Libre",      href: "/admin/productos/mercadolibre" },
         { label: "🖨 Generar Flyer o Excel", href: "/admin/productos/flyer" },
+      ],
+    },
+    // Todo lo de Mercado Libre junto, debajo de Productos (pedido del dueño, 07/12/2026). Antes eran dos
+    // renglones del submenú de Productos y la conexión estaba solo en Configuración.
+    {
+      path: "/admin/productos/mercadolibre",
+      label: "Mercado Libre",
+      icon: "🤝",
+      permission: "productos",
+      also: ["/admin/publicador"],
+      subItems: [
+        { label: "Publicaciones y stock", tab: "" },
+        { label: "En la web y no en ML", tab: "faltan" },
+        // El publicador de trastienda: fotos → Claude → web y Mercado Libre
+        { label: "🚀 Publicar producto", href: "/admin/publicador" },
+        // Solo para quien puede entrar a Configuración
+        ...(hasPermission("configuracion") ? [{ label: "⚙ Conexión y modo", href: "/admin/configuracion?seccion=mercadolibre" }] : []),
       ],
     },
     { path: "/admin/categorias", label: "Categorías", icon: "🏷️",  permission: "categorias" },
@@ -156,8 +171,11 @@ export default function AdminLayout({ children, title }) {
   // Apertura manual de submenús (flechita): guarda el override del usuario por path.
   // Sin override, el submenú se abre solo cuando la sección está activa (comportamiento original).
   const [openMenus, setOpenMenus] = useState({});
+  // Un ítem del menú está activo en su ruta, salvo en las de `except`, y también en las de `also`.
+  const under = (list) => (list || []).some((p) => location.pathname.startsWith(p));
+  const itemActive = (item) => (isActive(item.path) && !under(item.except)) || under(item.also);
   const submenuOpen = (item) =>
-    openMenus[item.path] !== undefined ? openMenus[item.path] : isActive(item.path);
+    openMenus[item.path] !== undefined ? openMenus[item.path] : itemActive(item);
   const toggleSubmenu = (item) =>
     setOpenMenus((prev) => ({ ...prev, [item.path]: !submenuOpen(item) }));
 
@@ -184,7 +202,7 @@ export default function AdminLayout({ children, title }) {
       {/* Navegación */}
       <nav className="flex-1 px-4 py-4 space-y-1 overflow-y-auto">
         {navItems.map((item) => {
-          const active = isActive(item.path);
+          const active = itemActive(item);
           return (
             <div key={item.path}>
               <Link

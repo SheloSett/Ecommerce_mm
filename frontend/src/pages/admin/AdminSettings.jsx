@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 // useNavigate: se usaba para navegar a Carrusel/Usuarios desde el sidebar — ahora se embeben inline
 // import { useNavigate } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import AdminLayout from "../../components/AdminLayout";
 // productsApi, emailTestApi, customersApi: los usaba "Campañas de email", que se movió a Admin → Emails
 import { settingsApi } from "../../services/api";
@@ -60,6 +61,12 @@ export default function AdminSettings() {
   const [activeSection, setActiveSection] = useState("mantenimiento");
 
   const visibleSections = SECTIONS.filter((s) => !s.superAdminOnly || isSuperAdmin);
+  // ?seccion=mercadolibre abre esa sección (la usa el menú Mercado Libre → Conexión y modo, 07/12/2026).
+  const [searchParams] = useSearchParams();
+  const wanted = searchParams.get("seccion");
+  useEffect(() => {
+    if (wanted && SECTIONS.some((s) => s.id === wanted && (!s.superAdminOnly || isSuperAdmin))) setActiveSection(wanted);
+  }, [wanted, isSuperAdmin]);
   const [maintenance, setMaintenance] = useState(false);
   // scheduledInput: string en formato datetime-local ("YYYY-MM-DDTHH:MM") para el input
   const [scheduledInput, setScheduledInput] = useState("");

@@ -530,6 +530,8 @@ funciona -> preguntar si esta bien que deje sumar mas del stock disponible... el
 
 256- Inicio: los «Productos destacados» con su tarjeta llamativa (07/12/2026): el dueño preguntó por qué en esa sección no se veían con el diseño de Destacado (estaba apagado a propósito porque ahí todos lo son) y pidió activarlo. La ficha del producto ya no avisa esa excepción. Después pidió lo mismo para «Ofertas» del inicio: también activado (el filtro «En oferta» del catálogo sigue sin distinguirlas). Solo pantalla, sin migración. ✅
 
+257- Menú «Mercado Libre» en el panel (07/12/2026): pedido del dueño, todo lo de Mercado Libre junto en un submenú debajo de Productos: Publicaciones y stock, En la web y no en ML, 🚀 Publicar producto y ⚙ Conexión y modo (abre Configuración → Mercado Libre; solo para quien puede entrar a Configuración). Salieron del submenú de Productos «Publicar producto» y «Mercado Libre». Las pestañas de la pantalla de Mercado Libre ahora van en la dirección (?tab=faltan) y Configuración abre una sección con ?seccion=. Solo pantalla, sin migración. ✅
+
 ##
 
 
