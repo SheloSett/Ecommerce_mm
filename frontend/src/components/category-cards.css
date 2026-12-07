@@ -21,6 +21,8 @@
 .cc-card:hover { background: #00873a; }
 .cc-icon { line-height: 1; color: #62df7d; margin-bottom: 8px; transition: color .3s; position: relative; z-index: 2; }
 .cc-card:hover .cc-icon { color: #fff; }
+/* Estilo normal: el color propio de cada categoría (--cc-icon, ver CategoryCard.jsx) y trazo grueso */
+.cc-normal .cc-icon { color: var(--cc-icon, #62df7d); font-variation-settings: 'wght' 600; }
 .cc-name { font-size: 14px; font-weight: 600; line-height: 1.2; margin: 0; position: relative; z-index: 2; }
 .cc-hint {
   position: relative; z-index: 2;

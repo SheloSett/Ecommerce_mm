@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import Ico from "../components/Ico";
 import { useParams, useNavigate, Link, useLocation } from "react-router-dom";
 import * as XLSX from "xlsx";
 import { useCustomerAuth } from "../context/CustomerAuthContext";
@@ -40,22 +41,23 @@ const SHIPPING_LABEL = {
   MOTO:             "Envío en moto",
 };
 
+// Íconos (nombres de Material Symbols) en vez de emojis: ver components/Ico.jsx (07/12/2026).
 const SHIPPING_ICON = {
-  RETIRO: "🏪", ENVIO: "🚚", CORREO_ARGENTINO: "📮", MOTO: "🛵",
+  RETIRO: "storefront", ENVIO: "local_shipping", CORREO_ARGENTINO: "markunread_mailbox", MOTO: "two_wheeler",
 };
 
 const FULFILLMENT_STAGES_ENVIO = [
-  { value: "PENDIENTE",      label: "Pendiente",      icon: "🕐" },
-  { value: "EN_PREPARACION", label: "En preparación", icon: "🔧" },
-  { value: "ENVIADO",        label: "Enviado",        icon: "🚚" },
-  { value: "ENTREGADO",      label: "Entregado",      icon: "✅" },
+  { value: "PENDIENTE",      label: "Pendiente",      icon: "schedule" },
+  { value: "EN_PREPARACION", label: "En preparación", icon: "build" },
+  { value: "ENVIADO",        label: "Enviado",        icon: "local_shipping" },
+  { value: "ENTREGADO",      label: "Entregado",      icon: "check" },
 ];
 
 const FULFILLMENT_STAGES_RETIRO = [
-  { value: "PENDIENTE",      label: "Pendiente",      icon: "🕐" },
-  { value: "EN_PREPARACION", label: "En preparación", icon: "🔧" },
-  { value: "ENVIADO",        label: "Pedido listo",   icon: "📦" },
-  { value: "ENTREGADO",      label: "Entregado",      icon: "✅" },
+  { value: "PENDIENTE",      label: "Pendiente",      icon: "schedule" },
+  { value: "EN_PREPARACION", label: "En preparación", icon: "build" },
+  { value: "ENVIADO",        label: "Pedido listo",   icon: "inventory_2" },
+  { value: "ENTREGADO",      label: "Entregado",      icon: "check" },
 ];
 
 function FulfillmentTracker({ status = "PENDIENTE", shippingMethod = "RETIRO" }) {
@@ -71,18 +73,16 @@ function FulfillmentTracker({ status = "PENDIENTE", shippingMethod = "RETIRO" })
         return (
           <div key={stage.value} className="flex-1 flex flex-col items-center relative">
             {idx > 0 && (
-              <div className={`absolute top-3.5 right-1/2 w-full h-0.5 -translate-y-1/2 ${isDone || isCurrent ? "bg-green-300" : "bg-slate-200"}`} />
+              <div className={`absolute top-[18px] right-1/2 w-full h-0.5 -translate-y-1/2 ${isDone || isCurrent ? "bg-green-600" : "bg-slate-200"}`} />
             )}
-            <div className={`relative z-10 w-8 h-8 rounded-full flex items-center justify-center text-sm border-2 transition-colors ${
-              isCurrent ? "border-blue-500 bg-blue-50 text-blue-600 font-bold" :
-              isDone    ? "border-green-400 bg-green-50 text-green-600" :
-                          "border-slate-200 bg-white text-slate-400"
+            <div className={`relative z-10 w-9 h-9 rounded-full flex items-center justify-center border-2 transition-colors ${
+              isCurrent || isDone ? "border-green-700 bg-green-700 text-white" : "border-slate-200 bg-slate-50 text-slate-400"
             }`}>
-              {isDone ? "✓" : stage.icon}
+              <Ico name={stage.icon} size="18px" style={{ verticalAlign: "middle" }} />
             </div>
             <span className={`text-[11px] mt-1.5 text-center leading-tight w-full px-1 ${
-              isCurrent ? "text-blue-600 font-semibold" :
-              isDone    ? "text-green-600" : "text-slate-400"
+              isCurrent ? "text-green-700 font-bold" :
+              isDone    ? "text-green-700" : "text-slate-400"
             }`}>{stage.label}</span>
           </div>
         );
@@ -316,7 +316,7 @@ export default function OrderDetail() {
             </div>
             <div className="ml-auto flex items-center gap-2 flex-wrap justify-end">
               {order.isModified && (
-                <span className="text-xs px-2.5 py-1 bg-orange-100 text-orange-700 rounded-full font-semibold border border-orange-200">✏️ Modificado</span>
+                <span className="text-xs px-2.5 py-1 bg-orange-100 text-orange-700 rounded-full font-semibold border border-orange-200"><Ico name="edit" /> Modificado</span>
               )}
               {order.status === "PENDING" ? (
                 <span className="text-xs px-2.5 py-1 bg-amber-100 text-amber-700 rounded-full font-semibold">Pendiente de pago</span>
@@ -335,17 +335,17 @@ export default function OrderDetail() {
             <h2 className="text-sm font-semibold text-slate-600 mb-4">Estado del pedido</h2>
             <FulfillmentTracker status={order.fulfillmentStatus} shippingMethod={order.shippingMethod} />
             <div className="flex flex-wrap gap-x-5 gap-y-1 mt-4 pt-4 border-t border-slate-100">
-              <span className="text-sm text-slate-500">💳 {PAYMENT_LABEL[order.paymentMethod] || order.paymentMethod}</span>
-              <span className="text-sm text-slate-500">{SHIPPING_ICON[order.shippingMethod] || "📦"} {SHIPPING_LABEL[order.shippingMethod] || order.shippingMethod}</span>
+              <span className="text-sm text-slate-500"><Ico name="credit_card" /> {PAYMENT_LABEL[order.paymentMethod] || order.paymentMethod}</span>
+              <span className="text-sm text-slate-500"><Ico name={SHIPPING_ICON[order.shippingMethod] || "inventory_2"} /> {SHIPPING_LABEL[order.shippingMethod] || order.shippingMethod}</span>
               {order.coupon?.code && (
-                <span className="text-sm text-green-600 font-medium">🏷️ Cupón: {order.coupon.code}</span>
+                <span className="text-sm text-green-600 font-medium"><Ico name="sell" /> Cupón: {order.coupon.code}</span>
               )}
             </div>
             {/* Número de seguimiento */}
             {order.trackingNumber && (
               <div className="mt-3 pt-3 border-t border-slate-100">
                 <p className="text-sm text-slate-500">
-                  📬 Seguimiento: <span className="font-semibold text-slate-700">{order.trackingNumber}</span>
+                  <Ico name="location_on" /> Seguimiento: <span className="font-semibold text-slate-700">{order.trackingNumber}</span>
                 </p>
               </div>
             )}
@@ -398,7 +398,7 @@ export default function OrderDetail() {
             {showOriginal && (
               <div className="px-5 pt-3 pb-1">
                 <p className="text-xs text-orange-600 font-medium bg-orange-50 border border-orange-100 rounded-lg px-3 py-2">
-                  📋 Esta es la versión original antes de que la tienda realizara cambios.
+                  <Ico name="description" /> Esta es la versión original antes de que la tienda realizara cambios.
                 </p>
               </div>
             )}
@@ -414,7 +414,7 @@ export default function OrderDetail() {
                       {img ? (
                         <img src={getImageUrl(img)} alt={name} className="w-full h-full object-contain p-1" />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center text-slate-300 text-2xl">📦</div>
+                        <div className="w-full h-full flex items-center justify-center text-slate-300 text-2xl"><Ico name="inventory_2" size="1em" /></div>
                       )}
                     </div>
                     <div className="flex-1 min-w-0">

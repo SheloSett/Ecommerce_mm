@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
+import Ico from "../components/Ico";
 import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
@@ -896,7 +897,7 @@ export default function Home() {
             <h3 className="text-2xl font-bold mb-2">Pagá con MercadoPago</h3>
             <p className="text-blue-100 mb-4">...</p>
             <div className="flex justify-center gap-4 text-3xl">
-              <span>💳</span><span>🏦</span><span>💵</span>
+              <Ico name="credit_card" size="1em" /><Ico name="account_balance" size="1em" /><Ico name="payments" size="1em" />
             </div>
           </section>
         */}

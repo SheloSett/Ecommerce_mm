@@ -1,4 +1,5 @@
 import { useState, useEffect, useId } from "react";
+import Ico from "./Ico";
 import { Link } from "react-router-dom";
 import { useCart } from "../context/CartContext";
 import { useCustomerAuth } from "../context/CustomerAuthContext";
@@ -319,7 +320,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
         return (
           <div className="bg-blue-50 border border-blue-200 rounded-xl px-3 py-2.5 flex items-center justify-between gap-3">
             <p className="text-xs text-blue-700 font-medium leading-snug">
-              💰 Este producto tiene mejores precios llevando cantidad
+              <Ico name="savings" /> Este producto tiene mejores precios llevando cantidad
             </p>
             <Link
               to={`/producto/${product.slug || product.id}`}
@@ -499,7 +500,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-3 p-4 border-b border-slate-100">
               {img ? <ProductImage src={img} size={128} alt={product.name} className="w-16 h-16 object-cover rounded-xl flex-shrink-0 border border-slate-100" />
-                : <div className="w-16 h-16 rounded-xl bg-slate-100 flex items-center justify-center text-2xl flex-shrink-0">📦</div>}
+                : <div className="w-16 h-16 rounded-xl bg-slate-100 flex items-center justify-center text-2xl flex-shrink-0"><Ico name="inventory_2" size="1em" /></div>}
               <div className="flex-1 min-w-0">
                 <Link to={`/producto/${product.slug || product.id}`} onClick={() => setVariantModal(false)} className="font-bold text-slate-900 text-sm leading-tight line-clamp-2 hover:text-blue-600 transition-colors">{product.name}</Link>
                 <p className="text-xs text-slate-400 mt-0.5">{hasActiveVariants ? "Elegí las opciones para agregar al carrito" : "Elegí la cantidad para agregar al carrito"}</p>
@@ -522,7 +523,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
                     return (
                       <div className="bg-[#eff4ff] border border-[#bdcaba]/50 rounded-xl px-3 py-2.5 flex items-center justify-between gap-3">
                         <p className="text-xs text-[#0b1c30] font-medium leading-snug">
-                          💰 Este producto tiene mejores precios llevando cantidad
+                          <Ico name="savings" /> Este producto tiene mejores precios llevando cantidad
                         </p>
                         <Link
                           to={`/producto/${product.slug || product.id}`}
@@ -586,7 +587,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
                     </div>
                   ))}
                   {!allAttrsSelected && (
-                    <p className="text-xs text-amber-600 font-medium">⚠ Seleccioná todas las opciones para continuar</p>
+                    <p className="text-xs text-amber-600 font-medium"><Ico name="warning" /> Seleccioná todas las opciones para continuar</p>
                   )}
                   {allAttrsSelected && activeVariant && !activeVariant.stockUnlimited && activeVariant.stock === 0 && (
                     <p className="text-xs text-red-500 font-medium">✕ Esta combinación no tiene stock</p>
@@ -634,7 +635,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
                 {addingVariant ? (
                   <><span className="animate-spin rounded-full h-4 w-4 border-b-2 border-white" /> Agregando...</>
                 ) : (
-                  "🛒 Agregar al carrito"
+                  <><Ico name="shopping_cart" /> Agregar al carrito</>
                 )}
               </button>
             </div>
@@ -654,7 +655,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
           {img ? (
             <ProductImage src={img} size={320} alt={product.name} className="w-full h-full object-contain p-2" />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-5xl text-slate-200">📦</div>
+            <div className="w-full h-full flex items-center justify-center text-5xl text-slate-200"><Ico name="inventory_2" size="1em" /></div>
           )}
           {/* Mini-carrusel: flechas + puntitos para pasar las fotos sin entrar al producto */}
           <CarouselControls />
@@ -738,7 +739,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
                 <span className="font-bold text-slate-900 text-base sm:text-xl">{formatPrice(product.price)}</span>
               )}
               {!outOfStock && product.stock != null && product.stock > 0 && !product.stockUnlimited && product.stock <= 5 && (
-                <p className="text-xs text-amber-500 font-medium mt-0.5">⚠ Últimas {product.stock} unidades</p>
+                <p className="text-xs text-amber-500 font-medium mt-0.5"><Ico name="warning" /> Últimas {product.stock} unidades</p>
               )}
             </div>
 
@@ -788,7 +789,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
                 className="w-16 h-16 object-cover rounded-xl flex-shrink-0 border border-slate-100"
               />
             ) : (
-              <div className="w-16 h-16 rounded-xl bg-slate-100 flex items-center justify-center text-2xl flex-shrink-0">📦</div>
+              <div className="w-16 h-16 rounded-xl bg-slate-100 flex items-center justify-center text-2xl flex-shrink-0"><Ico name="inventory_2" size="1em" /></div>
             )}
             <div className="flex-1 min-w-0">
               <Link
@@ -826,7 +827,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
                   return (
                     <div className="bg-blue-50 border border-blue-200 rounded-xl px-3 py-2.5 flex items-center justify-between gap-3">
                       <p className="text-xs text-blue-700 font-medium leading-snug">
-                        💰 Este producto tiene mejores precios llevando cantidad
+                        <Ico name="savings" /> Este producto tiene mejores precios llevando cantidad
                       </p>
                       <Link
                         to={`/producto/${product.slug || product.id}`}
@@ -893,7 +894,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
                   </div>
                 ))}
                 {!allAttrsSelected && (
-                  <p className="text-xs text-amber-600 font-medium">⚠ Seleccioná todas las opciones para continuar</p>
+                  <p className="text-xs text-amber-600 font-medium"><Ico name="warning" /> Seleccioná todas las opciones para continuar</p>
                 )}
                 {allAttrsSelected && activeVariant && !activeVariant.stockUnlimited && activeVariant.stock === 0 && (
                   <p className="text-xs text-red-500 font-medium">✕ Esta combinación no tiene stock</p>
@@ -943,7 +944,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
               {addingVariant ? (
                 <><span className="animate-spin rounded-full h-4 w-4 border-b-2 border-white" /> Agregando...</>
               ) : (
-                "🛒 Agregar al carrito"
+                <><Ico name="shopping_cart" /> Agregar al carrito</>
               )}
             </button>
           </div>
@@ -979,7 +980,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
           </>
         ) : (
           <div className="w-full h-full flex items-center justify-center text-5xl text-slate-300">
-            📦
+            <Ico name="inventory_2" size="1em" />
           </div>
         )}
 
@@ -1016,7 +1017,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
             className="absolute top-10 right-2 text-xl cursor-default group/fire"
             title="Más vendidos"
           >
-            🔥
+            <Ico name="local_fire_department" size="1.1em" />
             <span className="absolute -bottom-7 right-0 bg-slate-800 text-white text-[10px] font-semibold px-2 py-1 rounded-lg whitespace-nowrap opacity-0 group-hover/fire:opacity-100 transition-opacity pointer-events-none">
               Más vendidos
             </span>
@@ -1047,7 +1048,7 @@ export default function ProductCard({ product, viewMode = "grid", skipHighlight,
         {/* "Últimas unidades" va ANTES del bloque precio+botón para que el botón siempre quede al fondo */}
         {!hasVariants && !product.stockUnlimited && product.stock > 0 && product.stock <= 5 && (
           <p className="text-xs text-orange-500 font-medium mb-2">
-            ⚠️ Últimas {product.stock} unidades
+            <Ico name="warning" /> Últimas {product.stock} unidades
           </p>
         )}
         {/* Bloque precio + botón APILADO verticalmente.

@@ -99,6 +99,15 @@ export function CategoryChip({ cat, className = "" }) {
   );
 }
 
+// Cada categoría con su color (elegido por el dueño el 07/12/2026): fijo por categoría, de una paleta que se
+// lee bien sobre el fondo oscuro. Solo en las tarjetas de estilo normal; las de estilo (fuego, hielo, neón…)
+// conservan el suyo.
+const ICON_COLORS = ["#38bdf8", "#f97316", "#facc15", "#a78bfa", "#4ade80", "#f472b6", "#22d3ee", "#fb7185"];
+export function categoryColor(cat) {
+  const n = Number(cat?.id) || [...String(cat?.slug || "")].reduce((a, c) => a + c.charCodeAt(0), 0);
+  return ICON_COLORS[Math.abs(n) % ICON_COLORS.length];
+}
+
 export default function CategoryCard({ cat, icon }) {
   const style = CARD_STYLES.some((s) => s.key === cat.cardStyle) ? cat.cardStyle : "normal";
   const featured = cat.featured === true;
@@ -123,7 +132,7 @@ export default function CategoryCard({ cat, icon }) {
       {style === "ice" && <Frost />}
       {style === "sale" && ribbon && <span className="cc-ribbon">{ribbon}</span>}
       {style === "fresh" && <span className="cc-pill">Nuevo</span>}
-      <span className="material-symbols-outlined cc-icon" style={{ fontSize: featured ? 36 : 32 }}>
+      <span className="material-symbols-outlined cc-icon" style={{ fontSize: featured ? 36 : 32, ...(style === "normal" ? { "--cc-icon": categoryColor(cat) } : {}) }}>
         {iconName}
       </span>
       <p className="cc-name">{cat.name}</p>
