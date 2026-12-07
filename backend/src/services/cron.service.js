@@ -289,6 +289,12 @@ function startCronJobs() {
   cron.schedule("30 * * * *", () => {
     runAbandonedCartReminders().catch((err) => console.error("[CRON] Error en recordatorios de carrito:", err.message));
   });
+  // El costo de cada pedido abonado queda guardado en sus líneas (ver services/orderCost.service.js).
+  const orderCost = require("./orderCost.service");
+  cron.schedule("* * * * *", () => {
+    orderCost.freezeApprovedCosts().then((n) => { if (n) console.log(`[CRON] Costo guardado en ${n} línea(s) de pedidos abonados`); })
+      .catch((err) => console.error("[CRON] Error al guardar el costo de los pedidos:", err.message));
+  });
   // Mercado Libre (stock compartido): cada minuto, lo marcado, los reintentos y un barrido de unos pocos
   // pozos. No hace nada sin ML_SYNC_ENABLED=1, sin cuenta conectada o en modo APAGADO. Todos los días a
   // las 07:30 UTC (04:30 Argentina) trae las publicaciones nuevas y limpia la bitácora vieja.
