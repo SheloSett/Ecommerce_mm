@@ -98,7 +98,7 @@ async function listPools() {
           price: l.price ?? null, currency: l.currency ?? null, // 30/11/2026: para verlos en el panel
         })),
         suggestions: p.productId ? [] : suggestionsFor(ls, units).map((s) => ({
-          productId: s.productId, variantId: s.variantId, name: s.name, sku: s.sku, qty: s.qty, by: s.by,
+          productId: s.productId, variantId: s.variantId, name: s.name, sku: s.sku, qty: s.qty, by: s.by, image: s.image, slug: s.slug,
           linked: linkedKeys.has(`${s.productId}:${s.variantId ?? ""}`),
         })),
       };

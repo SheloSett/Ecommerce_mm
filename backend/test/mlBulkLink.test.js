@@ -1,0 +1,66 @@
+// Vincular por SKU de una vez (services/ml/mlBulkLink.js): qué es una coincidencia clara y qué queda dudoso.
+// Correr con: npm test
+const { test, describe, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("path");
+const crypto = require("crypto");
+
+process.env.SECRETS_KEY = crypto.randomBytes(32).toString("base64");
+const root = path.join(__dirname, "..");
+const stub = (resolved, exportsObj) => { require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports: exportsObj }; };
+const { makeFakePrisma } = require("./helpers/fakeMlDb");
+let db;
+const fake = makeFakePrisma(() => db, () => new Date("2026-12-07T15:00:00Z"));
+stub(require.resolve("@prisma/client", { paths: [root] }), { PrismaClient: function FakePrismaClient() { return fake; } });
+stub(require.resolve("../src/services/errorAlerts.service"), { reportError: () => {} });
+const bulk = require("../src/services/ml/mlBulkLink");
+
+let n = 0;
+const pool = (id, sku, extra = {}) => {
+  db.mlPool.push({ id, key: `UP:${id}`, productId: null, variantId: null, active: false, status: "OK", ...extra.pool });
+  db.mlListing.push({ id: ++n, itemId: `MLA10000${id}`, variationId: "", poolId: id, title: `Publicación ${id}`, sku, status: "active", ...extra.listing });
+};
+
+describe("vincular por SKU", () => {
+  beforeEach(() => {
+    n = 0;
+    db = { mlAccount: [], mlPool: [], mlListing: [], mlCycle: [], product: [], productVariant: [], movements: [] };
+    db.product.push({ id: 1, name: "TAPA", sku: "HT-44", stock: 8 }, { id: 2, name: "CABLE", sku: "CB-1", stock: 3 }, { id: 3, name: "REMERA", sku: "RM", stock: 0 },
+      { id: 4, name: "DOBLE A", sku: "DUP", stock: 1 }, { id: 5, name: "DOBLE B", sku: "dup", stock: 1 }, { id: 6, name: "YA", sku: "YA-1", stock: 1 });
+    db.productVariant.push({ id: 31, productId: 3, sku: "RM-NEGRO", stock: 2, combination: [{ name: "Color", value: "Negro" }] });
+  });
+
+  test("coincidencia clara: un SKU, un producto (sin importar mayúsculas), nadie más", async () => {
+    pool(1, "ht-44");
+    pool(2, "RM-NEGRO"); // variante
+    pool(3, "NO-ESTA");
+    pool(4, null);
+    const p = await bulk.plan();
+    assert.deepEqual(p.matches.map((m) => [m.poolId, m.unit.productId, m.unit.variantId]), [[1, 1, null], [2, 3, 31]]);
+    assert.deepEqual([p.unmatched, p.noSku, p.ambiguous.length], [1, 1, 0]);
+  });
+
+  test("dudosas: SKU repetido en la web, en dos publicaciones, producto ya vinculado, o varios SKU en la publicación", async () => {
+    pool(1, "DUP");
+    pool(2, "CB-1"); pool(3, "cb-1");
+    pool(4, "YA-1"); db.mlPool.push({ id: 9, key: "UP:9", productId: 6, variantId: null, active: false, status: "OK" });
+    pool(5, "HT-44"); db.mlListing.push({ id: 99, itemId: "MLA1000055", variationId: "2", poolId: 5, title: "Publicación 5", sku: "OTRO", status: "active" });
+    const p = await bulk.plan();
+    assert.equal(p.matches.length, 0);
+    assert.deepEqual(p.ambiguous.map((a) => a.poolId).sort(), [1, 2, 3, 4, 5]);
+    assert.match(p.ambiguous.find((a) => a.poolId === 1).reason, /2 productos/);
+    assert.match(p.ambiguous.find((a) => a.poolId === 4).reason, /ya está vinculado/);
+  });
+
+  test("vincula solo las tildadas que siguen siendo claras, sin activar el stock compartido", async () => {
+    pool(1, "HT-44"); pool(2, "CB-1"); pool(3, "NO-ESTA");
+    const r = await bulk.apply([1, 3], "Ana");
+    assert.equal(r.linked, 1);
+    assert.equal(r.failed.length, 1);
+    const p1 = db.mlPool.find((p) => p.id === 1);
+    assert.deepEqual([p1.productId, p1.active, p1.linkedBy], [1, false, "Ana"]);
+    assert.equal(db.mlPool.find((p) => p.id === 2).productId, null, "la que no se tildó no se toca");
+    assert.equal(db.product.find((p) => p.id === 1).stock, 8, "el stock no cambia");
+    assert.equal((await bulk.apply([], "Ana")).ok, false);
+  });
+});

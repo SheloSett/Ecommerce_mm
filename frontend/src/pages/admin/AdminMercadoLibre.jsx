@@ -5,7 +5,8 @@ import AdminLayout from "../../components/AdminLayout";
 import MlMissingTab from "../../components/admin/MlMissingTab";
 import MlCreateWebModal from "../../components/admin/MlCreateWebModal";
 import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
-import { mlApi } from "../../services/api";
+import MlBulkLinkModal from "../../components/admin/MlBulkLinkModal";
+import { mlApi, getImageUrl } from "../../services/api";
 import { poolStatus, numbersMatch, cycleKind, parseStockNumber, since, accountStatus } from "../../utils/mlTexts";
 import { movementDate } from "../../utils/stockMovements";
 import { formatPrice } from "../../utils/formatPrice";
@@ -67,12 +68,15 @@ function Modal({ title, onClose, children }) {
 function LinkModal({ pool, onClose, onDone }) {
   const [q, setQ] = useState("");
   const [units, setUnits] = useState([]);
+  const [searchError, setSearchError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => {
-      if (q.trim().length < 2) { setUnits([]); return; }
-      mlApi.units(q.trim()).then((res) => setUnits(res.data.units || [])).catch(() => setUnits([]));
+      if (q.trim().length < 2) { setUnits([]); setSearchError(""); return; }
+      // Si la búsqueda falla se avisa: antes quedaba como "Sin resultados".
+      mlApi.units(q.trim()).then((res) => { setUnits(res.data.units || []); setSearchError(""); })
+        .catch((err) => { setUnits([]); setSearchError(errorText(err, "No se pudo buscar")); });
     }, 250);
     return () => clearTimeout(t);
   }, [q]);
@@ -90,20 +94,34 @@ function LinkModal({ pool, onClose, onDone }) {
     }
   };
 
+  // Con foto y link para ver el producto antes de vincular (el dueño: "si no, no me doy cuenta").
   const Row = ({ u, hint }) => (
-    <button type="button" disabled={busy} onClick={() => link(u)}
-      className="w-full text-left rounded-xl border border-slate-200 px-3 py-2 hover:bg-blue-50 disabled:opacity-50">
-      <div className="text-sm font-medium text-slate-800">{u.name}</div>
-      <div className="text-xs text-slate-500">
-        {u.sku ? `SKU ${u.sku} · ` : ""}{u.stockUnlimited ? "stock ilimitado" : `stock ${u.qty}`}{hint ? ` · ${hint}` : ""}
-        {u.linked ? <span className="text-amber-600"> · ya vinculado a otra publicación</span> : null}
+    <div className="flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-2">
+      {u.image ? <img src={getImageUrl(u.image)} alt="" className="w-14 h-14 rounded-lg object-contain bg-white border border-slate-200 shrink-0" /> : <div className="w-14 h-14 rounded-lg bg-slate-100 shrink-0" />}
+      <div className="flex-1 min-w-0">
+        <div className="text-sm font-medium text-slate-800">{u.name}</div>
+        <div className="text-xs text-slate-500">
+          {u.sku ? `SKU ${u.sku} · ` : ""}{u.stockUnlimited ? "stock ilimitado" : `stock ${u.qty}`}{hint ? ` · ${hint}` : ""}
+          {u.linked ? <span className="text-amber-600"> · ya vinculado a otra publicación</span> : null}
+        </div>
+        {u.slug && <a href={`/producto/${u.slug}`} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">Ver en la web</a>}
       </div>
-    </button>
+      <button type="button" disabled={busy} onClick={() => link(u)} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold disabled:opacity-50 shrink-0">Vincular</button>
+    </div>
   );
+  const first = pool.listings[0];
 
   return (
     <Modal title="Vincular con un producto de la página" onClose={onClose}>
-      <p className="text-sm text-slate-600">{pool.listings[0]?.title}</p>
+      <div className="flex items-center gap-3 rounded-xl bg-yellow-50 border border-yellow-200 p-3">
+        {first?.thumbnail ? <img src={first.thumbnail} alt="" className="w-16 h-16 rounded-lg object-contain bg-white border border-slate-200 shrink-0" /> : <div className="w-16 h-16 rounded-lg bg-slate-100 shrink-0" />}
+        <div className="min-w-0">
+          <div className="text-[11px] font-semibold text-yellow-800">La publicación de Mercado Libre</div>
+          <div className="text-sm font-medium text-slate-800">{first?.title}</div>
+          <div className="text-xs text-slate-500">{first?.itemId}{first?.sku ? ` · SKU ${first.sku}` : ""}{first?.price != null ? ` · ${formatPrice(first.price, first.currency || "ARS")}` : ""}</div>
+          {first?.permalink && <a href={first.permalink} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">Ver la publicación</a>}
+        </div>
+      </div>
       {pool.suggestions?.length > 0 && (
         <div className="space-y-2">
           <div className="text-xs font-semibold text-slate-500 uppercase">Sugeridos</div>
@@ -114,7 +132,8 @@ function LinkModal({ pool, onClose, onDone }) {
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre o SKU…"
           className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
         {units.map((u) => <Row key={`${u.productId}:${u.variantId ?? ""}`} u={u} />)}
-        {q.trim().length >= 2 && units.length === 0 && <p className="text-xs text-slate-400">Sin resultados.</p>}
+        {searchError && <p className="text-xs text-red-600">{searchError}</p>}
+        {q.trim().length >= 2 && units.length === 0 && !searchError && <p className="text-xs text-slate-400">Sin resultados.</p>}
       </div>
     </Modal>
   );
@@ -348,6 +367,10 @@ export default function AdminMercadoLibre() {
               {status?.mode !== "ACTIVO" && status?.status === "CONECTADA" && <> · <Link to="/admin/configuracion" className="text-blue-600 hover:underline">el modo se cambia en Configuración</Link></>}
             </div>
           </div>
+          <button type="button" onClick={() => setModal({ type: "bulk" })}
+            className="px-4 py-2 rounded-xl border border-blue-300 text-blue-700 hover:bg-blue-50 text-sm font-semibold">
+            Vincular las que coinciden por SKU
+          </button>
           <button type="button" onClick={refresh} disabled={status?.refreshing || status?.status !== "CONECTADA"}
             className="px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-slate-900 text-sm font-semibold disabled:opacity-50">
             {status?.refreshing ? "Trayendo…" : "Traer publicaciones"}
@@ -501,6 +524,7 @@ export default function AdminMercadoLibre() {
       {(modal?.type === "activate" || modal?.type === "resolve") && (
         <NumberModal pool={modal.pool} mode={modal.type} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />
       )}
+      {modal?.type === "bulk" && <MlBulkLinkModal onClose={() => setModal(null)} onDone={load} />}
       {modal?.type === "cycles" && <CyclesModal pool={modal.pool} onClose={() => setModal(null)} />}
     </AdminLayout>
   );

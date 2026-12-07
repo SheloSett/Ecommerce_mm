@@ -17,7 +17,8 @@ const mlMissing = require("../services/ml/mlMissing");
 const mlToWeb = require("../services/ml/mlToWeb"); // En Mercado Libre y no en la página (01/12/2026)
 const mlMatchAi = require("../services/ml/mlMatchAi");
 const mlPublish = require("../services/ml/mlPublish");
-const mlSales = require("../services/ml/mlSales"); // ventas de Mercado Libre en el panel (07/12/2026)
+const mlSales = require("../services/ml/mlSales");
+const mlBulkLink = require("../services/ml/mlBulkLink"); // vincular por SKU de una vez (07/12/2026) // ventas de Mercado Libre en el panel (07/12/2026)
 
 const MODES = new Set(["APAGADO", "OBSERVAR", "ACTIVO"]);
 
@@ -258,6 +259,26 @@ function webhook(req, res) {
   return handleNotification(req.body, { cfg }).catch((err) => console.error("[mercadolibre] aviso:", err.message));
 }
 
+// ─── Vincular por SKU de una vez (permiso Productos) ────────────────────────
+async function linkBySkuPlan(req, res) {
+  try {
+    res.json(await mlBulkLink.plan());
+  } catch (err) {
+    console.error("[mercadolibre] vincular por SKU:", err);
+    res.status(500).json({ error: "No se pudo comparar los SKU" });
+  }
+}
+async function linkBySkuApply(req, res) {
+  try {
+    const r = await mlBulkLink.apply(req.body?.poolIds, actorOf(req.user));
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+    res.json(r);
+  } catch (err) {
+    console.error("[mercadolibre] vincular por SKU:", err);
+    res.status(500).json({ error: "No se pudo vincular" });
+  }
+}
+
 // ─── Ventas de Mercado Libre (permiso Órdenes) ──────────────────────────────
 async function listSales(req, res) {
   try {
@@ -311,6 +332,7 @@ async function saleLabel(req, res) {
 }
 
 module.exports = {
+  linkBySkuPlan, linkBySkuApply,
   listSales, getSale, refreshSales, saleLabel, salesSummary,
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,

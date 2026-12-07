@@ -29,6 +29,10 @@ router.post("/pools/:id/deactivate", authMiddleware, adminMiddleware, requireAny
 router.post("/pools/:id/resolve",    authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.resolvePool);
 router.post("/pools/:id/check",      authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.checkPool);
 
+// Vincular de una vez las publicaciones que coinciden por SKU (primero la lista para revisar)
+router.get("/link-by-sku",           authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.linkBySkuPlan);
+router.post("/link-by-sku",          authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.linkBySkuApply);
+
 // Ventas de Mercado Libre en Órdenes (solo lectura; permiso Órdenes)
 router.get("/sales",                 authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.listSales);
 router.get("/sales/summary",         authMiddleware, adminMiddleware, requireAnyPermission("finanzas", "metricas"), ml.salesSummary);

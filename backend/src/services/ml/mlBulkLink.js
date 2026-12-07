@@ -1,0 +1,85 @@
+// Vincular de una vez las publicaciones de Mercado Libre que coinciden por SKU con un producto de la web
+// (07/12/2026, pedido del dueño). Sin vínculo una venta de Mercado Libre no tiene costo, ni entra en la
+// ganancia, ni comparte stock; y vincular de a una las 136 activas es mucho.
+//
+// plan() NO toca nada: arma la lista para que el admin la revise. apply() vincula solo las que el admin dejó
+// tildadas y que siguen siendo una coincidencia clara. Vincular no comparte stock: eso es "Activar", aparte.
+//
+// Coincidencia clara = la publicación tiene UN solo SKU, ese SKU es de UN solo producto o variante de la web
+// que todavía no está vinculado, y no hay otra publicación sin vincular con ese mismo SKU. Todo lo demás va a
+// "dudosas" con su motivo, para vincular a mano.
+const prisma = require("../../lib/prisma");
+const mlPools = require("./mlPools");
+const { linkableUnits, normSku } = require("./mlListings");
+
+const keyOf = (u) => `${u.productId}:${u.variantId ?? ""}`;
+
+async function plan() {
+  const [pools, listings, units] = await Promise.all([
+    prisma.mlPool.findMany({}),
+    prisma.mlListing.findMany({ where: { status: { in: ["active", "paused"] } } }),
+    linkableUnits(),
+  ]);
+  const linked = new Set(pools.filter((p) => p.productId).map((p) => keyOf(p)));
+  const unitsBySku = new Map();
+  for (const u of units) {
+    const sku = normSku(u.sku);
+    if (!sku) continue;
+    if (!unitsBySku.has(sku)) unitsBySku.set(sku, []);
+    unitsBySku.get(sku).push(u);
+  }
+  const byPool = new Map();
+  for (const l of listings) {
+    if (!l.poolId) continue;
+    if (!byPool.has(l.poolId)) byPool.set(l.poolId, []);
+    byPool.get(l.poolId).push(l);
+  }
+  // Publicaciones sin vincular, con su SKU (si tienen uno solo)
+  const open = [];
+  for (const p of pools) {
+    const ls = byPool.get(p.id);
+    if (p.productId || !ls) continue;
+    const skus = [...new Set(ls.map((l) => normSku(l.sku)).filter(Boolean))];
+    const main = ls.find((l) => l.status === "active") || ls[0];
+    open.push({ pool: p, skus, listing: { itemId: main.itemId, title: main.title, sku: main.sku, thumbnail: main.thumbnail, price: main.price ?? null, quantity: main.quantity ?? null, status: main.status, permalink: main.permalink, count: ls.length } });
+  }
+  const poolsBySku = new Map();
+  for (const o of open) if (o.skus.length === 1) poolsBySku.set(o.skus[0], (poolsBySku.get(o.skus[0]) || 0) + 1);
+
+  const out = { matches: [], ambiguous: [], unmatched: 0, noSku: 0 };
+  for (const o of open) {
+    const doubt = (reason) => out.ambiguous.push({ poolId: o.pool.id, listing: o.listing, reason });
+    if (!o.skus.length) { out.noSku++; continue; }
+    if (o.skus.length > 1) { doubt("La publicación tiene variantes con SKU distintos: se vinculan de a una."); continue; }
+    const found = unitsBySku.get(o.skus[0]) || [];
+    if (!found.length) { out.unmatched++; continue; }
+    if (found.length > 1) { doubt(`Ese SKU está en ${found.length} productos o variantes de la web.`); continue; }
+    if (linked.has(keyOf(found[0]))) { doubt("El producto de la web con ese SKU ya está vinculado con otra publicación."); continue; }
+    if (poolsBySku.get(o.skus[0]) > 1) { doubt("Hay más de una publicación sin vincular con ese SKU."); continue; }
+    const u = found[0];
+    out.matches.push({ poolId: o.pool.id, listing: o.listing, unit: { productId: u.productId, variantId: u.variantId, name: u.name, sku: u.sku, qty: u.qty, stockUnlimited: u.stockUnlimited, image: u.image || null, slug: u.slug || null } });
+  }
+  const byTitle = (a, b) => (a.listing.title || "").localeCompare(b.listing.title || "", "es");
+  out.matches.sort(byTitle);
+  out.ambiguous.sort(byTitle);
+  return out;
+}
+
+/** Vincula las publicaciones pedidas que siguen siendo una coincidencia clara. poolIds: las que tildó el admin. */
+async function apply(poolIds, actor) {
+  const wanted = new Set((Array.isArray(poolIds) ? poolIds : []).map((x) => parseInt(x, 10)).filter((n) => Number.isInteger(n) && n > 0));
+  if (!wanted.size) return { ok: false, error: "No elegiste ninguna publicación", status: 400 };
+  const fresh = await plan(); // se vuelve a calcular: la lista que vio el admin puede haber cambiado
+  const byId = new Map(fresh.matches.map((m) => [m.poolId, m]));
+  const result = { ok: true, linked: 0, failed: [] };
+  for (const id of wanted) {
+    const m = byId.get(id);
+    if (!m) { result.failed.push({ poolId: id, error: "Ya no es una coincidencia clara (cambió desde que abriste la lista)" }); continue; }
+    const r = await mlPools.linkPool(id, { productId: m.unit.productId, variantId: m.unit.variantId }, actor);
+    if (r.ok) result.linked++;
+    else result.failed.push({ poolId: id, title: m.listing.title, error: r.error });
+  }
+  return result;
+}
+
+module.exports = { plan, apply };
