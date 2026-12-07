@@ -103,8 +103,8 @@ export default function AdminDashboard() {
       .finally(() => setLoading(false));
 
     // Mercado Libre, aparte (07/12/2026): lo que dejaron las ventas vinculadas con un producto de la web con
-    // costo. Va por separado de los pedidos de la tienda y NO se suma a los totales. Si falla, se avisa en su
-    // renglón (no rompe el resto del Dashboard ni se muestra como 0).
+    // costo. Se pide aparte de los pedidos de la tienda y se SUMA a la ganancia bruta (ver mlProfit). Si falla,
+    // se avisa en su renglón y no se suma (no rompe el resto del Dashboard).
     const mlPeriod = (dateFrom, dateTo) => mlApi.salesSummary({ dateFrom, dateTo }).then((r) => r.data).catch(() => ({ failed: true }));
     Promise.all([mlPeriod(curFrom, curTo), mlPeriod(prevFrom, prevTo), mlPeriod(yearFrom, yearTo)])
       .then(([cur, prev, year]) => setMl({ cur, prev, year }));
@@ -116,15 +116,15 @@ export default function AdminDashboard() {
     if (!m) return null;
     const soft = dark ? "text-emerald-100" : "text-slate-500";
     const strong = dark ? "text-white" : "text-slate-800";
-    if (m.failed) return <div className={`text-xs ${dark ? "text-amber-200" : "text-red-600"}`}>Mercado Libre: no se pudo calcular.</div>;
+    if (m.failed) return <div className={`text-xs ${dark ? "text-amber-200" : "text-red-600"}`}>Mercado Libre: no se pudo calcular (la ganancia de arriba no lo incluye).</div>;
     if (!m.counted && !m.skipped) return null;
     return (
       <div className={`pt-2 mt-1 border-t ${dark ? "border-white/20" : "border-slate-200"} space-y-1`}>
         <div className={`flex justify-between gap-2 ${dark ? "text-xs" : "text-sm"} ${soft}`}>
-          <span>Mercado Libre (aparte) · {m.counted} venta{m.counted === 1 ? "" : "s"}</span>
-          <span className={`font-semibold ${strong}`}>{formatMoney(m.profit, "ARS")}</span>
+          <span>Mercado Libre · {m.counted} venta{m.counted === 1 ? "" : "s"}</span>
+          <span className={`font-semibold ${strong}`}>+{formatMoney(m.profit, "ARS")}</span>
         </div>
-        {m.counted > 0 && <div className={`text-[11px] ${soft}`}>Te dejó {formatMoney(m.net, "ARS")} − costo {formatMoney(m.cost, "ARS")}. No está sumado arriba.</div>}
+        {m.counted > 0 && <div className={`text-[11px] ${soft}`}>Te dejó {formatMoney(m.net, "ARS")} − costo {formatMoney(m.cost, "ARS")}. Ya está sumado en la ganancia bruta.</div>}
         {m.skipped > 0 && (
           <Link to="/admin/ordenes" className={`block text-[11px] font-semibold underline ${dark ? "text-amber-200" : "text-amber-700"}`}>
             {m.skipped} venta{m.skipped === 1 ? "" : "s"} de Mercado Libre sin contar ({formatMoney(m.skippedNet, "ARS")}): falta vincular algún producto o cargarle el costo.
@@ -141,13 +141,18 @@ export default function AdminDashboard() {
     });
 
   // Calcula las 4 métricas financieras a partir de stats + lista de gastos
-  const calcMetrics = (s, g) => {
+  // La ganancia de Mercado Libre de un período (0 si no hay o no se pudo calcular). Desde el 07/12/2026 se SUMA
+  // a la ganancia bruta (pedido del dueño: "sumalo al número grande"); Ventas y Costo siguen siendo los de la
+  // tienda, y Mercado Libre va en su renglón.
+  const mlProfit = (m) => (m && !m.failed ? Number(m.profit) || 0 : 0);
+  const calcMetrics = (s, g, m = null) => {
     if (!s) return null;
     const gastosNeg = g.filter((x) => x.type === "NEGOCIO").reduce((a, x) => a + x.amount, 0);
     const gastosPer = g.filter((x) => x.type === "PERSONAL").reduce((a, x) => a + x.amount, 0);
-    const local     = s.totalProfit - gastosNeg;
+    const bruta     = s.totalProfit + mlProfit(m);
+    const local     = bruta - gastosNeg;
     const total     = local - gastosPer;
-    return { ventas: s.totalRevenue, costo: s.totalCost, bruta: s.totalProfit, gastosNeg, gastosPer, local, total };
+    return { ventas: s.totalRevenue, costo: s.totalCost, bruta, gastosNeg, gastosPer, local, total };
   };
 
   // Nombre del mes anterior en español
@@ -198,7 +203,8 @@ export default function AdminDashboard() {
           {canSeeFinances && stats && (() => {
             const gastosNegocio  = gastos.filter((g) => g.type === "NEGOCIO").reduce((s, g) => s + g.amount, 0);
             const gastosPersonal = gastos.filter((g) => g.type === "PERSONAL").reduce((s, g) => s + g.amount, 0);
-            const gananciaLocal  = stats.totalProfit - gastosNegocio;
+            const brutaMes       = stats.totalProfit + mlProfit(ml?.cur); // tienda + Mercado Libre
+            const gananciaLocal  = brutaMes - gastosNegocio;
             const totalGanancia  = gananciaLocal - gastosPersonal;
             return (
               // md:grid-cols-3 en lugar de sm:grid-cols-3 — evita que las 3 cards se pongan en fila en pantallas angostas
@@ -212,7 +218,7 @@ export default function AdminDashboard() {
                     <span className="text-xs font-bold bg-white/25 text-white px-3 py-1 rounded-full">Este mes</span>
                   </div>
                   {/* FitText: en vez de truncar con "...", achicamos el tamaño hasta que entre */}
-                  <FitText max={30} min={16} className="font-extrabold">{formatPrice(stats.totalProfit)}</FitText>
+                  <FitText max={30} min={16} className="font-extrabold">{formatPrice(brutaMes)}</FitText>
                   <div className="mt-4 pt-3 border-t border-white/20 flex flex-col gap-1">
                     <div className="flex justify-between text-xs text-emerald-100">
                       <span>Ventas</span>
@@ -237,7 +243,7 @@ export default function AdminDashboard() {
                   <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">Ganancia del local</p>
                   <div className="flex items-center justify-between text-sm gap-2">
                     <span className="text-slate-600 shrink-0">Ganancia bruta</span>
-                    <FitText max={14} min={10} className="font-semibold text-slate-800 text-right flex-1">{formatPrice(stats.totalProfit)}</FitText>
+                    <FitText max={14} min={10} className="font-semibold text-slate-800 text-right flex-1">{formatPrice(brutaMes)}</FitText>
                   </div>
                   <div className="flex items-center justify-between text-sm gap-2">
                     <span className="text-slate-600 shrink-0">🏢 Gastos negocio</span>
@@ -287,8 +293,8 @@ export default function AdminDashboard() {
 
           {/* ── Mes anterior + Acumulado anual ───────────────────────── */}
           {canSeeFinances && (() => {
-            const prev = calcMetrics(statsPrev, gastosPrev);
-            const year = calcMetrics(statsYear, gastosYear);
+            const prev = calcMetrics(statsPrev, gastosPrev, ml?.prev);
+            const year = calcMetrics(statsYear, gastosYear, ml?.year);
             if (!prev || !year) return null;
 
             const Row = ({ label, value, red }) => (
