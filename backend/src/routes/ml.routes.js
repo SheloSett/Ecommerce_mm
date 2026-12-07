@@ -29,6 +29,12 @@ router.post("/pools/:id/deactivate", authMiddleware, adminMiddleware, requireAny
 router.post("/pools/:id/resolve",    authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.resolvePool);
 router.post("/pools/:id/check",      authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.checkPool);
 
+// Ventas de Mercado Libre en Órdenes (solo lectura; permiso Órdenes)
+router.get("/sales",                 authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.listSales);
+router.post("/sales/refresh",        authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.refreshSales);
+router.get("/sales/:orderId",        authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.getSale);
+router.get("/sales/:orderId/label",  authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.saleLabel);
+
 // En la página y no en Mercado Libre (los vínculos se hacen con /pools/:id/link)
 router.get("/missing",                       authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.listMissing);
 router.get("/missing/:productId",              authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.missingOne);

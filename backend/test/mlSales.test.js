@@ -1,0 +1,157 @@
+// Ventas de Mercado Libre en el panel (07/12/2026): lo que se guarda de cada venta, lo que queda, y que una
+// falla nunca se guarde como "sin envío" o "sin facturación". Base y Mercado Libre simulados.
+// Correr con: npm test
+const { test, describe, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("path");
+const crypto = require("crypto");
+
+process.env.SECRETS_KEY = crypto.randomBytes(32).toString("base64");
+
+const root = path.join(__dirname, "..");
+const stub = (resolved, exportsObj) => { require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports: exportsObj }; };
+const { makeFakePrisma } = require("./helpers/fakeMlDb");
+const { FakeMl } = require("./helpers/fakeMl");
+
+let db;
+let clock;
+const fake = makeFakePrisma(() => db, () => clock.now());
+stub(require.resolve("@prisma/client", { paths: [root] }), { PrismaClient: function FakePrismaClient() { return fake; } });
+stub(require.resolve("../src/services/errorAlerts.service"), { reportError: () => {} });
+
+const { seal } = require("../src/utils/secretBox");
+const mlSales = require("../src/services/ml/mlSales");
+
+const T0 = Date.parse("2026-12-07T15:00:00Z");
+const cfg = { enabled: true, expectedUserId: "123456789", tokenSource: "propia", webhookToken: "w".repeat(32) };
+let ml;
+const ctx = () => ({ cfg, fetchImpl: ml.fetch, now: () => clock.now(), sleep: null });
+
+const order = (extra = {}) => ({
+  id: 2000001111222333, status: "paid", date_created: "2026-12-06T14:00:00.000-03:00", date_closed: "2026-12-06T14:00:05.000-03:00",
+  last_updated: "2026-12-06T14:10:00.000-03:00", currency_id: "ARS", total_amount: 59998, paid_amount: 64998, pack_id: null,
+  buyer: { id: 55667788, nickname: "COMPRADOR1", first_name: "Ana", last_name: "Pérez" },
+  order_items: [{ item: { id: "MLA2340672061", title: "Tapa Trasera", seller_sku: "HT-44", variation_id: null, variation_attributes: [] }, quantity: 2, unit_price: 29999, sale_fee: 8119.84 }],
+  payments: [{ id: 9911, status: "approved", payment_method_id: "visa", payment_type: "credit_card", installments: 3, transaction_amount: 59998, total_paid_amount: 64998, shipping_cost: 5000, date_approved: "2026-12-06T14:00:05.000-03:00" }],
+  shipping: { id: 44556677889 },
+  ...extra,
+});
+
+function reset(mode = "OBSERVAR") {
+  clock = { t: T0, now() { return new Date(this.t); } };
+  db = { mlAccount: [], mlPool: [], mlListing: [], mlCycle: [], mlSale: [], product: [], productVariant: [], movements: [] };
+  ml = new FakeMl({ userId: cfg.expectedUserId });
+  const { access, refresh } = ml.issueTokens();
+  db.mlAccount.push({ id: 1, mlUserId: cfg.expectedUserId, status: "CONECTADA", mode, pauseLevel: 0,
+    accessToken: seal("ml.access_token", access), refreshToken: seal("ml.refresh_token", refresh), tokenExpiresAt: new Date(T0 + 5 * 3600 * 1000) });
+  ml.orders = [order()];
+  ml.shipments = new Map([["44556677889", { id: 44556677889, status: "ready_to_ship", substatus: "ready_to_print", logistic_type: "xd_drop_off", mode: "me2", tracking_number: "TRK1",
+    receiver_address: { address_line: "Av. Siempre Viva 742", city: { name: "Caballito" }, state: { name: "Capital Federal" }, zip_code: "1405", receiver_name: "Ana Pérez", receiver_phone: "1155550000", comment: "Timbre 2" } }]]);
+  ml.shipmentCosts = new Map([["44556677889", { senders: [{ cost: 3200 }], receiver: { cost: 5000 } }]]);
+  ml.billing = new Map([["2000001111222333", { buyer: { billing_info: { name: "Ana", last_name: "Pérez", identification: { type: "DNI", number: "30111222" },
+    taxes: { taxpayer_type: { description: "Consumidor Final" } }, address: { street_name: "Av. Siempre Viva", street_number: "742", city_name: "CABA", state: { name: "Capital Federal" }, zip_code: "1405" } } } }]]);
+}
+
+describe("ventas de Mercado Libre", () => {
+  beforeEach(() => reset());
+
+  test("trae la venta con el comprador, los productos, el pago, el envío, la facturación y lo que queda", async () => {
+    const r = await mlSales.sync(ctx());
+    assert.deepEqual(r, { ok: true, saved: 1 });
+    const s = (await mlSales.list({})).sales[0];
+    assert.equal(s.orderId, "2000001111222333");
+    assert.equal(s.buyerName, "Ana Pérez");
+    assert.deepEqual([s.total, s.paid, s.saleFee, s.shippingCost], [59998, 64998, 16239.68, 3200]);
+    assert.equal(s.net, 40558.32, "59998 − 16239,68 de comisión − 3200 de envío");
+    assert.equal(s.netPending, false);
+    assert.deepEqual([s.items[0].sku, s.items[0].quantity, s.items[0].unitPrice], ["HT-44", 2, 29999]);
+    assert.deepEqual([s.shipping.status, s.shipping.logisticType, s.shipping.receiver, s.shipping.tracking], ["ready_to_ship", "xd_drop_off", "Ana Pérez", "TRK1"]);
+    assert.match(s.shipping.address, /Av\. Siempre Viva 742 · Caballito, Capital Federal · CP 1405/);
+    assert.deepEqual([s.billing.docType, s.billing.docNumber, s.billing.taxType], ["DNI", "30111222", "Consumidor Final"]);
+    assert.equal(s.payments[0].installments, 3);
+    assert.ok(s.detailsAt);
+  });
+
+  test("no toca el stock ni crea pedidos de la tienda", async () => {
+    db.product.push({ id: 7, name: "TAPA", sku: "HT-44", stock: 8, cost: 5000 });
+    await mlSales.sync(ctx());
+    assert.equal(db.product[0].stock, 8);
+    assert.equal(db.movements.length, 0);
+  });
+
+  test("si la publicación está vinculada, cada línea trae su producto de la web con el costo", async () => {
+    db.product.push({ id: 7, name: "TAPA TRASERA", sku: "HT-44", stock: 8, cost: 5000, currency: "ARS", images: ["https://x/1.jpg"] });
+    db.mlPool.push({ id: 3, key: "UP:MLAU1", productId: 7, variantId: null, active: true, status: "OK" });
+    db.mlListing.push({ id: 1, itemId: "MLA2340672061", variationId: "", poolId: 3, title: "Tapa", status: "active" });
+    await mlSales.sync(ctx());
+    const s = await mlSales.get("2000001111222333");
+    assert.deepEqual([s.items[0].product.id, s.items[0].product.cost], [7, 5000]);
+  });
+
+  test("si falla el envío o la facturación, no queda como 'sin envío': queda pendiente con el motivo y se reintenta", async () => {
+    ml.salesFail = { shipment: 500 };
+    await mlSales.sync(ctx());
+    let s = await mlSales.get("2000001111222333");
+    assert.equal(s.detailsAt, null);
+    assert.match(s.detailsError, /envío/);
+    assert.equal(s.shippingCost, null);
+    assert.equal(s.netPending, true, "lo que queda todavía no se sabe");
+    ml.salesFail = null;
+    await mlSales.sync(ctx());
+    s = await mlSales.get("2000001111222333");
+    assert.equal(s.shippingCost, 3200);
+    assert.equal(s.detailsError, null);
+  });
+
+  test("si no se pueden consultar las ventas, lo dice (y no borra las que había)", async () => {
+    await mlSales.sync(ctx());
+    ml.salesFail = { orders: 500 };
+    const r = await mlSales.sync(ctx());
+    assert.equal(r.ok, false);
+    assert.match(mlSales.status().error, /No se pudieron consultar las ventas/);
+    assert.equal(db.mlSale.length, 1);
+  });
+
+  test("una venta cancelada después se actualiza y no deja nada", async () => {
+    await mlSales.sync(ctx());
+    ml.orders = [order({ status: "cancelled", last_updated: "2026-12-07T10:00:00.000-03:00" })];
+    await mlSales.sync(ctx());
+    const s = await mlSales.get("2000001111222333");
+    assert.deepEqual([s.status, s.net], ["cancelled", 0]);
+    assert.equal(db.mlSale.length, 1);
+  });
+
+  test("en modo Apagado no consulta nada", async () => {
+    reset("APAGADO");
+    const before = ml.calls.length;
+    const r = await mlSales.sync(ctx());
+    assert.equal(r.ok, false);
+    assert.match(r.error, /Apagado/);
+    assert.equal(ml.calls.length, before);
+    assert.equal(await mlSales.tick(ctx()), null);
+  });
+
+  test("entrega en mano (sin envío): el envío a tu cargo es 0", async () => {
+    ml.orders = [order({ shipping: { id: null } })];
+    await mlSales.sync(ctx());
+    const s = await mlSales.get("2000001111222333");
+    assert.equal(s.shippingCost, 0);
+    assert.equal(s.net, 43758.32);
+    assert.equal((await mlSales.label("2000001111222333", ctx())).status, 400);
+  });
+
+  test("se buscan por comprador o por número, y por fechas", async () => {
+    await mlSales.sync(ctx());
+    assert.equal((await mlSales.list({ search: "pérez" })).sales.length, 1);
+    assert.equal((await mlSales.list({ search: "111222" })).sales.length, 1);
+    assert.equal((await mlSales.list({ search: "otro" })).sales.length, 0);
+    assert.equal((await mlSales.list({ to: "2026-12-01T00:00:00Z" })).sales.length, 0);
+    assert.equal((await mlSales.list({ from: "2026-12-01T00:00:00Z" })).sales.length, 1);
+  });
+
+  test("facturación en formato de lista (additional_info)", () => {
+    const b = mlSales.billingFromInfo({ billing_info: { doc_type: "CUIT", doc_number: "30712345678", additional_info: [{ type: "BUSINESS_NAME", value: "ACME SA" }, { type: "TAXPAYER_TYPE_ID", value: "IVA Responsable Inscripto" }, { type: "STREET_NAME", value: "Rivadavia" }, { type: "STREET_NUMBER", value: "100" }] } });
+    assert.deepEqual([b.name, b.docType, b.docNumber, b.taxType, b.address], ["ACME SA", "CUIT", "30712345678", "IVA Responsable Inscripto", "Rivadavia 100"]);
+    assert.equal(mlSales.billingFromInfo({}), null);
+  });
+});

@@ -20,6 +20,10 @@ import { sortOrderItems, loadOrderItemSort, itemSupplier } from "../../utils/ord
 import { useCartPromosState } from "../../hooks/useCartPromos";
 // 01/12/2026: un pedido que falla se avisa con Reintentar en vez de verse como "no hay"
 import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
+// Ventas de Mercado Libre intercaladas en Todos los pedidos (07/12/2026)
+import { MlSaleRow, MlSalesBar, MlSaleModal } from "../../components/admin/MlSales";
+import { saleMatches, saleRange, mergeRows } from "../../utils/mlSales";
+import { mlApi } from "../../services/api";
 import { cartPromoSummary } from "../../utils/cartPromo";
 // Datos del pedido en la hoja de impresión: escapados (el cliente escribe nombre, teléfono y nota)
 import { escapeHtml as esc } from "../../utils/escapeHtml";
@@ -866,6 +870,54 @@ export default function AdminOrders() {
   useEffect(() => {
     fetchOrders();
   }, [page, filterStatus, filterSearch, filterSort, filterType, isCotizaciones]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Ventas de Mercado Libre (07/12/2026) ──
+  // Se piden las del mismo tramo de fechas que la página de pedidos que se está viendo y se intercalan por
+  // fecha, resaltadas. Solo en Todos los pedidos. Si fallan, se avisa arriba de la tabla (los pedidos de la
+  // tienda se siguen viendo): nunca se muestran como "no hay".
+  const [mlSales, setMlSales] = useState([]);
+  const [mlInfo, setMlInfo] = useState(null);
+  const [mlError, setMlError] = useState("");
+  const [mlBusy, setMlBusy] = useState(false);
+  const [mlOpen, setMlOpen] = useState(null); // número de la venta abierta
+  const mlSeq = useRef(0);
+  const mlEdges = useRef({ key: "", byPage: {} }); // fecha del último pedido de cada página ya vista
+  const fetchMlSales = () => {
+    const seq = ++mlSeq.current;
+    if (isCotizaciones || loading || ordersError) { setMlSales([]); return; }
+    const key = `${filterStatus}|${filterSearch}|${filterSort}|${filterType}`;
+    if (mlEdges.current.key !== key) mlEdges.current = { key, byPage: {} };
+    const totalPages = pagination?.totalPages || 1;
+    const range = saleRange(orders, { page, totalPages, sort: filterSort, prevEdge: mlEdges.current.byPage[page - 1] || null });
+    if (orders.length) mlEdges.current.byPage[page] = orders[orders.length - 1].createdAt;
+    mlApi.sales({ ...range, search: filterSearch || undefined, limit: 200 })
+      .then((res) => {
+        if (seq !== mlSeq.current) return;
+        const list = res.data.sales || [];
+        setMlSales(list.filter((s) => saleMatches(s, { status: filterStatus, customerType: filterType })));
+        setMlInfo({ total: res.data.total, sync: res.data.sync, more: list.length >= 200 });
+        setMlError("");
+      })
+      .catch((err) => {
+        if (seq !== mlSeq.current) return;
+        setMlSales([]);
+        setMlError(err?.response?.data?.error || "no se pudieron cargar");
+      });
+  };
+  useEffect(() => { fetchMlSales(); }, [orders, pagination, loading, ordersError, isCotizaciones]); // eslint-disable-line react-hooks/exhaustive-deps
+  const refreshMlSales = async () => {
+    setMlBusy(true);
+    try {
+      const r = await mlApi.refreshSales();
+      toast.success(r.data.saved ? `Mercado Libre: ${r.data.saved} venta${r.data.saved === 1 ? "" : "s"} revisada${r.data.saved === 1 ? "" : "s"}` : "Mercado Libre: no hay ventas nuevas");
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "No se pudieron traer las ventas de Mercado Libre", { duration: 8000 });
+    } finally {
+      setMlBusy(false);
+      fetchMlSales();
+    }
+  };
+  const orderRows = isCotizaciones ? orders.map((order) => ({ order })) : mergeRows(orders, mlSales, filterSort);
 
   // En la vista de cotizaciones necesitamos proveedores (select por ítem) y el catálogo
   // (buscador de "agregar producto"). Se cargan una sola vez al entrar a esa vista.
@@ -2492,6 +2544,11 @@ ${pagesHtml}
           </div>
         )}
 
+        {!isCotizaciones && (mlError || mlInfo) && (
+          <MlSalesBar info={mlInfo} error={mlError} busy={mlBusy} onRefresh={refreshMlSales} onRetry={fetchMlSales} />
+        )}
+        {mlOpen && <MlSaleModal orderId={mlOpen} onClose={() => setMlOpen(null)} />}
+
         {/* Tabla */}
         {/* Wrapper relativo (sin overflow) para poder anclar las flechas laterales con sticky */}
         <div className="relative">
@@ -2536,14 +2593,17 @@ ${pagesHtml}
                       <LoadErrorRetry message="No se pudieron cargar los pedidos" detail="No es que no haya: el servidor no respondió." onRetry={fetchOrders} />
                     </td>
                   </tr>
-                ) : orders.length === 0 ? (
+                ) : orderRows.length === 0 ? (
                   <tr>
                     <td colSpan={10} className="px-6 py-12 text-center text-slate-400">
                       No hay órdenes con este filtro.
                     </td>
                   </tr>
                 ) : (
-                  orders.map((order) => {
+                  orderRows.map((row) => {
+                    // Venta de Mercado Libre: su propia fila, resaltada (no es un pedido de la tienda)
+                    if (row.sale) return <MlSaleRow key={`ml-${row.sale.orderId}`} sale={row.sale} onOpen={() => setMlOpen(row.sale.orderId)} />;
+                    const order = row.order;
                     const status = STATUS_CONFIG[order.status];
                     const isChecked = checkedIds.includes(order.id);
                     // NUEVO se muestra para cualquier pedido "vigente" no visto: PENDING (sin pagar),

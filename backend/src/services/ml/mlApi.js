@@ -84,11 +84,12 @@ async function readCapped(res) {
  * Una llamada. path empieza con "/" y ya viene armado con identificadores validados.
  * @returns {Promise<{ok:true,status:number,data:any,headers:any}|{ok:false,kind:string,status:number,message:string,retryAfterMs?:number|null,data?:any}>}
  */
-async function call({ method = "GET", path, token, json, form, multipart, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS }) {
+async function call({ method = "GET", path, token, json, form, multipart, extraHeaders, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS }) {
   if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) {
     return { ok: false, kind: "rejected", status: 0, message: "Dirección inválida" };
   }
-  const headers = { Accept: "application/json" };
+  // extraHeaders: fijos del código (versión del formato que pide cada recurso), nunca de un aviso.
+  const headers = { Accept: "application/json", ...(extraHeaders || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
   let body = multipart;
   if (json !== undefined) {
@@ -249,6 +250,55 @@ function setDescription(token, itemId, text, opts = {}) {
 }
 
 // Token: canje del código de autorización o renovación. Formulario, como pide Mercado Libre.
+// ─── Ventas (solo lectura) ──────────────────────────────────────────────────
+// Ventas de la cuenta cambiadas desde `from` (ISO), la más reciente primero, de a 50.
+function searchOrders(token, userId, { from, offset = 0 } = {}, opts = {}) {
+  if (!isId("user", userId)) return Promise.resolve(bad("Usuario inválido"));
+  const q = new URLSearchParams({ seller: userId, sort: "date_desc", limit: "50", offset: String(Math.max(0, parseInt(offset, 10) || 0)) });
+  if (from) q.set("order.date_last_updated.from", new Date(from).toISOString());
+  return call({ path: `/orders/search?${q}`, token, ...opts });
+}
+function getOrder(token, orderId, opts = {}) {
+  if (!isId("order", String(orderId))) return Promise.resolve(bad("Venta inválida"));
+  return call({ path: `/orders/${orderId}`, token, ...opts });
+}
+// Datos de facturación del comprador (documento, condición frente al IVA, domicilio).
+function getBillingInfo(token, orderId, opts = {}) {
+  if (!isId("order", String(orderId))) return Promise.resolve(bad("Venta inválida"));
+  return call({ path: `/orders/${orderId}/billing_info`, token, extraHeaders: { "x-version": "2" }, ...opts });
+}
+function getShipment(token, shipmentId, opts = {}) {
+  if (!isId("order", String(shipmentId))) return Promise.resolve(bad("Envío inválido"));
+  return call({ path: `/shipments/${shipmentId}`, token, ...opts });
+}
+// Lo que paga cada parte por el envío (senders: el vendedor).
+function getShipmentCosts(token, shipmentId, opts = {}) {
+  if (!isId("order", String(shipmentId))) return Promise.resolve(bad("Envío inválido"));
+  return call({ path: `/shipments/${shipmentId}/costs`, token, ...opts });
+}
+// La etiqueta del envío en PDF. Devuelve { ok, buffer } o { ok:false, kind, status, message }.
+async function getShipmentLabel(token, shipmentId, { fetchImpl = globalThis.fetch } = {}) {
+  if (!isId("order", String(shipmentId))) return bad("Envío inválido");
+  let res;
+  try {
+    res = await fetchImpl(`${API_BASE}/shipment_labels?shipment_ids=${shipmentId}&response_type=pdf`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/pdf" }, redirect: "error", signal: AbortSignal.timeout(20000),
+    });
+  } catch {
+    return { ok: false, kind: "transient", status: 0, message: "No se pudo conectar con Mercado Libre" };
+  }
+  if (!res.ok) {
+    let data = null;
+    try { data = JSON.parse(await res.text()); } catch { /* sin detalle */ }
+    return { ok: false, kind: classify(res.status), status: res.status, message: reasonOf(data, `Mercado Libre respondió ${res.status}`) };
+  }
+  const buffer = Buffer.from(await res.arrayBuffer());
+  if (buffer.length > 5 * 1024 * 1024 || buffer.subarray(0, 4).toString("latin1") !== "%PDF") {
+    return { ok: false, kind: "bad_response", status: res.status, message: "Mercado Libre no devolvió una etiqueta en PDF" };
+  }
+  return { ok: true, status: res.status, buffer };
+}
+
 function oauthToken(form, opts = {}) {
   return call({ method: "POST", path: "/oauth/token", form, ...opts });
 }
@@ -266,4 +316,5 @@ module.exports = {
   API_BASE, AUTH_URL, PATTERNS, isId, classify, reasonOf,
   call, getMe, getItem, searchItemIds, putItemQuantity, oauthToken, authorizationUrl,
   domainDiscovery, getCategory, getCategoryAttributes, listingPrices, searchBySku, validateItem, createItem, setDescription, getDescription, getTrends,
+  searchOrders, getOrder, getBillingInfo, getShipment, getShipmentCosts, getShipmentLabel,
 };

@@ -1047,6 +1047,40 @@ model MlListing {
   @@map("ml_listings")
 }
 
+// Ventas de Mercado Libre traídas al panel (07/12/2026, pedido del dueño: "todas las ventas que entren a la
+// web también"). Tabla propia a propósito: NO son pedidos de la tienda (model Order), así no tocan el stock
+// (lo mueve el motor de stock compartido), ni el Dashboard, Caja, las órdenes de compra o los mails. Se
+// muestran intercaladas en Órdenes → Todos los pedidos. Ver services/ml/mlSales.js.
+model MlSale {
+  id            Int       @id @default(autoincrement())
+  orderId       String    @unique // número de la venta en Mercado Libre
+  packId        String? // carrito: varias ventas del mismo comprador con un solo envío
+  status        String // paid | cancelled | ... (el de Mercado Libre)
+  dateCreated   DateTime
+  dateClosed    DateTime?
+  lastUpdated   DateTime?
+  buyerId       String?
+  buyerNickname String?
+  buyerName     String?
+  currency      String    @default("ARS")
+  total         Float // lo que valen los productos (total_amount)
+  paid          Float     @default(0) // lo que pagó el comprador (con envío e intereses si los hubo)
+  saleFee       Float     @default(0) // comisión de Mercado Libre por la venta
+  shippingCost  Float? // envío a cargo del vendedor (null = todavía no se pudo consultar)
+  shippingId    String?
+  items         Json // [{ itemId, variationId, title, sku, variation, quantity, unitPrice, saleFee }]
+  payments      Json? // [{ id, status, method, type, installments, amount, paid, shipping, approvedAt }]
+  shipping      Json? // { status, substatus, logisticType, mode, tracking, receiver, phone, address, comment }
+  billing       Json? // { name, docType, docNumber, taxType, address }
+  detailsAt     DateTime? // cuándo se trajeron bien el envío y la facturación
+  detailsError  String? // por qué no se pudieron traer (se reintenta)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([dateCreated])
+  @@map("ml_sales")
+}
+
 // Bitácora del motor: cada lectura que cambió algo, cada escritura y cada decisión, con los números. En
 // modo OBSERVAR guarda lo que habría hecho. Se limpia sola a los 90 días (ver mlWorker.js).
 model MlCycle {

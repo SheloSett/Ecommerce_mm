@@ -27,6 +27,12 @@ const TABLES = {
     defaults: () => ({ variationId: "" }),
     unique: { itemId_variationId: ["itemId", "variationId"] },
   },
+  // Ventas de Mercado Libre en el panel (07/12/2026)
+  mlSale: {
+    fields: ["id", "orderId", "packId", "status", "dateCreated", "dateClosed", "lastUpdated", "buyerId", "buyerNickname", "buyerName", "currency", "total", "paid",
+      "saleFee", "shippingCost", "shippingId", "items", "payments", "shipping", "billing", "detailsAt", "detailsError", "createdAt", "updatedAt"],
+    defaults: () => ({ currency: "ARS", paid: 0, saleFee: 0 }),
+  },
   mlCycle: {
     fields: ["id", "poolId", "kind", "readQty", "readSold", "webBefore", "webAfter", "delta", "writeQty", "storedQty", "result", "detail", "createdAt"],
     defaults: () => ({}),
@@ -83,6 +89,7 @@ function matches(row, where, spec) {
       else if (op === "notIn") { if (x.some((y) => eq(value, y))) return false; }
       else if (op === "not") { if (x === null ? value == null : eq(value, x)) return false; }
       else if (op === "equals") { if (!eq(fold(value), fold(x))) return false; }
+      else if (op === "contains") { if (typeof value !== "string" || !fold(value).includes(fold(x))) return false; }
       else if (op === "startsWith") { if (typeof value !== "string" || !fold(value).startsWith(fold(x))) return false; }
       else if (op === "lt") { if (value == null || cmp(value, x) >= 0) return false; }
       else if (op === "lte") { if (value == null || cmp(value, x) > 0) return false; }

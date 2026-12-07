@@ -17,6 +17,7 @@ const mlMissing = require("../services/ml/mlMissing");
 const mlToWeb = require("../services/ml/mlToWeb"); // En Mercado Libre y no en la página (01/12/2026)
 const mlMatchAi = require("../services/ml/mlMatchAi");
 const mlPublish = require("../services/ml/mlPublish");
+const mlSales = require("../services/ml/mlSales"); // ventas de Mercado Libre en el panel (07/12/2026)
 
 const MODES = new Set(["APAGADO", "OBSERVAR", "ACTIVO"]);
 
@@ -225,6 +226,8 @@ async function handleNotification(body, { cfg = mlConfig(), now = new Date(), ct
     where = { userProductId: m[1] };
   } else if (topic !== "orders_v2") {
     return { ignored: "tópico" };
+  } else {
+    mlSales.noteOrder(); // hubo una venta o cambió: traerlas en la próxima vuelta (menos de un minuto)
   }
 
   if (now.getTime() - lastWebhookNoted > 60 * 1000) {
@@ -255,7 +258,47 @@ function webhook(req, res) {
   return handleNotification(req.body, { cfg }).catch((err) => console.error("[mercadolibre] aviso:", err.message));
 }
 
+// ─── Ventas de Mercado Libre (permiso Órdenes) ──────────────────────────────
+async function listSales(req, res) {
+  try {
+    res.json(await mlSales.list({ from: req.query.from, to: req.query.to, search: req.query.search, limit: req.query.limit }));
+  } catch (err) {
+    console.error("[mercadolibre] ventas:", err);
+    res.status(500).json({ error: "No se pudieron leer las ventas de Mercado Libre" });
+  }
+}
+async function getSale(req, res) {
+  try {
+    const sale = await mlSales.get(req.params.orderId);
+    if (!sale) return res.status(404).json({ error: "No existe esa venta" });
+    res.json({ sale });
+  } catch (err) {
+    console.error("[mercadolibre] venta:", err);
+    res.status(500).json({ error: "No se pudo leer la venta" });
+  }
+}
+async function refreshSales(req, res) {
+  const days = Math.min(90, Math.max(0, parseInt(req.body?.days, 10) || 0)) || null;
+  const r = await mlSales.sync({}, { days });
+  if (!r.ok) return res.status(409).json({ error: r.error });
+  res.json(r);
+}
+async function saleLabel(req, res) {
+  try {
+    const r = await mlSales.label(req.params.orderId);
+    if (!r.ok) return res.status(r.status || 502).json({ error: r.error });
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename="etiqueta-ml-${String(req.params.orderId).replace(/D/g, "")}.pdf"`);
+    res.setHeader("Cache-Control", "no-store");
+    res.send(r.buffer);
+  } catch (err) {
+    console.error("[mercadolibre] etiqueta:", err);
+    res.status(500).json({ error: "No se pudo traer la etiqueta" });
+  }
+}
+
 module.exports = {
+  listSales, getSale, refreshSales, saleLabel,
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,
   listMissing, missingOne, webDraft, mlImage, skipProduct, dismissMatch, startAiSearch,

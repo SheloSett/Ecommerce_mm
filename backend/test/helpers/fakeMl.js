@@ -144,6 +144,26 @@ class FakeMl {
       return response(200, { results: ids.slice(offset, offset + 100), paging: { total: ids.length, offset, limit: 100 } });
     }
 
+    // Ventas (solo lectura): ml.orders = [venta], ml.shipments: id -> envío, ml.shipmentCosts: id -> costos,
+    // ml.billing: orderId -> facturación; ml.salesFail = { orders|shipment|billing: status } para simular fallas.
+    if (method === "GET" && u.pathname === "/orders/search") {
+      if (this.salesFail?.orders) return response(this.salesFail.orders, { message: "falla" });
+      const from = u.searchParams.get("order.date_last_updated.from");
+      const all = (this.orders || []).filter((o) => !from || new Date(o.last_updated || o.date_created) >= new Date(from));
+      const offset = parseInt(u.searchParams.get("offset") || "0", 10);
+      return response(200, { results: all.slice(offset, offset + 50), paging: { total: all.length, offset, limit: 50 } });
+    }
+    if (method === "GET" && (m = u.pathname.match(/^\/shipments\/(\d+)(\/costs)?$/))) {
+      if (this.salesFail?.shipment) return response(this.salesFail.shipment, { message: "falla" });
+      const hit = (m[2] ? this.shipmentCosts : this.shipments)?.get(m[1]);
+      return hit ? response(200, hit) : response(404, { message: "shipment not found" });
+    }
+    if (method === "GET" && (m = u.pathname.match(/^\/orders\/(\d+)\/billing_info$/))) {
+      if (this.salesFail?.billing) return response(this.salesFail.billing, { message: "falla" });
+      const hit = this.billing?.get(m[1]);
+      return hit ? response(200, hit) : response(404, { message: "billing not found" });
+    }
+
     const pub = this.publishing(method, u, body);
     if (pub) return pub;
 

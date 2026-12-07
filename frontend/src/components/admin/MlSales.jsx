@@ -1,0 +1,198 @@
+﻿import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import toast from "react-hot-toast";
+import { mlApi } from "../../services/api";
+import { saleStatus, shippingText, paymentText, buyerText, saleMoney } from "../../utils/mlSales";
+import { formatPrice } from "../../utils/formatPrice";
+import LoadErrorRetry from "./LoadErrorRetry";
+
+// Ventas de Mercado Libre adentro de Órdenes → Todos los pedidos (07/12/2026). Pedido del dueño: verlas junto
+// con los pedidos de la tienda, resaltadas, con los datos del cliente, de facturación, lo que pagó y lo que
+// deja. Solo se muestran: no son pedidos de la tienda (no se aprueban, modifican ni borran desde acá).
+
+const TONE = {
+  green: "bg-green-100 text-green-800", red: "bg-red-100 text-red-700", amber: "bg-amber-100 text-amber-800", slate: "bg-slate-100 text-slate-600",
+};
+const when = (iso) => (iso ? new Date(iso).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
+const errorText = (err, fallback) => err?.response?.data?.error || fallback;
+
+/** Fila de la tabla de pedidos (11 columnas, las mismas que una orden). */
+export function MlSaleRow({ sale, onOpen }) {
+  const st = saleStatus(sale.status);
+  const units = (sale.items || []).reduce((s, it) => s + it.quantity, 0);
+  return (
+    <tr onClick={onOpen} className="border-b border-yellow-100 bg-yellow-50/70 hover:bg-yellow-100/70 cursor-pointer transition-colors">
+      <td className="px-4 py-3 text-center" title="Venta de Mercado Libre">🤝</td>
+      <td className="px-4 py-3 font-mono text-xs font-semibold text-yellow-800 whitespace-nowrap" title={`Venta ${sale.orderId} de Mercado Libre`}>ML …{sale.orderId.slice(-6)}</td>
+      <td className="px-4 py-3">
+        <div className="font-medium text-slate-800">{buyerText(sale)}</div>
+        <div className="text-xs text-slate-500 truncate max-w-[16rem]">{units} u. · {(sale.items || [])[0]?.title}{(sale.items || []).length > 1 ? ` (+${sale.items.length - 1})` : ""}</div>
+      </td>
+      <td className="px-4 py-3 hidden lg:table-cell text-xs text-slate-500">Minorista</td>
+      <td className="px-4 py-3 hidden lg:table-cell"><span className="px-2 py-0.5 rounded-full bg-yellow-200 text-yellow-900 text-xs font-semibold whitespace-nowrap">🤝 Mercado Libre</span></td>
+      <td className="px-4 py-3 hidden sm:table-cell text-xs text-slate-600">{paymentText(sale)}</td>
+      <td className="px-4 py-3 hidden lg:table-cell text-xs text-slate-600">{shippingText(sale)}</td>
+      <td className="px-4 py-3 whitespace-nowrap">
+        <div className="font-semibold text-slate-800">{formatPrice(sale.total)}</div>
+        {sale.status !== "cancelled" && <div className="text-[11px] text-slate-500">{sale.netPending ? "te queda: calculando…" : `te queda ${formatPrice(sale.net)}`}</div>}
+      </td>
+      <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${TONE[st.tone]}`}>{st.text}</span></td>
+      <td className="px-4 py-3 hidden sm:table-cell text-xs text-slate-500 whitespace-nowrap">{when(sale.dateCreated)}</td>
+      <td className="px-4 py-3 text-right">
+        <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} className="px-3 py-1.5 rounded-lg border border-yellow-400 text-xs font-semibold text-yellow-900 hover:bg-yellow-100">Ver</button>
+      </td>
+    </tr>
+  );
+}
+
+/** Renglón arriba de la tabla: cuántas ventas de ML hay, cuándo se trajeron y el botón para actualizar. */
+export function MlSalesBar({ info, error, busy, onRefresh, onRetry }) {
+  if (error) return <LoadErrorRetry compact message={`Ventas de Mercado Libre: ${error}`} onRetry={onRetry} className="mb-3" />;
+  if (!info) return null;
+  const sync = info.sync || {};
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-yellow-200 bg-yellow-50 px-3 py-2 text-xs text-yellow-900">
+      <span><b>🤝 Mercado Libre:</b> {info.total} venta{info.total === 1 ? "" : "s"} traída{info.total === 1 ? "" : "s"}, intercaladas por fecha.</span>
+      {sync.at && sync.ok && <span className="text-yellow-800/80">Actualizado {when(sync.at)}.</span>}
+      {sync.ok === false && <span className="font-semibold text-red-700">No se pudieron traer las últimas: {sync.error}</span>}
+      {info.more && <span className="font-semibold">En este tramo hay más de las que se muestran: usá el buscador.</span>}
+      <button type="button" onClick={onRefresh} disabled={busy} className="ml-auto px-3 py-1 rounded-lg bg-yellow-400 hover:bg-yellow-500 text-slate-900 font-semibold disabled:opacity-50">{busy ? "Trayendo…" : "Actualizar"}</button>
+    </div>
+  );
+}
+
+function Row({ label, children, strong }) {
+  return <div className={`flex justify-between gap-4 text-sm ${strong ? "font-bold text-slate-900" : "text-slate-700"}`}><span>{label}</span><span className="text-right">{children}</span></div>;
+}
+
+/** El detalle de una venta. */
+export function MlSaleModal({ orderId, onClose }) {
+  const [sale, setSale] = useState(null);
+  const [error, setError] = useState("");
+  const [printing, setPrinting] = useState(false);
+  const load = () => {
+    setError("");
+    mlApi.sale(orderId).then((r) => setSale(r.data.sale)).catch((err) => setError(errorText(err, "No se pudo cargar la venta")));
+  };
+  useEffect(() => { load(); }, [orderId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const printLabel = async () => {
+    setPrinting(true);
+    try {
+      const r = await mlApi.saleLabel(orderId);
+      const url = URL.createObjectURL(new Blob([r.data], { type: "application/pdf" }));
+      const w = window.open(url, "_blank");
+      if (!w) toast.error("El navegador bloqueó la ventana de la etiqueta: permití las ventanas emergentes.");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      // El error viene como archivo (se pidió un PDF): leerle el texto
+      let text = "No se pudo traer la etiqueta";
+      try { text = JSON.parse(await err.response.data.text()).error || text; } catch { /* sin detalle */ }
+      toast.error(text, { duration: 8000 });
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const st = sale ? saleStatus(sale.status) : null;
+  const money = sale ? saleMoney(sale) : null;
+  const ship = sale?.shipping;
+  const bill = sale?.billing;
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center p-3 overflow-y-auto" onClick={onClose}>
+      <div className="w-full max-w-3xl bg-white rounded-2xl shadow-xl my-6" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-100 bg-yellow-50 rounded-t-2xl">
+          <div>
+            <h3 className="font-bold text-slate-800">🤝 Venta de Mercado Libre {orderId}</h3>
+            {sale && <p className="text-xs text-slate-500">{when(sale.dateCreated)}{sale.packId ? ` · carrito ${sale.packId}` : ""}</p>}
+          </div>
+          <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700 text-xl" title="Cerrar">✕</button>
+        </div>
+        <div className="p-5 space-y-4">
+          {error && <LoadErrorRetry message={error} onRetry={load} />}
+          {!sale && !error && <p className="text-sm text-slate-500">Cargando…</p>}
+          {sale && (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${TONE[st.tone]}`}>{st.text}</span>
+                <span className="text-xs text-slate-500">{paymentText(sale)} · {shippingText(sale)}</span>
+                <a href={`https://www.mercadolibre.com.ar/ventas/${sale.orderId}/detalle`} target="_blank" rel="noopener noreferrer" className="ml-auto text-xs text-blue-600 underline">Abrir en Mercado Libre</a>
+              </div>
+              {sale.detailsError && <p className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-xs text-amber-900">Todavía no se pudieron traer el envío o la facturación ({sale.detailsError}). Se vuelve a intentar solo en unos minutos.</p>}
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-slate-200 p-3 space-y-1">
+                  <h4 className="text-xs font-bold uppercase text-slate-500">Comprador</h4>
+                  <div className="text-sm font-semibold text-slate-800">{buyerText(sale)}</div>
+                  {sale.buyerNickname && <div className="text-xs text-slate-500">Usuario: {sale.buyerNickname}</div>}
+                  {ship?.phone && <div className="text-xs text-slate-600">Tel.: {ship.phone}</div>}
+                  <p className="text-[11px] text-slate-400">Mercado Libre no entrega el email del comprador.</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 p-3 space-y-1">
+                  <h4 className="text-xs font-bold uppercase text-slate-500">Datos para la factura</h4>
+                  {bill ? (
+                    <>
+                      <div className="text-sm font-semibold text-slate-800">{bill.name || "—"}</div>
+                      <div className="text-xs text-slate-600">{[bill.docType, bill.docNumber].filter(Boolean).join(" ") || "Sin documento"}</div>
+                      {bill.taxType && <div className="text-xs text-slate-600">{bill.taxType}</div>}
+                      {bill.address && <div className="text-xs text-slate-600">{bill.address}</div>}
+                    </>
+                  ) : <div className="text-xs text-slate-500">{sale.detailsAt ? "Mercado Libre no informó datos de facturación para esta venta." : "Todavía no se trajeron."}</div>}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 p-3 space-y-2">
+                <h4 className="text-xs font-bold uppercase text-slate-500">Productos</h4>
+                {(sale.items || []).map((it, i) => (
+                  <div key={i} className="flex gap-3 items-start border-b border-slate-100 last:border-0 pb-2 last:pb-0">
+                    {it.product?.image ? <img src={it.product.image} alt="" className="w-12 h-12 rounded-lg object-cover border border-slate-100" /> : <div className="w-12 h-12 rounded-lg bg-slate-100" />}
+                    <div className="flex-1 min-w-0 text-sm">
+                      <div className="font-medium text-slate-800">{it.title}</div>
+                      <div className="text-xs text-slate-500">{[it.variation, it.sku ? `SKU ${it.sku}` : null, it.itemId].filter(Boolean).join(" · ")}</div>
+                      {it.product
+                        ? <div className="text-xs text-emerald-700">En la web: <Link to={`/admin/productos?search=${encodeURIComponent(it.product.sku || it.product.name)}`} className="underline">{it.product.name}</Link>{it.product.variant ? ` (${it.product.variant})` : ""}{it.product.cost != null ? ` · costo ${formatPrice(it.product.cost, it.product.currency)}` : " · sin costo cargado"}</div>
+                        : <div className="text-xs text-amber-700">Sin vincular con un producto de la web (no se sabe el costo).</div>}
+                    </div>
+                    <div className="text-right text-sm whitespace-nowrap"><div>{it.quantity} × {formatPrice(it.unitPrice)}</div><div className="font-semibold">{formatPrice(it.quantity * it.unitPrice)}</div></div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-slate-200 p-3 space-y-1">
+                  <h4 className="text-xs font-bold uppercase text-slate-500">La plata</h4>
+                  <Row label="Pagó el comprador">{formatPrice(sale.paid || sale.total)}</Row>
+                  <Row label="Productos">{formatPrice(sale.total)}</Row>
+                  <Row label="Comisión de Mercado Libre">− {formatPrice(sale.saleFee)}</Row>
+                  <Row label="Envío a tu cargo">{sale.shippingCost == null ? "calculando…" : `− ${formatPrice(sale.shippingCost)}`}</Row>
+                  <div className="border-t border-slate-200 pt-1"><Row label="Te queda" strong>{money.net == null ? "calculando…" : formatPrice(money.net)}</Row></div>
+                  <p className="text-[11px] text-slate-400">Antes de las retenciones de impuestos, que Mercado Libre descuenta aparte.</p>
+                  {money.cost != null && <Row label="Costo (hoy, en la web)">− {formatPrice(money.cost)}</Row>}
+                  {money.profit != null && <Row label="Ganancia estimada" strong><span className={money.profit < 0 ? "text-red-600" : "text-emerald-700"}>{formatPrice(money.profit)}</span></Row>}
+                  {money.missing && sale.status !== "cancelled" && <p className="text-[11px] text-amber-700">{money.missing}</p>}
+                </div>
+                <div className="rounded-xl border border-slate-200 p-3 space-y-1">
+                  <h4 className="text-xs font-bold uppercase text-slate-500">Entrega</h4>
+                  {!sale.shippingId ? <div className="text-sm text-slate-600">Sin envío de Mercado Libre: se entrega en mano o se acuerda con el comprador.</div> : ship ? (
+                    <>
+                      <div className="text-sm font-semibold text-slate-800">{shippingText(sale)}</div>
+                      {ship.receiver && <div className="text-xs text-slate-600">Recibe: {ship.receiver}</div>}
+                      {ship.address && <div className="text-xs text-slate-600">{ship.address}</div>}
+                      {ship.comment && <div className="text-xs text-slate-500">Nota: {ship.comment}</div>}
+                      {ship.tracking && <div className="text-xs text-slate-600">Seguimiento: {ship.tracking}{ship.trackingMethod ? ` (${ship.trackingMethod})` : ""}</div>}
+                    </>
+                  ) : <div className="text-xs text-slate-500">Todavía no se trajo el envío.</div>}
+                  {sale.shippingId && (
+                    <button type="button" onClick={printLabel} disabled={printing} className="mt-2 px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-semibold disabled:opacity-50">
+                      {printing ? "Trayendo la etiqueta…" : "🖨 Imprimir etiqueta de Mercado Libre"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -154,6 +154,11 @@ export const mlApi = {
   webDraft:     (poolId) => api.get(`/ml/pools/${poolId}/web-draft`, { timeout: 30000 }),
   imageBlob:    (url) => api.get("/ml/image", { params: { url }, responseType: "blob", timeout: 30000 }),
   missingAi:    () => api.post("/ml/missing/ai"),
+  // Ventas de Mercado Libre en Órdenes (07/12/2026)
+  sales:        (params) => api.get("/ml/sales", { params, timeout: 30000 }),
+  sale:         (orderId) => api.get(`/ml/sales/${orderId}`),
+  refreshSales: (days) => api.post("/ml/sales/refresh", days ? { days } : {}, { timeout: 120000 }),
+  saleLabel:    (orderId) => api.get(`/ml/sales/${orderId}/label`, { responseType: "blob", timeout: 40000 }),
   skipProduct:  (productId, skip) => api.post(`/ml/missing/${productId}/skip`, { skip }),
   dismissMatch: (productId, poolId) => api.post(`/ml/missing/${productId}/dismiss`, { poolId }),
   // Publicar en Mercado Libre: el borrador lo arma la IA (puede tardar más de un minuto)

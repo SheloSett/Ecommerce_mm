@@ -296,6 +296,8 @@ function startCronJobs() {
   const mlWorker = require("./ml/mlWorker");
   cron.schedule("* * * * *", () => {
     mlWorker.tick().catch((err) => console.error("[CRON] Error en Mercado Libre:", err.message));
+    // Ventas de Mercado Libre en el panel: cada 10 minutos o apenas llega un aviso (services/ml/mlSales.js)
+    require("./ml/mlSales").tick().catch((err) => console.error("[CRON] Error en las ventas de Mercado Libre:", err.message));
   });
   cron.schedule("30 7 * * *", async () => {
     try {

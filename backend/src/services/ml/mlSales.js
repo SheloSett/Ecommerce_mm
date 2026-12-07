@@ -1,0 +1,303 @@
+// Ventas de Mercado Libre en el panel (07/12/2026). Pedido del dueño: ver en la tienda todas las ventas de
+// Mercado Libre, con los datos del cliente, de facturación, lo que pagó y lo que deja.
+//
+// Solo LEE de Mercado Libre y guarda en ml_sales (tabla propia: no son pedidos de la tienda). No toca el
+// stock: eso es del motor de stock compartido (mlSync), que ya baja la web cuando una publicación vinculada
+// y activa se vende. Tampoco toca el Dashboard ni Caja.
+//
+// Cuándo se traen: cada 10 minutos (tick, desde el cron de cada minuto), apenas llega un aviso de venta
+// (noteOrder) y con el botón "Actualizar" del panel. Con Mercado Libre en Apagado no se consulta nada.
+const prisma = require("../../lib/prisma");
+const api = require("./mlApi");
+const mlPublish = require("./mlPublish");
+const { makeCtx, brake } = require("./mlSync");
+
+const FIRST_DAYS = 30;            // la primera vez: los últimos 30 días
+const OVERLAP_MS = 60 * 60 * 1000; // después: desde el último cambio visto menos 1 hora
+const EVERY_MS = 10 * 60 * 1000;
+const MAX_PAGES = 20;             // 1000 ventas por pasada
+const MAX_DETAILS = 60;           // envíos y facturación por pasada (el resto queda para la siguiente)
+
+const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const round = (n) => Math.round(n * 100) / 100;
+const str = (v, max = 200) => (v == null || v === "" ? null : String(v).slice(0, max));
+const date = (v) => { const d = v ? new Date(v) : null; return d && !Number.isNaN(d.getTime()) ? d : null; };
+
+// ── De lo que manda Mercado Libre a lo que se guarda (funciones puras, con tests) ──
+
+/** La venta (GET /orders/:id o un resultado de /orders/search) → columnas de ml_sales. null si no sirve. */
+function saleFromOrder(o) {
+  if (!o || typeof o !== "object" || !api.isId("order", String(o.id ?? ""))) return null;
+  const created = date(o.date_created);
+  if (!created) return null;
+  const items = (Array.isArray(o.order_items) ? o.order_items : []).map((it) => {
+    const attrs = Array.isArray(it?.item?.variation_attributes) ? it.item.variation_attributes : [];
+    return {
+      itemId: str(it?.item?.id, 20),
+      variationId: it?.item?.variation_id != null ? String(it.item.variation_id) : null,
+      title: str(it?.item?.title, 200) || "Producto",
+      sku: str(it?.item?.seller_sku ?? it?.item?.seller_custom_field, 60),
+      variation: attrs.map((a) => `${a?.name}: ${a?.value_name}`).filter((x) => !x.includes("undefined")).join(" / ").slice(0, 200) || null,
+      quantity: Math.max(0, parseInt(it?.quantity, 10) || 0),
+      unitPrice: num(it?.unit_price),
+      saleFee: num(it?.sale_fee), // por unidad
+    };
+  });
+  const payments = (Array.isArray(o.payments) ? o.payments : []).map((p) => ({
+    id: p?.id != null ? String(p.id) : null,
+    status: str(p?.status, 40),
+    method: str(p?.payment_method_id, 40),
+    type: str(p?.payment_type, 40),
+    installments: parseInt(p?.installments, 10) || null,
+    amount: num(p?.transaction_amount),
+    paid: num(p?.total_paid_amount),
+    shipping: num(p?.shipping_cost),
+    approvedAt: date(p?.date_approved)?.toISOString() || null,
+  }));
+  const buyerName = [o.buyer?.first_name, o.buyer?.last_name].filter(Boolean).join(" ").trim();
+  return {
+    orderId: String(o.id),
+    packId: o.pack_id != null ? String(o.pack_id) : null,
+    status: str(o.status, 40) || "desconocido",
+    dateCreated: created,
+    dateClosed: date(o.date_closed),
+    lastUpdated: date(o.last_updated || o.date_last_updated),
+    buyerId: o.buyer?.id != null ? String(o.buyer.id) : null,
+    buyerNickname: str(o.buyer?.nickname, 80),
+    buyerName: str(buyerName, 120),
+    currency: str(o.currency_id, 5) || "ARS",
+    total: num(o.total_amount),
+    paid: num(o.paid_amount),
+    saleFee: round(items.reduce((s, it) => s + it.saleFee * it.quantity, 0)),
+    shippingId: o.shipping?.id != null ? String(o.shipping.id) : null,
+    items,
+    payments,
+  };
+}
+
+/** El envío, en el formato viejo (receiver_address) o el nuevo (destination). */
+function shippingFromShipment(s) {
+  if (!s || typeof s !== "object") return null;
+  const a = s.receiver_address || s.destination?.shipping_address || {};
+  const line = a.address_line || [a.street_name, a.street_number].filter(Boolean).join(" ");
+  const place = [a.neighborhood?.name, a.city?.name, a.state?.name].filter(Boolean).join(", ");
+  return {
+    status: str(s.status, 40),
+    substatus: str(s.substatus, 60),
+    logisticType: str(s.logistic_type || s.logistic?.type, 40),
+    mode: str(s.mode || s.logistic?.mode, 20),
+    tracking: str(s.tracking_number, 60),
+    trackingMethod: str(s.tracking_method || s.shipping_option?.name, 80),
+    receiver: str(a.receiver_name || s.destination?.receiver_name, 120),
+    phone: str(a.receiver_phone || s.destination?.receiver_phone, 40),
+    address: str([line, place, a.zip_code ? `CP ${a.zip_code}` : null].filter(Boolean).join(" · "), 300),
+    comment: str(a.comment, 300),
+  };
+}
+
+/** Lo que paga el vendedor por el envío (GET /shipments/:id/costs). */
+function sellerShippingCost(costs) {
+  const senders = Array.isArray(costs?.senders) ? costs.senders : [];
+  return round(senders.reduce((s, x) => s + num(x?.cost), 0));
+}
+
+/** Datos de facturación (GET /orders/:id/billing_info, x-version 2), en los dos formatos que devuelve. */
+function billingFromInfo(raw) {
+  const b = raw?.buyer?.billing_info || raw?.billing_info;
+  if (!b || typeof b !== "object") return null;
+  // Formato de lista: additional_info: [{ type: "DOC_NUMBER", value }]
+  const extra = Object.fromEntries((Array.isArray(b.additional_info) ? b.additional_info : []).map((x) => [x?.type, x?.value]));
+  const a = b.address || {};
+  const name = [b.name || extra.FIRST_NAME, b.last_name || extra.LAST_NAME].filter(Boolean).join(" ").trim() || extra.BUSINESS_NAME;
+  const address = a.street_name
+    ? [[a.street_name, a.street_number].filter(Boolean).join(" "), a.comment, a.city_name, a.state?.name, a.zip_code ? `CP ${a.zip_code}` : null].filter(Boolean).join(" · ")
+    : [[extra.STREET_NAME, extra.STREET_NUMBER].filter(Boolean).join(" "), extra.COMMENT, extra.CITY_NAME, extra.STATE_NAME, extra.ZIP_CODE ? `CP ${extra.ZIP_CODE}` : null].filter(Boolean).join(" · ");
+  const out = {
+    name: str(name, 160),
+    docType: str(b.identification?.type || b.doc_type || extra.DOC_TYPE, 20),
+    docNumber: str(b.identification?.number || b.doc_number || extra.DOC_NUMBER, 30),
+    taxType: str(b.taxes?.taxpayer_type?.description || extra.TAXPAYER_TYPE_ID, 80),
+    address: str(address, 300),
+  };
+  return Object.values(out).some(Boolean) ? out : null;
+}
+
+/** Lo que queda de una venta, antes de las retenciones de impuestos (que Mercado Libre informa aparte). */
+function netOf(sale) {
+  if (sale.status === "cancelled") return 0;
+  return round(num(sale.total) - num(sale.saleFee) - num(sale.shippingCost));
+}
+
+// ── Traer ──
+
+let state = { at: null, ok: null, error: null, saved: 0, running: false };
+let wanted = true; // hay que traer apenas se pueda (arranque, o llegó un aviso de venta)
+const status = () => ({ at: state.at, ok: state.ok, error: state.error, saved: state.saved, running: state.running });
+
+async function details(token, sale, ctx) {
+  const opts = { fetchImpl: ctx.fetchImpl };
+  const out = { detailsAt: ctx.now(), detailsError: null };
+  const problems = [];
+  let limited = null;
+  const note = (r, what) => { problems.push(`${what}: ${r.message}`); if (r.kind === "rate_limit") limited = r; };
+  if (sale.shippingId) {
+    const s = await api.getShipment(token, sale.shippingId, opts);
+    if (s.ok) out.shipping = shippingFromShipment(s.data);
+    else if (s.kind !== "not_found") note(s, "envío");
+    const c = await api.getShipmentCosts(token, sale.shippingId, opts);
+    if (c.ok) out.shippingCost = sellerShippingCost(c.data);
+    else if (c.kind !== "not_found") note(c, "costo del envío");
+  } else {
+    out.shippingCost = 0; // se entrega en mano: no hay envío que pagar
+  }
+  const b = await api.getBillingInfo(token, sale.orderId, opts);
+  if (b.ok) out.billing = billingFromInfo(b.data);
+  else if (b.kind !== "not_found") note(b, "facturación");
+  if (problems.length) { out.detailsAt = null; out.detailsError = problems.join(" | ").slice(0, 300); }
+  return { data: out, limited };
+}
+
+/** Trae las ventas nuevas o cambiadas. Devuelve { ok, saved } o { ok: false, error }. No lanza. */
+async function sync(rawCtx = {}, { days = null } = {}) {
+  if (state.running) return { ok: false, error: "Ya se están trayendo las ventas" };
+  const ctx = makeCtx(rawCtx);
+  state.running = true;
+  wanted = false;
+  let saved = 0;
+  try {
+    const s = await mlPublish.session(ctx);
+    if (!s.ok) throw new Error(s.error);
+    const newest = await prisma.mlSale.findFirst({ orderBy: { lastUpdated: "desc" }, where: { lastUpdated: { not: null } } });
+    const from = days || !newest
+      ? new Date(ctx.now().getTime() - (days || FIRST_DAYS) * 86400000)
+      : new Date(newest.lastUpdated.getTime() - OVERLAP_MS);
+
+    const pending = [];
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const r = await api.searchOrders(s.token, s.account.mlUserId, { from, offset: page * 50 }, { fetchImpl: ctx.fetchImpl });
+      if (!r.ok) {
+        if (r.kind === "rate_limit") await brake(ctx, r.retryAfterMs);
+        throw new Error(`No se pudieron consultar las ventas: ${r.message}`);
+      }
+      const results = Array.isArray(r.data?.results) ? r.data.results : [];
+      for (const o of results) {
+        const sale = saleFromOrder(o);
+        if (!sale) continue;
+        const before = await prisma.mlSale.findUnique({ where: { orderId: sale.orderId } });
+        await prisma.mlSale.upsert({ where: { orderId: sale.orderId }, create: sale, update: sale });
+        saved++;
+        // El envío y la facturación: si nunca se trajeron bien, o si la venta cambió desde entonces.
+        const changed = !before || !before.detailsAt || (sale.lastUpdated && before.lastUpdated && sale.lastUpdated > before.lastUpdated) || before.status !== sale.status;
+        if (changed) pending.push(sale);
+      }
+      const total = num(r.data?.paging?.total);
+      if (!results.length || (page + 1) * 50 >= total) break;
+      await ctx.sleep?.(200);
+    }
+    // Las que quedaron sin detalle de pasadas anteriores también cuentan.
+    const stale = await prisma.mlSale.findMany({ where: { detailsAt: null, orderId: { notIn: pending.map((p) => p.orderId) } }, orderBy: { dateCreated: "desc" }, take: MAX_DETAILS });
+    for (const sale of [...pending, ...stale].slice(0, MAX_DETAILS)) {
+      const d = await details(s.token, sale, ctx);
+      await prisma.mlSale.update({ where: { orderId: sale.orderId }, data: d.data });
+      if (d.limited) { await brake(ctx, d.limited.retryAfterMs); wanted = true; break; }
+      await ctx.sleep?.(150);
+    }
+    if (pending.length + stale.length > MAX_DETAILS) wanted = true; // quedó detalle por traer
+    state = { at: ctx.now(), ok: true, error: null, saved, running: false };
+    return { ok: true, saved };
+  } catch (err) {
+    state = { at: ctx.now(), ok: false, error: String(err?.message || err).slice(0, 300), saved, running: false };
+    return { ok: false, error: state.error };
+  }
+}
+
+/** Llegó un aviso de venta (orders_v2): traer en la próxima vuelta. */
+function noteOrder() { wanted = true; }
+
+/** Cada minuto desde el cron: trae si pasaron 10 minutos, o si hay un aviso pendiente (y pasó 1 minuto). */
+async function tick(rawCtx = {}) {
+  const ctx = makeCtx(rawCtx);
+  if (!ctx.cfg.enabled || state.running) return null;
+  const since = state.at ? ctx.now().getTime() - new Date(state.at).getTime() : Infinity;
+  if (since < 55 * 1000 || (!wanted && since < EVERY_MS)) return null;
+  const account = await prisma.mlAccount.findFirst({ select: { status: true, mode: true } });
+  if (account?.status !== "CONECTADA" || account.mode === "APAGADO") return null; // sin ruido en el estado
+  return sync(rawCtx);
+}
+
+// ── Mostrar ──
+
+// A cada línea, su producto de la web (por la publicación vinculada) con el costo de hoy.
+async function attachProducts(sales) {
+  const itemIds = [...new Set(sales.flatMap((s) => (Array.isArray(s.items) ? s.items : []).map((it) => it.itemId)).filter(Boolean))];
+  if (!itemIds.length) return sales;
+  const listings = await prisma.mlListing.findMany({ where: { itemId: { in: itemIds }, poolId: { not: null } } });
+  const pools = await prisma.mlPool.findMany({ where: { id: { in: [...new Set(listings.map((l) => l.poolId))] }, productId: { not: null } } });
+  const poolById = new Map(pools.map((p) => [p.id, p]));
+  const products = await prisma.product.findMany({
+    where: { id: { in: [...new Set(pools.map((p) => p.productId))] } },
+    select: { id: true, name: true, sku: true, images: true, cost: true, currency: true, variants: { select: { id: true, sku: true, cost: true, combination: true } } },
+  });
+  const productById = new Map(products.map((p) => [p.id, p]));
+  const find = (it) => {
+    const l = listings.find((x) => x.itemId === it.itemId && x.variationId === (it.variationId || "")) || listings.find((x) => x.itemId === it.itemId);
+    const pool = l ? poolById.get(l.poolId) : null;
+    const p = pool ? productById.get(pool.productId) : null;
+    if (!p) return null;
+    const v = pool.variantId ? (p.variants || []).find((x) => x.id === pool.variantId) : null;
+    return {
+      id: p.id, name: p.name, sku: v?.sku || p.sku, variantId: v?.id || null,
+      variant: v && Array.isArray(v.combination) ? v.combination.map((c) => c?.value).filter(Boolean).join(" / ") : null,
+      image: Array.isArray(p.images) ? p.images[0] || null : null,
+      cost: v?.cost ?? p.cost ?? null, currency: p.currency || "ARS",
+    };
+  };
+  return sales.map((s) => ({ ...s, items: (Array.isArray(s.items) ? s.items : []).map((it) => ({ ...it, product: find(it) })) }));
+}
+
+const withNet = (s) => ({ ...s, net: netOf(s), netPending: s.shippingCost == null && s.status !== "cancelled" });
+
+/** Las ventas entre dos fechas (para intercalarlas en Órdenes), la más nueva primero. */
+async function list({ from, to, search, limit } = {}) {
+  const where = {};
+  const f = date(from); const t = date(to);
+  if (f || t) where.dateCreated = { ...(f ? { gt: f } : {}), ...(t ? { lte: t } : {}) };
+  const text = String(search || "").trim().slice(0, 80);
+  if (text) {
+    where.OR = [
+      { buyerName: { contains: text, mode: "insensitive" } },
+      { buyerNickname: { contains: text, mode: "insensitive" } },
+      { orderId: { contains: text } },
+    ];
+  }
+  const take = Math.min(200, Math.max(1, parseInt(limit, 10) || 100));
+  const [rows, total] = await Promise.all([
+    prisma.mlSale.findMany({ where, orderBy: { dateCreated: "desc" }, take }),
+    prisma.mlSale.count(),
+  ]);
+  return { sales: (await attachProducts(rows)).map(withNet), total, sync: status() };
+}
+
+async function get(orderId) {
+  if (!api.isId("order", String(orderId || ""))) return null;
+  const row = await prisma.mlSale.findUnique({ where: { orderId: String(orderId) } });
+  return row ? withNet((await attachProducts([row]))[0]) : null;
+}
+
+/** La etiqueta del envío en PDF: { ok, buffer } o { ok: false, status, error }. */
+async function label(orderId, rawCtx = {}) {
+  const ctx = makeCtx(rawCtx);
+  const row = api.isId("order", String(orderId || "")) ? await prisma.mlSale.findUnique({ where: { orderId: String(orderId) } }) : null;
+  if (!row) return { ok: false, status: 404, error: "No existe esa venta" };
+  if (!row.shippingId) return { ok: false, status: 400, error: "Esta venta no tiene envío de Mercado Libre: se entrega en mano o lo acordás con el comprador." };
+  const s = await mlPublish.session(ctx);
+  if (!s.ok) return { ok: false, status: s.status || 400, error: s.error };
+  const r = await api.getShipmentLabel(s.token, row.shippingId, { fetchImpl: ctx.fetchImpl });
+  if (!r.ok) {
+    if (r.kind === "rate_limit") await brake(ctx, r.retryAfterMs);
+    return { ok: false, status: r.kind === "rejected" || r.kind === "not_found" || r.kind === "forbidden" ? 409 : 502, error: `Mercado Libre no entregó la etiqueta: ${r.message}` };
+  }
+  return { ok: true, buffer: r.buffer };
+}
+
+module.exports = { saleFromOrder, shippingFromShipment, sellerShippingCost, billingFromInfo, netOf, sync, tick, noteOrder, list, get, label, status };
