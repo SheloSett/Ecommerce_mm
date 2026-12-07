@@ -33,6 +33,10 @@ router.post("/pools/:id/check",      authMiddleware, adminMiddleware, requireAny
 router.get("/link-by-sku",           authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.linkBySkuPlan);
 router.post("/link-by-sku",          authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.linkBySkuApply);
 
+// Lo mismo por nombre parecido: propuestas para revisar de a pares
+router.get("/link-by-title",         authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.linkByTitlePlan);
+router.post("/link-by-title",        authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.linkByTitleApply);
+
 // Ventas de Mercado Libre en Órdenes (solo lectura; permiso Órdenes)
 router.get("/sales",                 authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.listSales);
 router.get("/sales/summary",         authMiddleware, adminMiddleware, requireAnyPermission("finanzas", "metricas"), ml.salesSummary);

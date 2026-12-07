@@ -6,6 +6,7 @@ import MlMissingTab from "../../components/admin/MlMissingTab";
 import MlCreateWebModal from "../../components/admin/MlCreateWebModal";
 import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import MlBulkLinkModal from "../../components/admin/MlBulkLinkModal";
+import MlTitleLinkModal from "../../components/admin/MlTitleLinkModal";
 import { mlApi, getImageUrl } from "../../services/api";
 import { poolStatus, numbersMatch, cycleKind, parseStockNumber, since, accountStatus } from "../../utils/mlTexts";
 import { movementDate } from "../../utils/stockMovements";
@@ -371,6 +372,10 @@ export default function AdminMercadoLibre() {
             className="px-4 py-2 rounded-xl border border-blue-300 text-blue-700 hover:bg-blue-50 text-sm font-semibold">
             Vincular las que coinciden por SKU
           </button>
+          <button type="button" onClick={() => setModal({ type: "byTitle" })}
+            className="px-4 py-2 rounded-xl border border-blue-300 text-blue-700 hover:bg-blue-50 text-sm font-semibold">
+            Vincular por nombre parecido
+          </button>
           <button type="button" onClick={refresh} disabled={status?.refreshing || status?.status !== "CONECTADA"}
             className="px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-slate-900 text-sm font-semibold disabled:opacity-50">
             {status?.refreshing ? "Trayendo…" : "Traer publicaciones"}
@@ -524,6 +529,7 @@ export default function AdminMercadoLibre() {
       {(modal?.type === "activate" || modal?.type === "resolve") && (
         <NumberModal pool={modal.pool} mode={modal.type} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />
       )}
+      {modal?.type === "byTitle" && <MlTitleLinkModal onClose={() => setModal(null)} onDone={load} />}
       {modal?.type === "bulk" && <MlBulkLinkModal onClose={() => setModal(null)} onDone={load} />}
       {modal?.type === "cycles" && <CyclesModal pool={modal.pool} onClose={() => setModal(null)} />}
     </AdminLayout>

@@ -279,6 +279,25 @@ async function linkBySkuApply(req, res) {
   }
 }
 
+async function linkByTitlePlan(req, res) {
+  try {
+    res.json(await mlBulkLink.planByTitle({ state: req.query.state === "all" ? "all" : "active" }));
+  } catch (err) {
+    console.error("[mercadolibre] vincular por nombre:", err);
+    res.status(500).json({ error: "No se pudo comparar los nombres" });
+  }
+}
+async function linkByTitleApply(req, res) {
+  try {
+    const r = await mlBulkLink.applyPairs(req.body?.pairs, actorOf(req.user));
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+    res.json(r);
+  } catch (err) {
+    console.error("[mercadolibre] vincular por nombre:", err);
+    res.status(500).json({ error: "No se pudo vincular" });
+  }
+}
+
 // ─── Ventas de Mercado Libre (permiso Órdenes) ──────────────────────────────
 async function listSales(req, res) {
   try {
@@ -332,7 +351,7 @@ async function saleLabel(req, res) {
 }
 
 module.exports = {
-  linkBySkuPlan, linkBySkuApply,
+  linkBySkuPlan, linkBySkuApply, linkByTitlePlan, linkByTitleApply,
   listSales, getSale, refreshSales, saleLabel, salesSummary,
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,

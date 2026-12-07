@@ -54,6 +54,31 @@ describe("vincular por SKU", () => {
     assert.match(p.ambiguous.find((a) => a.poolId === 4).reason, /ya está vinculado/);
   });
 
+  test("por nombre parecido: propone hasta 3 productos libres, el más parecido primero, y no toca nada", async () => {
+    db.product.push({ id: 20, name: "CARGADOR ORIGINAL DE ROKU CON ENTRADA USB", sku: "X1", stock: 4 }, { id: 21, name: "CARGADOR ROKU GENERICO", sku: "X2", stock: 1 }, { id: 22, name: "FUNDA DE SILICONA", sku: "X3", stock: 1 });
+    pool(1, "cargador roku", { listing: { title: "Cargador Fuente Original Para Roku 5v 1a" } });
+    pool(2, null, { listing: { title: "Mate Imperial De Calabaza" } });
+    pool(3, null, { listing: { title: "Cargador Roku Pausado", status: "paused" } });
+    const p = await bulk.planByTitle();
+    assert.deepEqual(p.pairs.map((x) => x.poolId), [1], "solo activas con algún parecido");
+    assert.equal(p.without, 1);
+    assert.deepEqual(p.pairs[0].options.map((o) => o.productId), [21, 20]);
+    assert.ok(p.pairs[0].options.every((o) => o.score >= 50));
+    assert.equal(db.mlPool.find((x) => x.id === 1).productId, null);
+    assert.equal((await bulk.planByTitle({ state: "all" })).pairs.length, 2);
+  });
+
+  test("por nombre: vincula los pares elegidos; un producto no queda en dos publicaciones", async () => {
+    db.product.push({ id: 20, name: "CARGADOR ROKU", sku: "X1", stock: 4 });
+    pool(1, null, { listing: { title: "Cargador Roku Uno" } });
+    pool(2, null, { listing: { title: "Cargador Roku Dos" } });
+    const r = await bulk.applyPairs([{ poolId: 1, productId: 20, variantId: null }, { poolId: 2, productId: 20, variantId: null }], "Ana");
+    assert.equal(r.linked, 1);
+    assert.match(r.failed[0].error, /ya está vinculado/);
+    assert.deepEqual([db.mlPool.find((x) => x.id === 1).productId, db.mlPool.find((x) => x.id === 2).productId], [20, null]);
+    assert.equal((await bulk.applyPairs([], "Ana")).ok, false);
+  });
+
   test("vincula solo las tildadas que siguen siendo claras, sin activar el stock compartido", async () => {
     pool(1, "HT-44"); pool(2, "CB-1"); pool(3, "NO-ESTA");
     const r = await bulk.apply([1, 3], "Ana");

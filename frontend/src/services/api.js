@@ -154,6 +154,8 @@ export const mlApi = {
   webDraft:     (poolId) => api.get(`/ml/pools/${poolId}/web-draft`, { timeout: 30000 }),
   imageBlob:    (url) => api.get("/ml/image", { params: { url }, responseType: "blob", timeout: 30000 }),
   missingAi:    () => api.post("/ml/missing/ai"),
+  linkByTitlePlan:  (state) => api.get("/ml/link-by-title", { params: { state }, timeout: 60000 }),
+  linkByTitleApply: (pairs) => api.post("/ml/link-by-title", { pairs }, { timeout: 120000 }),
   linkBySkuPlan:  () => api.get("/ml/link-by-sku", { timeout: 30000 }),
   linkBySkuApply: (poolIds) => api.post("/ml/link-by-sku", { poolIds }, { timeout: 120000 }),
   // Ventas de Mercado Libre en Órdenes (07/12/2026)

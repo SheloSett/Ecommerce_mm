@@ -10,7 +10,7 @@
 // "dudosas" con su motivo, para vincular a mano.
 const prisma = require("../../lib/prisma");
 const mlPools = require("./mlPools");
-const { linkableUnits, normSku } = require("./mlListings");
+const { linkableUnits, normSku, wordsOf, similarity } = require("./mlListings");
 
 const keyOf = (u) => `${u.productId}:${u.variantId ?? ""}`;
 
@@ -87,4 +87,69 @@ async function apply(poolIds, actor) {
   return result;
 }
 
-module.exports = { plan, apply };
+// ── Por nombre parecido ──
+// Con los SKU distintos en los dos lados (07/12/2026: de 780 publicaciones, 6 coincidían por SKU), la otra pista
+// es el nombre. Acá NADA es una coincidencia clara: son propuestas para que el admin mire las dos fotos y tilde
+// las que son el mismo artículo. Cada publicación trae hasta 3 productos parecidos, el mejor primero.
+const MIN_SCORE = 0.5;
+
+/** state: "active" (solo publicaciones activas, por defecto) o "all". No toca nada. */
+async function planByTitle({ state = "active" } = {}) {
+  const [pools, listings, units] = await Promise.all([
+    prisma.mlPool.findMany({}),
+    prisma.mlListing.findMany({ where: { status: { in: state === "all" ? ["active", "paused"] : ["active"] } } }),
+    linkableUnits(),
+  ]);
+  const linked = new Set(pools.filter((p) => p.productId).map((p) => keyOf(p)));
+  const free = units.filter((u) => !linked.has(keyOf(u))).map((u) => ({ u, words: wordsOf(u.name) }));
+  const byPool = new Map();
+  for (const l of listings) {
+    if (!l.poolId) continue;
+    if (!byPool.has(l.poolId)) byPool.set(l.poolId, []);
+    byPool.get(l.poolId).push(l);
+  }
+  const out = { pairs: [], without: 0 };
+  for (const p of pools) {
+    const ls = byPool.get(p.id);
+    if (p.productId || !ls) continue;
+    const main = ls.find((l) => l.status === "active") || ls[0];
+    const words = wordsOf(ls.map((l) => l.title).join(" "));
+    const options = free
+      .map(({ u, words: w }) => ({ u, score: similarity(words, w) }))
+      .filter((x) => x.score >= MIN_SCORE)
+      .sort((a, b) => b.score - a.score || a.u.name.localeCompare(b.u.name, "es"))
+      .slice(0, 3)
+      .map(({ u, score }) => ({ productId: u.productId, variantId: u.variantId, name: u.name, sku: u.sku, qty: u.qty, stockUnlimited: u.stockUnlimited, image: u.image || null, slug: u.slug || null, score: Math.round(score * 100) }));
+    if (!options.length) { out.without++; continue; }
+    out.pairs.push({
+      poolId: p.id,
+      listing: { itemId: main.itemId, title: main.title, sku: main.sku, thumbnail: main.thumbnail, price: main.price ?? null, quantity: main.quantity ?? null, status: main.status, permalink: main.permalink },
+      options,
+    });
+  }
+  out.pairs.sort((a, b) => b.options[0].score - a.options[0].score || (a.listing.title || "").localeCompare(b.listing.title || "", "es"));
+  return out;
+}
+
+/** Vincula los pares que tildó el admin: [{ poolId, productId, variantId }]. Cada producto, con una sola publicación. */
+async function applyPairs(pairs, actor) {
+  const list = (Array.isArray(pairs) ? pairs : []).map((x) => ({ poolId: parseInt(x?.poolId, 10), productId: parseInt(x?.productId, 10), variantId: x?.variantId == null || x.variantId === "" ? null : parseInt(x.variantId, 10) }))
+    .filter((x) => Number.isInteger(x.poolId) && x.poolId > 0 && Number.isInteger(x.productId) && x.productId > 0);
+  if (!list.length) return { ok: false, error: "No elegiste ningún par", status: 400 };
+  const pools = await prisma.mlPool.findMany({});
+  const taken = new Set(pools.filter((p) => p.productId).map((p) => keyOf(p)));
+  const result = { ok: true, linked: 0, failed: [] };
+  for (const pair of list) {
+    const key = keyOf(pair);
+    const pool = pools.find((p) => p.id === pair.poolId);
+    if (!pool) { result.failed.push({ poolId: pair.poolId, error: "No existe esa publicación" }); continue; }
+    if (pool.productId) { result.failed.push({ poolId: pair.poolId, error: "Esa publicación ya está vinculada" }); continue; }
+    if (taken.has(key)) { result.failed.push({ poolId: pair.poolId, error: "Ese producto ya está vinculado con otra publicación (elegiste el mismo dos veces, o se vinculó recién)" }); continue; }
+    const r = await mlPools.linkPool(pair.poolId, { productId: pair.productId, variantId: pair.variantId }, actor);
+    if (r.ok) { result.linked++; taken.add(key); }
+    else result.failed.push({ poolId: pair.poolId, error: r.error });
+  }
+  return result;
+}
+
+module.exports = { plan, apply, planByTitle, applyPairs };
