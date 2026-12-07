@@ -84,8 +84,10 @@ export function mergeRows(orders, sales, sort = "desc") {
 export function saleMoney(sale) {
   const items = sale?.items || [];
   const linked = items.length > 0 && items.every((it) => it.product);
-  const withCost = linked && items.every((it) => it.product.cost != null && (it.product.currency || "ARS") === "ARS");
-  const cost = withCost ? Math.round(items.reduce((s, it) => s + it.product.cost * it.quantity, 0) * 100) / 100 : null;
+  // El costo guardado en la venta (el del día en que se supo); si todavía no se guardó, el del producto hoy.
+  const costOf = (it) => (it.cost != null ? it.cost : it.product && it.product.cost != null && (it.product.currency || "ARS") === "ARS" ? it.product.cost : null);
+  const withCost = items.length > 0 && items.every((it) => costOf(it) != null);
+  const cost = withCost ? Math.round(items.reduce((s, it) => s + costOf(it) * it.quantity, 0) * 100) / 100 : null;
   const net = sale?.netPending ? null : sale?.net ?? null;
   return {
     linked, cost, net,

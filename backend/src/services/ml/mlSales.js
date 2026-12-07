@@ -128,6 +128,37 @@ function netOf(sale) {
   return round(num(sale.total) - num(sale.saleFee) - num(sale.shippingCost));
 }
 
+// ── El costo de cada venta ──
+// Pedido del dueño (07/12/2026): "hoy se vendió y el costo es 1.000; mañana el costo es 1.500: que esta venta
+// quede con 1.000". El costo se guarda EN la venta (items[].cost) la primera vez que se sabe: al entrar la
+// venta si la publicación ya está vinculada con un producto con costo en pesos, o cuando se vincula después
+// (ahí queda el costo de ese día). Una vez guardado no cambia aunque cambie el costo del producto.
+function keepCosts(items, oldItems) {
+  const old = Array.isArray(oldItems) ? oldItems : [];
+  return items.map((it) => {
+    const prev = old.find((o) => o.itemId === it.itemId && (o.variationId || null) === (it.variationId || null) && o.cost != null);
+    return prev ? { ...it, cost: prev.cost, costAt: prev.costAt || null } : it;
+  });
+}
+async function freezeCosts(now = new Date()) {
+  const rows = await prisma.mlSale.findMany({ where: { status: { not: "cancelled" } }, orderBy: { dateCreated: "desc" }, take: 3000 });
+  const todo = rows.filter((s) => (Array.isArray(s.items) ? s.items : []).some((it) => it.cost == null));
+  if (!todo.length) return 0;
+  let n = 0;
+  for (const s of await attachProducts(todo)) {
+    let changed = false;
+    const items = s.items.map(({ product, thumbnail, ...it }) => {
+      if (it.cost == null && product && product.cost != null && (product.currency || "ARS") === "ARS") {
+        changed = true;
+        return { ...it, cost: product.cost, costAt: now.toISOString() };
+      }
+      return it;
+    });
+    if (changed) { await prisma.mlSale.update({ where: { orderId: s.orderId }, data: { items } }); n++; }
+  }
+  return n;
+}
+
 // ── Traer ──
 
 let state = { at: null, ok: null, error: null, saved: 0, running: false };
@@ -195,6 +226,7 @@ async function sync(rawCtx = {}, { days = null } = {}) {
         const sale = saleFromOrder(o);
         if (!sale) continue;
         const before = await prisma.mlSale.findUnique({ where: { orderId: sale.orderId } });
+        if (before) sale.items = keepCosts(sale.items, before.items); // el costo guardado no se pisa
         await prisma.mlSale.upsert({ where: { orderId: sale.orderId }, create: sale, update: sale });
         saved++;
         // El envío y la facturación: si nunca se trajeron bien, o si la venta cambió desde entonces.
@@ -216,6 +248,7 @@ async function sync(rawCtx = {}, { days = null } = {}) {
       await ctx.sleep?.(150);
     }
     if (pending.length + stale.length > MAX_DETAILS) wanted = true; // quedó detalle por traer
+    await freezeCosts();
     state = { at: ctx.now(), ok: true, error: null, saved, running: false };
     return { ok: true, saved };
   } catch (err) {
@@ -304,7 +337,7 @@ async function get(orderId) {
 /**
  * Para el Dashboard (07/12/2026, regla del dueño): una venta pagada cuenta solo si TODOS sus productos están
  * vinculados con uno de la web que tiene costo en pesos y ya se sabe el envío. Si le falta algo no suma nada
- * de esa venta, y se informa cuántas quedaron afuera. El costo es el de hoy en la web.
+ * de esa venta, y se informa cuántas quedaron afuera. El costo es el guardado en la venta (ver freezeCosts).
  * from/to: Date. Devuelve { counted, revenue, net, cost, profit, skipped, skippedNet, cancelled }.
  */
 async function summary({ from, to } = {}) {
@@ -315,10 +348,12 @@ async function summary({ from, to } = {}) {
   for (const s of rows) {
     if (s.status !== "paid") continue; // sin cobrar todavía
     const items = Array.isArray(s.items) ? s.items : [];
-    const ready = s.shippingCost != null && items.length > 0 && items.every((it) => it.product && it.product.cost != null && (it.product.currency || "ARS") === "ARS");
+    // El costo guardado en la venta; si todavía no se guardó (se vinculó recién), el del producto hoy.
+    const costOf = (it) => (it.cost != null ? it.cost : it.product && it.product.cost != null && (it.product.currency || "ARS") === "ARS" ? it.product.cost : null);
+    const ready = s.shippingCost != null && items.length > 0 && items.every((it) => costOf(it) != null);
     const net = round(num(s.total) - num(s.saleFee) - num(s.shippingCost));
     if (!ready) { out.skipped++; out.skippedNet += net; continue; }
-    const cost = items.reduce((a, it) => a + it.product.cost * it.quantity, 0);
+    const cost = items.reduce((a, it) => a + costOf(it) * it.quantity, 0);
     out.counted++; out.revenue += num(s.total); out.net += net; out.cost += cost; out.profit += net - cost;
   }
   for (const k of ["revenue", "net", "cost", "profit", "skippedNet"]) out[k] = round(out[k]);
@@ -341,4 +376,4 @@ async function label(orderId, rawCtx = {}) {
   return { ok: true, buffer: r.buffer };
 }
 
-module.exports = { saleFromOrder, shippingFromShipment, sellerShippingCost, billingFromInfo, netOf, sync, tick, noteOrder, list, get, label, status, summary };
+module.exports = { saleFromOrder, shippingFromShipment, sellerShippingCost, billingFromInfo, netOf, sync, tick, noteOrder, list, get, label, status, summary, freezeCosts };

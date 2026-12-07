@@ -180,6 +180,23 @@ describe("ventas de Mercado Libre", () => {
     assert.equal((await mlSales.get("2000001111222333")).items[0].thumbnail, "https://http2.mlstatic.com/x.jpg");
   });
 
+  test("el costo queda guardado en la venta: si después cambia el del producto, la venta no cambia", async () => {
+    db.product.push({ id: 7, name: "TAPA", sku: "HT-44", stock: 8, cost: 1000, currency: "ARS" });
+    db.mlPool.push({ id: 3, key: "UP:MLAU1", productId: 7, variantId: null, active: true, status: "OK" });
+    db.mlListing.push({ id: 1, itemId: "MLA2340672061", variationId: "", poolId: 3, title: "Tapa", status: "active" });
+    await mlSales.sync(ctx());
+    assert.equal(db.mlSale[0].items[0].cost, 1000);
+    db.product[0].cost = 1500; // mañana sube el costo
+    ml.orders = [order({ last_updated: "2026-12-07T11:00:00.000-03:00" })]; // y la venta se vuelve a traer
+    await mlSales.sync(ctx());
+    assert.equal(db.mlSale[0].items[0].cost, 1000, "sigue con el costo del día de la venta");
+    assert.equal((await mlSales.summary({})).cost, 2000);
+    // una venta nueva del mismo producto ya entra con 1500
+    ml.orders = [order({ id: 2000001111222999, last_updated: "2026-12-07T12:00:00.000-03:00" })];
+    await mlSales.sync(ctx());
+    assert.equal(db.mlSale.find((s) => s.orderId === "2000001111222999").items[0].cost, 1500);
+  });
+
   test("facturación en formato de lista (additional_info)", () => {
     const b = mlSales.billingFromInfo({ billing_info: { doc_type: "CUIT", doc_number: "30712345678", additional_info: [{ type: "BUSINESS_NAME", value: "ACME SA" }, { type: "TAXPAYER_TYPE_ID", value: "IVA Responsable Inscripto" }, { type: "STREET_NAME", value: "Rivadavia" }, { type: "STREET_NUMBER", value: "100" }] } });
     assert.deepEqual([b.name, b.docType, b.docNumber, b.taxType, b.address], ["ACME SA", "CUIT", "30712345678", "IVA Responsable Inscripto", "Rivadavia 100"]);

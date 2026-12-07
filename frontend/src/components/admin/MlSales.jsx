@@ -160,7 +160,7 @@ export function MlSaleModal({ orderId, onClose }) {
                       <div className="font-medium text-slate-800">{it.title}</div>
                       <div className="text-xs text-slate-500">{[it.variation, it.sku ? `SKU ${it.sku}` : null, it.itemId].filter(Boolean).join(" · ")}</div>
                       {it.product
-                        ? <div className="text-xs text-emerald-700">En la web: <Link to={`/admin/productos?search=${encodeURIComponent(it.product.sku || it.product.name)}`} className="underline">{it.product.name}</Link>{it.product.variant ? ` (${it.product.variant})` : ""}{it.product.cost != null ? ` · costo ${formatPrice(it.product.cost, it.product.currency)}` : " · sin costo cargado"}</div>
+                        ? <div className="text-xs text-emerald-700">En la web: <Link to={`/admin/productos?search=${encodeURIComponent(it.product.sku || it.product.name)}`} className="underline">{it.product.name}</Link>{it.product.variant ? ` (${it.product.variant})` : ""}{it.cost != null ? ` · costo de esta venta ${formatPrice(it.cost)}` : it.product.cost != null ? ` · costo ${formatPrice(it.product.cost, it.product.currency)}` : " · sin costo cargado"}</div>
                         : (
                           <div className="text-xs text-amber-700">
                             Sin vincular con un producto de la web (no se sabe el costo).{" "}
@@ -182,7 +182,7 @@ export function MlSaleModal({ orderId, onClose }) {
                   <Row label="Envío a tu cargo">{sale.shippingCost == null ? "calculando…" : `− ${formatPrice(sale.shippingCost)}`}</Row>
                   <div className="border-t border-slate-200 pt-1"><Row label="Te deja Mercado Libre" strong>{money.net == null ? "calculando…" : formatPrice(money.net)}</Row></div>
                   <p className="text-[11px] text-slate-400">Es el precio de los productos menos la comisión y el envío a tu cargo. Todavía NO resta las retenciones de impuestos de Mercado Libre ni el costo del producto (el costo va abajo).</p>
-                  {money.cost != null && <Row label="Costo (hoy, en la web)">− {formatPrice(money.cost)}</Row>}
+                  {money.cost != null && <Row label="Costo (guardado en la venta)">− {formatPrice(money.cost)}</Row>}
                   {money.profit != null && <Row label="Ganancia estimada" strong><span className={money.profit < 0 ? "text-red-600" : "text-emerald-700"}>{formatPrice(money.profit)}</span></Row>}
                   {money.missing && sale.status !== "cancelled" && <p className="text-[11px] text-amber-700">{money.missing}</p>}
                 </div>
