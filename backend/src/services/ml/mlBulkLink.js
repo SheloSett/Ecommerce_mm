@@ -48,14 +48,19 @@ async function plan() {
 
   const out = { matches: [], ambiguous: [], unmatched: 0, noSku: 0 };
   for (const o of open) {
-    const doubt = (reason) => out.ambiguous.push({ poolId: o.pool.id, listing: o.listing, reason });
+    // options: los productos de la web con ese SKU, para elegir ahí mismo con cuál va (07/12/2026: "las dudosas
+    // no veo foto ni con cuál hay dudas")
+    const doubt = (reason, options = []) => out.ambiguous.push({
+      poolId: o.pool.id, listing: o.listing, reason,
+      options: options.map((u) => ({ productId: u.productId, variantId: u.variantId, name: u.name, sku: u.sku, qty: u.qty, stockUnlimited: u.stockUnlimited, image: u.image || null, slug: u.slug || null, linked: linked.has(keyOf(u)) })),
+    });
     if (!o.skus.length) { out.noSku++; continue; }
     if (o.skus.length > 1) { doubt("La publicación tiene variantes con SKU distintos: se vinculan de a una."); continue; }
     const found = unitsBySku.get(o.skus[0]) || [];
     if (!found.length) { out.unmatched++; continue; }
-    if (found.length > 1) { doubt(`Ese SKU está en ${found.length} productos o variantes de la web.`); continue; }
-    if (linked.has(keyOf(found[0]))) { doubt("El producto de la web con ese SKU ya está vinculado con otra publicación."); continue; }
-    if (poolsBySku.get(o.skus[0]) > 1) { doubt("Hay más de una publicación sin vincular con ese SKU."); continue; }
+    if (found.length > 1) { doubt(`Ese SKU está en ${found.length} productos o variantes de la web: elegí cuál es.`, found); continue; }
+    if (linked.has(keyOf(found[0]))) { doubt("El producto de la web con ese SKU ya está vinculado con otra publicación.", found); continue; }
+    if (poolsBySku.get(o.skus[0]) > 1) { doubt("Hay más de una publicación sin vincular con ese SKU: elegí cuál va con este producto.", found); continue; }
     const u = found[0];
     out.matches.push({ poolId: o.pool.id, listing: o.listing, unit: { productId: u.productId, variantId: u.variantId, name: u.name, sku: u.sku, qty: u.qty, stockUnlimited: u.stockUnlimited, image: u.image || null, slug: u.slug || null } });
   }

@@ -17,6 +17,14 @@ const OVERLAP_MS = 60 * 60 * 1000; // después: desde el último cambio visto me
 const EVERY_MS = 10 * 60 * 1000;
 const MAX_PAGES = 20;             // 1000 ventas por pasada
 const MAX_DETAILS = 60;           // envíos y facturación por pasada (el resto queda para la siguiente)
+// El envío cambia (lista → despachada → en camino → entregada) SIN que cambie la venta, así que no vuelve a
+// aparecer en la búsqueda de ventas cambiadas: los envíos que no llegaron a un estado final se vuelven a pedir
+// cada media hora, y al abrir el detalle de la venta (07/12/2026: decía "Lista para despachar" una ya despachada).
+const SHIP_FINAL = new Set(["delivered", "cancelled", "not_delivered"]);
+const RECHECK_MS = 30 * 60 * 1000;
+const RECHECK_ON_OPEN_MS = 2 * 60 * 1000;
+const RECHECK_DAYS = 30;
+const moving = (row) => !!row.shippingId && row.status !== "cancelled" && !SHIP_FINAL.has(row.shipping?.status);
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const round = (n) => Math.round(n * 100) / 100;
@@ -248,6 +256,21 @@ async function sync(rawCtx = {}, { days = null } = {}) {
       await ctx.sleep?.(150);
     }
     if (pending.length + stale.length > MAX_DETAILS) wanted = true; // quedó detalle por traer
+    // Envíos en movimiento que hace más de media hora que no se miran (con lo que sobre del cupo de esta pasada)
+    const room = MAX_DETAILS - Math.min(MAX_DETAILS, pending.length + stale.length);
+    if (room > 0) {
+      const old = await prisma.mlSale.findMany({
+        where: { shippingId: { not: null }, detailsAt: { lt: new Date(ctx.now().getTime() - RECHECK_MS) }, dateCreated: { gte: new Date(ctx.now().getTime() - RECHECK_DAYS * 86400000) } },
+        orderBy: { detailsAt: "asc" }, take: 300,
+      });
+      for (const sale of old.filter(moving).slice(0, room)) {
+        const d = await details(s.token, sale, ctx);
+        // Si ahora falló, se conserva lo que ya se sabía (no se borra el envío por una falla pasajera)
+        if (d.data.detailsAt) await prisma.mlSale.update({ where: { orderId: sale.orderId }, data: d.data });
+        if (d.limited) { await brake(ctx, d.limited.retryAfterMs); break; }
+        await ctx.sleep?.(150);
+      }
+    }
     await freezeCosts();
     state = { at: ctx.now(), ok: true, error: null, saved, running: false };
     return { ok: true, saved };
@@ -328,9 +351,25 @@ async function list({ from, to, search, limit } = {}) {
   return { sales: (await attachProducts(rows)).map(withNet), total, sync: status() };
 }
 
-async function get(orderId) {
+/** Una venta. refresh: si el envío sigue en movimiento, se vuelve a pedir a Mercado Libre antes de mostrarla. */
+async function get(orderId, { refresh = false, ctx: rawCtx = {} } = {}) {
   if (!api.isId("order", String(orderId || ""))) return null;
-  const row = await prisma.mlSale.findUnique({ where: { orderId: String(orderId) } });
+  let row = await prisma.mlSale.findUnique({ where: { orderId: String(orderId) } });
+  if (row && refresh && moving(row)) {
+    const ctx = makeCtx(rawCtx);
+    if (!row.detailsAt || ctx.now().getTime() - new Date(row.detailsAt).getTime() > RECHECK_ON_OPEN_MS) {
+      try {
+        const s = await mlPublish.session(ctx);
+        if (s.ok) {
+          const d = await details(s.token, row, ctx);
+          if (d.limited) await brake(ctx, d.limited.retryAfterMs);
+          if (d.data.detailsAt) row = await prisma.mlSale.update({ where: { orderId: row.orderId }, data: d.data });
+        }
+      } catch (err) {
+        console.error("[mercadolibre] no se pudo refrescar el envío de la venta:", err.message); // se muestra lo guardado
+      }
+    }
+  }
   return row ? withNet((await attachProducts([row]))[0]) : null;
 }
 

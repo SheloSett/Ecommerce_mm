@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { saleStatus, shippingText, paymentText, buyerText, saleMatches, saleRange, mergeRows, saleMoney } from "./mlSales.js";
+import { canPrintLabel, saleStatus, shippingText, paymentText, buyerText, saleMatches, saleRange, mergeRows, saleMoney } from "./mlSales.js";
 
 test("textos de una venta de Mercado Libre", () => {
   assert.equal(saleStatus("paid").text, "Pagada");
@@ -12,6 +12,17 @@ test("textos de una venta de Mercado Libre", () => {
   assert.equal(paymentText({ payments: [{ status: "approved", method: "visa", installments: 3 }] }), "Visa · 3 cuotas");
   assert.equal(paymentText({ payments: [] }), "—");
   assert.equal(buyerText({ buyerNickname: "JUAN1" }), "JUAN1");
+});
+
+test("una venta ya despachada lo dice y no ofrece la etiqueta", () => {
+  const sale = (shipping) => ({ shippingId: "1", shipping });
+  assert.equal(shippingText(sale({ logisticType: "xd_drop_off", status: "ready_to_ship", substatus: "dropped_off" })), "Punto de despacho · Ya despachada");
+  assert.equal(shippingText(sale({ logisticType: "xd_drop_off", status: "ready_to_ship", substatus: "ready_to_print" })), "Punto de despacho · Lista para imprimir la etiqueta");
+  assert.equal(canPrintLabel(sale({ status: "ready_to_ship", substatus: "ready_to_print" })), true);
+  assert.equal(canPrintLabel(sale({ status: "ready_to_ship", substatus: "dropped_off" })), false);
+  assert.equal(canPrintLabel(sale({ status: "shipped" })), false);
+  assert.equal(canPrintLabel(sale(null)), true);
+  assert.equal(canPrintLabel({ shippingId: null }), false);
 });
 
 test("con qué filtros de Órdenes se ven", () => {

@@ -32,6 +32,21 @@ export default function MlBulkLinkModal({ onClose, onDone }) {
   const toggle = (id) => setOff((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const chosen = (plan?.matches || []).filter((m) => !off.has(m.poolId));
 
+  // Una dudosa: el admin elige con cuál producto va y se vincula ahí mismo.
+  const linkOne = async (a, u) => {
+    setBusy(true);
+    try {
+      await mlApi.link(a.poolId, u.productId, u.variantId);
+      toast.success("Vinculada");
+      onDone?.();
+      load();
+    } catch (err) {
+      toast.error(errorText(err, "No se pudo vincular"), { duration: 8000 });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const apply = async () => {
     setBusy(true);
     try {
@@ -113,8 +128,31 @@ export default function MlBulkLinkModal({ onClose, onDone }) {
                 <div>
                   <button type="button" onClick={() => setShowDoubts((v) => !v)} className="text-sm font-semibold text-amber-800 underline">{showDoubts ? "Ocultar" : "Ver"} las {plan.ambiguous.length} dudosas (se vinculan a mano)</button>
                   {showDoubts && (
-                    <ul className="mt-2 border border-amber-200 rounded-xl divide-y divide-amber-100 max-h-60 overflow-y-auto text-sm">
-                      {plan.ambiguous.map((a) => <li key={a.poolId} className="p-2"><b>{a.listing.title}</b> <span className="text-xs text-slate-500">({a.listing.itemId} · SKU {a.listing.sku})</span><div className="text-xs text-amber-800">{a.reason}</div></li>)}
+                    <ul className="mt-2 border border-amber-200 rounded-xl divide-y divide-amber-100 max-h-[45vh] overflow-y-auto text-sm">
+                      {plan.ambiguous.map((a) => (
+                        <li key={a.poolId} className="p-3 space-y-2">
+                          <div className="flex items-center gap-3">
+                            {a.listing.thumbnail ? <img src={a.listing.thumbnail} alt="" className="w-12 h-12 rounded-lg object-contain bg-white border border-slate-200 shrink-0" /> : <div className="w-12 h-12 rounded-lg bg-slate-100 shrink-0" />}
+                            <div className="min-w-0">
+                              <div className="font-medium text-slate-800">{a.listing.title}</div>
+                              <div className="text-xs text-slate-500">{a.listing.itemId} · SKU {a.listing.sku}{a.listing.price != null ? ` · ${formatPrice(a.listing.price)}` : ""}{a.listing.status === "paused" ? " · pausada" : ""}</div>
+                              {a.listing.permalink && <a href={a.listing.permalink} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">Ver la publicación</a>}
+                              <div className="text-xs text-amber-800">{a.reason}</div>
+                            </div>
+                          </div>
+                          {(a.options || []).map((u) => (
+                            <div key={`${u.productId}:${u.variantId ?? ""}`} className="ml-6 flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-2">
+                              {u.image ? <img src={getImageUrl(u.image)} alt="" className="w-11 h-11 rounded-lg object-contain bg-white border border-slate-200 shrink-0" /> : <div className="w-11 h-11 rounded-lg bg-slate-100 shrink-0" />}
+                              <div className="flex-1 min-w-0">
+                                <div className="text-sm text-slate-800 truncate">{u.name}</div>
+                                <div className="text-xs text-slate-500">SKU {u.sku} · stock {u.stockUnlimited ? "∞" : u.qty}{u.linked ? <span className="text-amber-700"> · ya vinculado con otra publicación</span> : null}</div>
+                                {u.slug && <a href={`/producto/${u.slug}`} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">Ver en la web</a>}
+                              </div>
+                              {!u.linked && <button type="button" disabled={busy} onClick={() => linkOne(a, u)} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold disabled:opacity-50 shrink-0">Es este</button>}
+                            </div>
+                          ))}
+                        </li>
+                      ))}
                     </ul>
                   )}
                 </div>

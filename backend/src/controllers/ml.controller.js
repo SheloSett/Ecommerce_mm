@@ -290,7 +290,7 @@ async function listSales(req, res) {
 }
 async function getSale(req, res) {
   try {
-    const sale = await mlSales.get(req.params.orderId);
+    const sale = await mlSales.get(req.params.orderId, { refresh: true });
     if (!sale) return res.status(404).json({ error: "No existe esa venta" });
     res.json({ sale });
   } catch (err) {

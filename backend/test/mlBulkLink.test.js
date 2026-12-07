@@ -49,6 +49,8 @@ describe("vincular por SKU", () => {
     assert.equal(p.matches.length, 0);
     assert.deepEqual(p.ambiguous.map((a) => a.poolId).sort(), [1, 2, 3, 4, 5]);
     assert.match(p.ambiguous.find((a) => a.poolId === 1).reason, /2 productos/);
+    assert.deepEqual(p.ambiguous.find((a) => a.poolId === 1).options.map((o) => o.productId).sort(), [4, 5], "trae los dos productos para elegir");
+    assert.equal(p.ambiguous.find((a) => a.poolId === 4).options[0].linked, true);
     assert.match(p.ambiguous.find((a) => a.poolId === 4).reason, /ya está vinculado/);
   });
 

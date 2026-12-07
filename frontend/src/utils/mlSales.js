@@ -24,12 +24,28 @@ const LOGISTIC = {
   fulfillment: "Full", self_service: "Flex", cross_docking: "Colecta", xd_drop_off: "Punto de despacho",
   drop_off: "Correo", custom: "Envío a acordar", not_specified: "A acordar",
 };
+// Dentro de "lista para despachar", en qué paso está (substatus de Mercado Libre).
+const SHIP_STEP = {
+  ready_to_print: "Lista para imprimir la etiqueta", printed: "Etiqueta impresa", invoice_pending: "Falta la factura",
+  dropped_off: "Ya despachada", picked_up: "Ya la retiraron", in_hub: "Ya despachada (en el centro)", in_packing_list: "Ya despachada",
+  in_warehouse: "En el depósito de Mercado Libre", waiting_for_carrier_authorization: "Esperando al correo",
+};
+// Ya salió de tus manos: no se imprime más la etiqueta.
+const HANDED = new Set(["dropped_off", "picked_up", "in_hub", "in_packing_list", "in_warehouse"]);
+/** ¿Todavía se puede imprimir la etiqueta de Mercado Libre? */
+export function canPrintLabel(sale) {
+  const s = sale?.shipping;
+  if (!sale?.shippingId) return false;
+  if (!s) return true; // todavía no se sabe: se deja probar
+  return ["ready_to_ship", "handling", "pending"].includes(s.status) && !HANDED.has(s.substatus);
+}
 // "Flex · Lista para despachar"; sin envío de Mercado Libre: "Entrega a acordar".
 export function shippingText(sale) {
   if (!sale?.shippingId) return "Entrega a acordar";
   const s = sale.shipping;
   if (!s) return sale.detailsError ? "Envío: no se pudo consultar" : "Envío: consultando…";
-  return [LOGISTIC[s.logisticType] || s.logisticType, SHIP_STATUS[s.status] || s.status].filter(Boolean).join(" · ") || "Envío de Mercado Libre";
+  const state = (s.status === "ready_to_ship" && SHIP_STEP[s.substatus]) || SHIP_STATUS[s.status] || s.status;
+  return [LOGISTIC[s.logisticType] || s.logisticType, state].filter(Boolean).join(" · ") || "Envío de Mercado Libre";
 }
 
 const METHOD = { account_money: "Dinero en cuenta", visa: "Visa", master: "Mastercard", amex: "American Express", debvisa: "Visa débito", debmaster: "Mastercard débito", naranja: "Naranja", cabal: "Cabal", debcabal: "Cabal débito", consumer_credits: "Mercado Crédito" };

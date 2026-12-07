@@ -197,6 +197,34 @@ describe("ventas de Mercado Libre", () => {
     assert.equal(db.mlSale.find((s) => s.orderId === "2000001111222999").items[0].cost, 1500);
   });
 
+  test("el envío se vuelve a mirar: al abrir la venta y cada media hora, aunque la venta no haya cambiado", async () => {
+    await mlSales.sync(ctx());
+    assert.equal((await mlSales.get("2000001111222333")).shipping.status, "ready_to_ship");
+    // Se despachó: cambia el envío, la venta no
+    ml.shipments.get("44556677889").substatus = "dropped_off";
+    clock.t += 3 * 60 * 1000;
+    const opened = await mlSales.get("2000001111222333", { refresh: true, ctx: ctx() });
+    assert.equal(opened.shipping.substatus, "dropped_off", "al abrirla se refresca");
+    ml.shipments.get("44556677889").status = "shipped";
+    clock.t += 31 * 60 * 1000;
+    await mlSales.sync(ctx());
+    assert.equal((await mlSales.get("2000001111222333")).shipping.status, "shipped", "la pasada de cada media hora");
+    // Entregada: ya no se vuelve a pedir
+    ml.shipments.get("44556677889").status = "delivered";
+    clock.t += 31 * 60 * 1000;
+    await mlSales.sync(ctx());
+    const before = ml.calls.length;
+    clock.t += 31 * 60 * 1000;
+    await mlSales.sync(ctx());
+    assert.equal(ml.calls.filter((c, i) => i >= before && c.path.startsWith("/shipments/")).length, 0);
+    // Si al refrescar falla, queda lo que ya se sabía
+    ml.shipments.get("44556677889").status = "shipped";
+    await fake.mlSale.update({ where: { orderId: "2000001111222333" }, data: { shipping: { status: "shipped" } } });
+    ml.salesFail = { shipment: 500 };
+    clock.t += 3 * 60 * 1000;
+    assert.equal((await mlSales.get("2000001111222333", { refresh: true, ctx: ctx() })).shipping.status, "shipped");
+  });
+
   test("facturación en formato de lista (additional_info)", () => {
     const b = mlSales.billingFromInfo({ billing_info: { doc_type: "CUIT", doc_number: "30712345678", additional_info: [{ type: "BUSINESS_NAME", value: "ACME SA" }, { type: "TAXPAYER_TYPE_ID", value: "IVA Responsable Inscripto" }, { type: "STREET_NAME", value: "Rivadavia" }, { type: "STREET_NUMBER", value: "100" }] } });
     assert.deepEqual([b.name, b.docType, b.docNumber, b.taxType, b.address], ["ACME SA", "CUIT", "30712345678", "IVA Responsable Inscripto", "Rivadavia 100"]);

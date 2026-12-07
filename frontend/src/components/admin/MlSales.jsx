@@ -2,7 +2,7 @@
 import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import { mlApi } from "../../services/api";
-import { saleStatus, shippingText, paymentText, buyerText, saleMoney } from "../../utils/mlSales";
+import { saleStatus, shippingText, paymentText, buyerText, saleMoney, canPrintLabel } from "../../utils/mlSales";
 import { formatPrice } from "../../utils/formatPrice";
 import LoadErrorRetry from "./LoadErrorRetry";
 
@@ -197,10 +197,10 @@ export function MlSaleModal({ orderId, onClose }) {
                       {ship.tracking && <div className="text-xs text-slate-600">Seguimiento: {ship.tracking}{ship.trackingMethod ? ` (${ship.trackingMethod})` : ""}</div>}
                     </>
                   ) : <div className="text-xs text-slate-500">Todavía no se trajo el envío.</div>}
-                  {sale.shippingId && ship && !["ready_to_ship", "handling", "pending"].includes(ship.status) && (
-                    <p className="text-[11px] text-slate-400 pt-1">La etiqueta solo se puede imprimir mientras el envío está por despacharse.</p>
+                  {sale.shippingId && !canPrintLabel(sale) && (
+                    <p className="text-[11px] text-slate-400 pt-1">La etiqueta solo se puede imprimir antes de despachar el paquete.</p>
                   )}
-                  {sale.shippingId && (!ship || ["ready_to_ship", "handling", "pending"].includes(ship.status)) && (
+                  {canPrintLabel(sale) && (
                     <button type="button" onClick={printLabel} disabled={printing} className="mt-2 px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-semibold disabled:opacity-50">
                       {printing ? "Trayendo la etiqueta…" : "Imprimir etiqueta de Mercado Libre"}
                     </button>
