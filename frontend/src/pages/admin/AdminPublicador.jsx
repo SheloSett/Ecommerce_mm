@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
@@ -245,7 +245,7 @@ export default function AdminPublicador() {
   }), [fichas]);
 
   return (
-    <AdminLayout title="Publicar producto">
+    <AdminLayout title="Publicar con IA (Mercado Libre + web)">
       <div className="space-y-5">
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>

@@ -98,10 +98,10 @@ export default function AdminLayout({ children, title }) {
       permission: "productos",
       also: ["/admin/publicador"],
       subItems: [
-        { label: "Publicaciones y stock", tab: "" },
+        { label: "Vincular publicaciones", tab: "" },
         { label: "En la web y no en ML", tab: "faltan" },
         // El publicador de trastienda: fotos → Claude → web y Mercado Libre
-        { label: "🚀 Publicar producto", href: "/admin/publicador" },
+        { label: "🤖 Publicar con IA (ML + web)", href: "/admin/publicador" },
         // Solo para quien puede entrar a Configuración
         ...(hasPermission("configuracion") ? [{ label: "⚙ Conexión y modo", href: "/admin/configuracion?seccion=mercadolibre" }] : []),
       ],
