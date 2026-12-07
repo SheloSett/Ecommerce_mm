@@ -21,25 +21,27 @@ export function MlSaleRow({ sale, onOpen }) {
   const st = saleStatus(sale.status);
   const units = (sale.items || []).reduce((s, it) => s + it.quantity, 0);
   return (
-    <tr onClick={onOpen} className="border-b border-yellow-100 bg-yellow-50/70 hover:bg-yellow-100/70 cursor-pointer transition-colors">
-      <td className="px-4 py-3 text-center" title="Venta de Mercado Libre">🤝</td>
-      <td className="px-4 py-3 font-mono text-xs font-semibold text-yellow-800 whitespace-nowrap" title={`Venta ${sale.orderId} de Mercado Libre`}>ML …{sale.orderId.slice(-6)}</td>
+    // Sin fondo de color (el dueño: "que esté en amarillo no", se confunde con los pedidos nuevos): alcanza con el
+    // canal en amarillo. Sin casilla: las acciones en lote son de los pedidos de la tienda.
+    <tr onClick={onOpen} className="border-b border-slate-50 hover:bg-slate-50 cursor-pointer transition-colors">
+      <td className="px-4 py-3" />
+      <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-600 whitespace-nowrap" title={`Venta ${sale.orderId} de Mercado Libre`}>ML …{sale.orderId.slice(-6)}</td>
       <td className="px-4 py-3">
         <div className="font-medium text-slate-800">{buyerText(sale)}</div>
         <div className="text-xs text-slate-500 truncate max-w-[16rem]">{units} u. · {(sale.items || [])[0]?.title}{(sale.items || []).length > 1 ? ` (+${sale.items.length - 1})` : ""}</div>
       </td>
       <td className="px-4 py-3 hidden lg:table-cell text-xs text-slate-500">Minorista</td>
-      <td className="px-4 py-3 hidden lg:table-cell"><span className="px-2 py-0.5 rounded-full bg-yellow-200 text-yellow-900 text-xs font-semibold whitespace-nowrap">🤝 Mercado Libre</span></td>
+      <td className="px-4 py-3 hidden lg:table-cell"><span className="px-2 py-0.5 rounded-full bg-yellow-300 text-yellow-950 text-xs font-semibold whitespace-nowrap">Mercado Libre</span></td>
       <td className="px-4 py-3 hidden sm:table-cell text-xs text-slate-600">{paymentText(sale)}</td>
       <td className="px-4 py-3 hidden lg:table-cell text-xs text-slate-600">{shippingText(sale)}</td>
       <td className="px-4 py-3 whitespace-nowrap">
         <div className="font-semibold text-slate-800">{formatPrice(sale.total)}</div>
-        {sale.status !== "cancelled" && <div className="text-[11px] text-slate-500">{sale.netPending ? "te queda: calculando…" : `te queda ${formatPrice(sale.net)}`}</div>}
+        {sale.status !== "cancelled" && <div className="text-[11px] text-slate-500">{sale.netPending ? "te deja ML: calculando…" : `te deja ML ${formatPrice(sale.net)}`}</div>}
       </td>
       <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${TONE[st.tone]}`}>{st.text}</span></td>
       <td className="px-4 py-3 hidden sm:table-cell text-xs text-slate-500 whitespace-nowrap">{when(sale.dateCreated)}</td>
       <td className="px-4 py-3 text-right">
-        <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} className="px-3 py-1.5 rounded-lg border border-yellow-400 text-xs font-semibold text-yellow-900 hover:bg-yellow-100">Ver</button>
+        <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} className="px-3 py-1.5 rounded-lg bg-slate-100 text-xs font-semibold text-slate-700 hover:bg-slate-200 whitespace-nowrap">Ver detalle</button>
       </td>
     </tr>
   );
@@ -151,7 +153,12 @@ export function MlSaleModal({ orderId, onClose }) {
                       <div className="text-xs text-slate-500">{[it.variation, it.sku ? `SKU ${it.sku}` : null, it.itemId].filter(Boolean).join(" · ")}</div>
                       {it.product
                         ? <div className="text-xs text-emerald-700">En la web: <Link to={`/admin/productos?search=${encodeURIComponent(it.product.sku || it.product.name)}`} className="underline">{it.product.name}</Link>{it.product.variant ? ` (${it.product.variant})` : ""}{it.product.cost != null ? ` · costo ${formatPrice(it.product.cost, it.product.currency)}` : " · sin costo cargado"}</div>
-                        : <div className="text-xs text-amber-700">Sin vincular con un producto de la web (no se sabe el costo).</div>}
+                        : (
+                          <div className="text-xs text-amber-700">
+                            Sin vincular con un producto de la web (no se sabe el costo).{" "}
+                            {it.itemId && <Link to={`/admin/productos/mercadolibre?q=${encodeURIComponent(it.itemId)}`} className="font-semibold text-blue-700 underline">Vincular o crear en la web</Link>}
+                          </div>
+                        )}
                     </div>
                     <div className="text-right text-sm whitespace-nowrap"><div>{it.quantity} × {formatPrice(it.unitPrice)}</div><div className="font-semibold">{formatPrice(it.quantity * it.unitPrice)}</div></div>
                   </div>
@@ -165,8 +172,8 @@ export function MlSaleModal({ orderId, onClose }) {
                   <Row label="Productos">{formatPrice(sale.total)}</Row>
                   <Row label="Comisión de Mercado Libre">− {formatPrice(sale.saleFee)}</Row>
                   <Row label="Envío a tu cargo">{sale.shippingCost == null ? "calculando…" : `− ${formatPrice(sale.shippingCost)}`}</Row>
-                  <div className="border-t border-slate-200 pt-1"><Row label="Te queda" strong>{money.net == null ? "calculando…" : formatPrice(money.net)}</Row></div>
-                  <p className="text-[11px] text-slate-400">Antes de las retenciones de impuestos, que Mercado Libre descuenta aparte.</p>
+                  <div className="border-t border-slate-200 pt-1"><Row label="Te deja Mercado Libre" strong>{money.net == null ? "calculando…" : formatPrice(money.net)}</Row></div>
+                  <p className="text-[11px] text-slate-400">Es el precio de los productos menos la comisión y el envío a tu cargo. Todavía NO resta las retenciones de impuestos de Mercado Libre ni el costo del producto (el costo va abajo).</p>
                   {money.cost != null && <Row label="Costo (hoy, en la web)">− {formatPrice(money.cost)}</Row>}
                   {money.profit != null && <Row label="Ganancia estimada" strong><span className={money.profit < 0 ? "text-red-600" : "text-emerald-700"}>{formatPrice(money.profit)}</span></Row>}
                   {money.missing && sale.status !== "cancelled" && <p className="text-[11px] text-amber-700">{money.missing}</p>}

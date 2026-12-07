@@ -240,10 +240,13 @@ export default function AdminMercadoLibre() {
   const [status, setStatus] = useState(null);
   const [pools, setPools] = useState(null);
   const [filter, setFilter] = useState("todos");
-  const [q, setQ] = useState("");
+  // ?q=MLA… llega desde una venta de Mercado Libre con un producto sin vincular (07/12/2026): abre buscando esa
+  // publicación, en cualquier estado, para vincularla o crearla en la web.
+  const [firstParams] = useSearchParams();
+  const [q, setQ] = useState(() => firstParams.get("q") || "");
   // Estado de la publicación en Mercado Libre (30/11/2026: al traer las 875 publicaciones, la mayoría pausadas
   // viejas, el dueño dijo "trajo una cantidad impresionante"). De entrada solo las activas, y de a PAGE.
-  const [mlState, setMlState] = useState("active");
+  const [mlState, setMlState] = useState(() => (firstParams.get("q") ? "all" : "active"));
   const [limit, setLimit] = useState(PAGE);
   useEffect(() => { setLimit(PAGE); }, [filter, q, mlState]);
   const [modal, setModal] = useState(null); // { type, pool }
