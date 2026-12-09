@@ -111,6 +111,31 @@ describe("activar las que coinciden", () => {
     assert.equal(db.mlPool[0].active, false);
   });
 
+  test("con un número escrito a mano queda ese en los dos lados, coincidan o no", async () => {
+    linked(1, { web: 5 });                  // coinciden, pero se escribe otro número (el que se contó)
+    linked(2, { web: 7, ml: 4 });           // distintos: se activa con el número escrito
+    linked(3, { web: 23, ml: 4, per: 5 });  // pack de 5: el número va en unidades de la web
+    const r = await apply([{ poolId: 1, number: "8" }, { poolId: 2, number: 6 }, { poolId: 3, number: "10" }, { poolId: 4 }]);
+    assert.deepEqual(r.results.slice(0, 3).map((x) => [x.poolId, x.ok, x.number]), [[1, true, 8], [2, true, 6], [3, true, 10]]);
+    assert.deepEqual(db.product.map((p) => p.stock), [8, 6, 10]);
+    assert.deepEqual(db.mlPool.map((p) => p.active), [true, true, true]);
+    // El motor escribe el número en Mercado Libre cuando la publicación está quieta (el pack: 10 / 5 = 2).
+    for (let i = 0; i < 3; i++) { clock.t += 30 * 1000; await mlWorker.kick(ctx()); }
+    assert.deepEqual([ml.qty("MLAU1001"), ml.qty("MLAU1002"), ml.qty("MLAU1003")], [8, 6, 2]);
+    const movement = db.movements.find((m) => m.productId === 1);
+    assert.equal(movement.after, 8);
+    assert.match(movement.note, /Vínculo con Mercado Libre activado/);
+  });
+
+  test("un número mal escrito no activa nada", async () => {
+    linked(1, { web: 5 });
+    for (const number of ["-1", "3.5", "100000", "abc"]) {
+      const r = await mlBulkActivate.apply([{ poolId: 1, number }], "Ana", ctx());
+      assert.equal(r.status, 400, number);
+    }
+    assert.equal(db.mlPool[0].active, false);
+  });
+
   test("en Apagado no activa nada; pedidos inválidos", async () => {
     linked(1, { web: 5 });
     db.mlAccount[0].mode = "APAGADO";

@@ -305,7 +305,7 @@ async function linkByTitleApply(req, res) {
 
 // ─── Activar de una vez las que coinciden (permiso Productos) ────────────────
 const activateMatchingPlan  = wrap(() => mlBulkActivate.plan());
-const activateMatchingApply = wrap((req) => mlBulkActivate.apply(req.body?.poolIds, actorOf(req.user)));
+const activateMatchingApply = wrap((req) => mlBulkActivate.apply(req.body?.items ?? req.body?.poolIds, actorOf(req.user)));
 
 // ─── Ventas de Mercado Libre (permiso Órdenes) ──────────────────────────────
 async function listSales(req, res) {

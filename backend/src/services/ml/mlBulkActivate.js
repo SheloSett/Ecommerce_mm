@@ -4,6 +4,9 @@
 // uno eligiendo cuál queda; los surtidos (se activan con su propio botón), los frenados, los de variaciones del
 // formato viejo y los de stock ilimitado quedan afuera, con el motivo.
 //
+// Con un número escrito (apply, items[].number) se activa con ese número aunque coincidan o no: en las de
+// números distintos es la forma de activarlas desde acá.
+//
 // La lista usa la última lectura del motor (el barrido también lee los vinculados sin activar). Al activar, cada
 // uno vuelve a leer Mercado Libre y se activa solo si sigue coincidiendo (mlPools.activatePool, onlyIfMatch):
 // una venta en el medio no lo activa con un número viejo.
@@ -50,17 +53,38 @@ async function plan() {
   return { ok: true, mode: account?.mode || "APAGADO", match: match.sort(byTitle), differ: differ.sort(byTitle), skipped: skipped.sort(byTitle) };
 }
 
-async function apply(idsRaw, actor, rawCtx = {}) {
-  const ids = Array.isArray(idsRaw) ? idsRaw.map((v) => (typeof v === "number" ? v : parseInt(v, 10))) : [];
-  if (!ids.length || ids.length > MAX_PER_CALL || ids.some((n) => !Number.isInteger(n) || n <= 0) || new Set(ids).size !== ids.length) {
-    return { ok: false, status: 400, error: `Mandá entre 1 y ${MAX_PER_CALL} vínculos por vez` };
+/**
+ * Activa. items: [{ poolId, number? }] (o solo los ids). Sin number, se activa con el número de la web y solo
+ * si coincide con Mercado Libre. Con number (pedido del dueño, 09/12/2026: "la opción de escribirlo a mano
+ * aunque coincidan"), queda ese número en los dos lados, coincidan o no: es "Otro número" de la ventana de
+ * Activar. En los packs el número es en unidades de la web.
+ */
+async function apply(itemsRaw, actor, rawCtx = {}) {
+  const bad = { ok: false, status: 400, error: `Mandá entre 1 y ${MAX_PER_CALL} vínculos por vez` };
+  if (!Array.isArray(itemsRaw) || !itemsRaw.length || itemsRaw.length > MAX_PER_CALL) return bad;
+  const items = [];
+  for (const raw of itemsRaw) {
+    const obj = raw && typeof raw === "object" ? raw : { poolId: raw };
+    const poolId = typeof obj.poolId === "number" ? obj.poolId : parseInt(obj.poolId, 10);
+    if (!Number.isInteger(poolId) || poolId <= 0) return bad;
+    let number = null;
+    if (obj.number != null && String(obj.number).trim() !== "") {
+      const s = String(obj.number).trim();
+      if (!/^\d{1,5}$/.test(s)) return { ok: false, status: 400, error: "El número tiene que ser un entero entre 0 y 99999" };
+      number = s;
+    }
+    items.push({ poolId, number });
   }
+  if (new Set(items.map((x) => x.poolId)).size !== items.length) return bad;
+
   const ctx = makeCtx(rawCtx);
   const results = [];
-  for (let i = 0; i < ids.length; i++) {
+  for (let i = 0; i < items.length; i++) {
     if (i && ctx.sleep) await ctx.sleep(300); // de a uno: Mercado Libre frena las ráfagas
-    const r = await mlPools.activatePool(ids[i], { choice: "web", onlyIfMatch: true }, actor, rawCtx);
-    results.push(r.ok ? { poolId: ids[i], ok: true, number: r.number } : { poolId: ids[i], ok: false, error: r.error });
+    const { poolId, number } = items[i];
+    const body = number !== null ? { choice: "number", number } : { choice: "web", onlyIfMatch: true };
+    const r = await mlPools.activatePool(poolId, body, actor, rawCtx);
+    results.push(r.ok ? { poolId, ok: true, number: r.number } : { poolId, ok: false, error: r.error });
   }
   return { ok: true, activated: results.filter((r) => r.ok).length, results };
 }
