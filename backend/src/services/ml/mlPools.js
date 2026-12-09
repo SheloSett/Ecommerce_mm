@@ -199,9 +199,10 @@ async function activatePoolLocked(id, { choice, number } = {}, actor, rawCtx = {
   // ventas de Mercado Libre sin leer. Un pozo activo frenado se arregla con Resolver (resolving).
   // Revisión del 30/11/2026: el panel escondía el botón, pero la API lo aceptaba.
   if (pool.active && !resolving) return fail("Este vínculo ya comparte stock", 409);
-  // Un surtido no comparte stock solo: no se sabe qué variantes salen en cada venta (se descuentan a mano).
-  // Un pack de un solo artículo sí: el motor multiplica y divide por sus unidades (mlSync, "Packs").
-  if (pool.assorted) return fail("Esta publicación está vinculada como surtido: cuenta para el costo y la ganancia, pero el stock se descuenta a mano en cada venta.", 409);
+  // Un surtido se activa de otra forma: no elige número. De ahí en más Mercado Libre recibe la suma de las
+  // variantes de la página (menos lo vendido sin descontar): ver mlAssorted.js. Lo vendido en Mercado Libre se
+  // sigue descontando a mano en cada venta. Un pack de un solo artículo va por el motor (mlSync, "Packs").
+  if (pool.assorted) return activateAssorted(pool, actor, rawCtx);
   const k = per(pool);
   const members = await prisma.mlListing.findMany({ where: { poolId: pool.id } });
   // Mercado Libre pasó la publicación a otro grupo y "Traer publicaciones" la movió a un pozo nuevo:
@@ -274,6 +275,23 @@ async function activatePoolLocked(id, { choice, number } = {}, actor, rawCtx = {
   // El motor escribe el número en Mercado Libre en la próxima pasada (si hace falta).
   require("./mlWorker").kick(rawCtx);
   return { ok: true, number: result.number, ml: snap.qty };
+}
+
+async function activateAssorted(pool, actor, rawCtx) {
+  const members = await prisma.mlListing.findMany({ where: { poolId: pool.id } });
+  if (!members.length) return fail(EMPTY_POOL);
+  if (members.some((m) => m.variationId)) return fail("Esta publicación tiene variaciones del modelo viejo de Mercado Libre: todavía no se le puede escribir el stock.");
+  const account = await prisma.mlAccount.findUnique({ where: { id: ACCOUNT_ID } });
+  if (!account || account.status !== "CONECTADA") return fail("Mercado Libre no está conectado");
+  if (account.mode === "APAGADO") return fail("Mercado Libre está en Apagado: pasalo a Observar o Activo para activar vínculos");
+  const mlAssorted = require("./mlAssorted");
+  const plan = await mlAssorted.targetFor(pool);
+  if (plan.skip) return fail(plan.skip);
+  await prisma.mlPool.update({ where: { id: pool.id }, data: { ...CLEAR_SYNC, active: true, status: "OK", dirty: false } });
+  await prisma.mlCycle.create({ data: { poolId: pool.id, kind: "VINCULO", webBefore: plan.sum, webAfter: plan.sum, result: "surtido", detail: `Activado por ${actor || "el panel"}: Mercado Libre va a mostrar ${plan.target} (la suma de las variantes de la página${plan.pending ? `, menos ${plan.pending} vendidas sin descontar` : ""})` } });
+  mlAssorted.kick();
+  mlAssorted.tick(rawCtx).catch((err) => console.error("[mercadolibre] surtido:", err.message));
+  return { ok: true, number: plan.target, assorted: true };
 }
 
 function resolvePool(id, body, actor, ctx) {

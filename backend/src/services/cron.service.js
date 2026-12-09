@@ -303,6 +303,8 @@ function startCronJobs() {
   cron.schedule("* * * * *", () => {
     mlWorker.tick().catch((err) => console.error("[CRON] Error en Mercado Libre:", err.message));
     // Ventas de Mercado Libre en el panel: cada 10 minutos o apenas llega un aviso (services/ml/mlSales.js)
+    // Surtidos: a Mercado Libre, la suma de las variantes de la página (services/ml/mlAssorted.js)
+    require("./ml/mlAssorted").tick().catch((err) => console.error("[CRON] Error en los surtidos de Mercado Libre:", err.message));
     require("./ml/mlSales").tick().catch((err) => console.error("[CRON] Error en las ventas de Mercado Libre:", err.message));
   });
   cron.schedule("30 7 * * *", async () => {

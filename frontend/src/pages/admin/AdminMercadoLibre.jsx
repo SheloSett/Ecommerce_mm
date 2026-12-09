@@ -532,7 +532,19 @@ export default function AdminMercadoLibre() {
                       className="px-3 py-1.5 rounded-lg border border-blue-300 text-blue-700 text-xs font-semibold hover:bg-blue-50">🌐 Crear en la web</button>
                   )}
                   {p.productId && !p.active && p.status === "OK" && p.assorted && (
-                    <span className="self-center text-xs text-slate-500">Surtido: el stock se descuenta a mano en cada venta.</span>
+                    <button type="button" disabled={busyId === p.id}
+                      onClick={() => {
+                        if (!confirm(`Mercado Libre va a pasar a mostrar la suma del stock de todas las variantes de la web (hoy ${p.unit?.qty ?? "?"}), y se va a mantener al día.\n\nLo que se venda en Mercado Libre lo seguís descontando vos en cada venta, diciendo qué mandaste.\n\n¿Activar?`)) return;
+                        act(p, (id) => mlApi.activate(id, "web"), "Listo: Mercado Libre recibe el stock de la web en un par de minutos");
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50">
+                      Mantener el stock en Mercado Libre
+                    </button>
+                  )}
+                  {p.productId && p.assorted && (
+                    <span className="self-center text-xs text-slate-500">
+                      Surtido: {p.active ? "Mercado Libre recibe la suma de las variantes de la web. " : ""}lo vendido en Mercado Libre se descuenta en cada venta («¿qué mandaste?»).
+                    </span>
                   )}
                   {p.productId && !p.active && p.status === "OK" && !p.assorted && (
                     <button type="button" onClick={() => setModal({ type: "activate", pool: p })}

@@ -705,7 +705,7 @@ describe("packs: una venta en Mercado Libre son varias unidades de la página", 
     assert.equal(ml.qty(PACK_UP), 8, "43 / 5 = 8 packs");
   });
 
-  test("activar un pack: 'el de Mercado Libre' deja la página en packs × 5; un surtido no se activa", async () => {
+  test("activar un pack: 'el de Mercado Libre' deja la página en packs × 5", async () => {
     const mlPools = require("../src/services/ml/mlPools");
     await withPack({ web: 64, packs: 20 });
     pool(2).active = false;
@@ -719,7 +719,76 @@ describe("packs: una venta en Mercado Libre son varias unidades de la página", 
     assert.equal(w.ok, true, w.error);
     await settle();
     assert.equal(ml.qty(PACK_UP), 20);
-    pool(2).active = false; pool(2).assorted = true;
-    assert.match((await mlPools.activatePool(2, { choice: "web" }, "Ana", ctx())).error, /surtido/);
+  });
+});
+
+// Surtidos (09/12/2026): un solo sentido, de la página a Mercado Libre.
+describe("surtidos: Mercado Libre recibe la suma de las variantes de la página", () => {
+  const mlAssorted = require("../src/services/ml/mlAssorted");
+  const mlPools = require("../src/services/ml/mlPools");
+  const mlSales = require("../src/services/ml/mlSales");
+  const A_UP = "MLAU700";
+  const A_ITEM = "MLA1000700";
+  async function assorted({ mlQty = 1971, linkedAt = new Date(T0 - 3600 * 1000) } = {}) {
+    await setup({ web: 0, mlQty: 0 });
+    db.mlPool.length = 0; db.mlListing.length = 0; db.mlSale = [];
+    await fake.product.create({ data: { id: 7, name: "CABLE", stock: 0, cost: 800 } });
+    db.productVariant.push({ id: 71, productId: 7, stock: 200, active: true, combination: [{ name: "Color", value: "Negro" }] }, { id: 72, productId: 7, stock: 144, active: true, combination: [{ name: "Color", value: "Rojo" }] });
+    ml.addUp(A_UP, mlQty);
+    ml.addItem(A_ITEM, { up: A_UP, sold: 3 });
+    await fake.mlPool.create({ data: { id: 9, key: `UP:${A_UP}`, userProductId: A_UP, productId: 7, variantId: null, active: false, status: "OK", assorted: true, unitsPerSale: 1, linkedAt } });
+    await fake.mlListing.create({ data: { itemId: A_ITEM, variationId: "", poolId: 9, userProductId: A_UP, title: "Cable", status: "active" } });
+  }
+  const sale = (id, qty, at, picked) => db.mlSale.push({ id: db.mlSale.length + 1, orderId: id, status: "paid", dateCreated: new Date(at), total: 1, items: [{ itemId: A_ITEM, variationId: null, quantity: qty, ...(picked ? { picked } : {}) }] });
+
+  test("al activarlo, a Mercado Libre va la suma de los colores; la página no se toca", async () => {
+    await assorted();
+    const r = await mlPools.activatePool(9, {}, "Ana", ctx());
+    assert.equal(r.ok, true, r.error);
+    assert.equal(r.number, 344);
+    await mlAssorted.sync(ctx());
+    assert.equal(ml.qty(A_UP), 344);
+    assert.deepEqual(db.productVariant.map((v) => v.stock), [200, 144]);
+    assert.equal(db.movements.length, 0);
+  });
+
+  test("una venta sin descontar se resta; al descontarla el número queda igual; las anteriores al vínculo no cuentan", async () => {
+    await assorted();
+    pool(9).active = true;
+    sale("2000000000000001", 2, T0 - 60 * 1000);                       // después del vínculo, sin descontar
+    sale("2000000000000002", 50, T0 - 48 * 3600 * 1000);               // antes del vínculo: ya se descontó a mano
+    await mlAssorted.sync(ctx());
+    assert.equal(ml.qty(A_UP), 342, "344 − 2 vendidas sin descontar");
+    const d = await mlSales.deductAssorted("2000000000000001", 0, [{ variantId: 71, qty: 2 }], "Ana");
+    assert.equal(d.ok, true, d.error);
+    await mlAssorted.sync(ctx());
+    assert.equal(ml.qty(A_UP), 342, "198 + 144, ya sin pendientes");
+  });
+
+  test("una venta por la web baja el número de Mercado Libre; sin activar o fuera de Activo no escribe", async () => {
+    await assorted();
+    await mlAssorted.sync(ctx());
+    assert.equal(ml.qty(A_UP), 1971, "sin activar no se toca");
+    pool(9).active = true;
+    db.productVariant[1].stock = 140;
+    await mlAssorted.sync(ctx());
+    assert.equal(ml.qty(A_UP), 340);
+    db.mlAccount[0].mode = "OBSERVAR";
+    db.productVariant[1].stock = 100;
+    assert.equal((await mlAssorted.sync(ctx())).skipped, "no_activo");
+    assert.equal(ml.qty(A_UP), 340);
+  });
+
+  test("con una variante de stock ilimitado no hay número: no se activa", async () => {
+    await assorted();
+    db.productVariant[0].stockUnlimited = true;
+    assert.match((await mlPools.activatePool(9, {}, "Ana", ctx())).error, /ilimitado/);
+  });
+
+  test("el motor de stock compartido no levanta los surtidos", async () => {
+    await assorted();
+    pool(9).active = true; pool(9).dirty = true;
+    const r = await mlWorker.runPass(ctx());
+    assert.equal(r.units, 0);
   });
 });

@@ -331,6 +331,8 @@ async function attachProducts(sales) {
       // el costo de una unidad vendida en Mercado Libre es el del producto por esa cantidad.
       cost: (v?.cost ?? p.cost) != null ? Math.round((v?.cost ?? p.cost) * (pool.unitsPerSale || 1) * 100) / 100 : null, currency: p.currency || "ARS",
       unitsPerSale: pool.unitsPerSale || 1, assorted: !!pool.assorted,
+      // Desde cuándo es surtido: las ventas anteriores al vínculo ya se descontaron a mano en su momento.
+      assortedSince: pool.assorted && pool.linkedAt ? new Date(pool.linkedAt).toISOString() : null,
       // Surtido: las variantes del producto, para decir cuáles salieron en esta venta
       ...(pool.assorted ? { variants: (p.variants || []).filter((x) => x.active !== false).map((x) => ({
         id: x.id, label: (Array.isArray(x.combination) ? x.combination.map((c) => c?.value).filter(Boolean).join(" / ") : "") || x.sku || `Variante ${x.id}`,
@@ -344,7 +346,8 @@ async function attachProducts(sales) {
 // assortedPending: una venta pagada con algún producto surtido al que todavía no se le descontó el stock.
 const withNet = (s) => ({
   ...s, net: netOf(s), netPending: s.shippingCost == null && s.status !== "cancelled",
-  assortedPending: s.status === "paid" && (Array.isArray(s.items) ? s.items : []).some((it) => it.product?.assorted && !Array.isArray(it.picked)),
+  assortedPending: s.status === "paid" && (Array.isArray(s.items) ? s.items : []).some((it) => it.product?.assorted && !Array.isArray(it.picked)
+    && (!it.product.assortedSince || new Date(s.dateCreated) >= new Date(it.product.assortedSince))),
 });
 
 // ── Surtidos: qué variantes salieron en una venta ──
@@ -407,6 +410,7 @@ async function deductAssorted(orderId, index, picks, actor) {
   }).catch((err) => { if (!err.already) throw err; });
   const after = await prisma.mlSale.findUnique({ where: { orderId: row.orderId } });
   if (!Array.isArray(after.items?.[i]?.picked)) return { ok: false, status: 500, error: "No se pudo descontar el stock" };
+  require("./mlAssorted").kick(); // que Mercado Libre reciba el número nuevo en la próxima vuelta
   return { ok: true, picked: after.items[i].picked, short };
 }
 
@@ -433,6 +437,7 @@ async function undoAssorted(orderId, index, actor) {
     items[i] = rest;
     await tx.mlSale.update({ where: { orderId: row.orderId }, data: { items } });
   });
+  require("./mlAssorted").kick();
   return { ok: true };
 }
 

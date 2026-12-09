@@ -30,7 +30,9 @@ function configure(ctx = {}) {
 
 // Pozos que entran en una pasada según el modo: en OBSERVAR los activos quedan congelados.
 function poolFilter(mode) {
-  const base = { productId: { not: null }, status: { notIn: [...FROZEN] } };
+  // assorted: false → los surtidos no son del motor (ver mlAssorted.js). Sin esto quedaban siempre primeros
+  // en el barrido (nunca tienen lectura) y le sacaban el lugar a otro pozo.
+  const base = { productId: { not: null }, status: { notIn: [...FROZEN] }, assorted: false };
   return mode === "ACTIVO" ? base : { ...base, active: false };
 }
 
