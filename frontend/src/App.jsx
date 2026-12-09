@@ -52,6 +52,8 @@ const AdminCoupons = lazy(() => import("./pages/admin/AdminCoupons"));
 const AdminCartPromos = lazy(() => import("./pages/admin/AdminCartPromos"));
 const AdminOffers = lazy(() => import("./pages/admin/AdminOffers"));
 const AdminMercadoLibre = lazy(() => import("./pages/admin/AdminMercadoLibre"));
+// Preguntas, mensajes y reclamos de Mercado Libre (09/12/2026)
+const AdminMlInbox = lazy(() => import("./pages/admin/AdminMlInbox"));
 // El publicador (el de trastienda adentro de la tienda, 01/12/2026)
 const AdminPublicador = lazy(() => import("./pages/admin/AdminPublicador"));
 const AdminPublicadorFicha = lazy(() => import("./pages/admin/AdminPublicadorFicha"));
@@ -273,6 +275,15 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <RequirePermission permission="productos"><AdminMercadoLibre /></RequirePermission>
+              </ProtectedRoute>
+            }
+          />
+          {/* Preguntas, mensajes y reclamos de Mercado Libre (Órdenes o Productos) */}
+          <Route
+            path="/admin/mercadolibre/preguntas"
+            element={
+              <ProtectedRoute>
+                <RequirePermission anyOf={["ordenes", "productos"]}><AdminMlInbox /></RequirePermission>
               </ProtectedRoute>
             }
           />

@@ -181,6 +181,9 @@ class FakeMl {
       return hit ? response(200, hit) : response(404, { message: "billing not found" });
     }
 
+    const inbox = this.inbox(method, u, body);
+    if (inbox) return inbox;
+
     const pub = this.publishing(method, u, body);
     if (pub) return pub;
 
@@ -198,6 +201,118 @@ class FakeMl {
       if (method === "PUT") return this.put(itemId, JSON.parse(body));
     }
     return response(404, { message: `ruta simulada desconocida ${method} ${u.pathname}` });
+  }
+
+  // ─── Preguntas, mensajes y reclamos (09/12/2026, services/ml/mlInbox.js) ────
+  // ml.questions       [pregunta como la da Mercado Libre: { id, seller_id, item_id, text, status, date_created, answer? }]
+  // ml.unread          [{ pack, count }] conversaciones con mensajes sin leer
+  // ml.convos          pack -> { messages: [...], conversation_status, seller_max_message_length }
+  // ml.claims          [reclamo]; ml.claimDetails: id -> detalle; ml.claimMsgs: id -> [mensaje]
+  // ml.inboxFail       { questions|unread|claims|claimDetail|claimMessages|answer|send|claimSend: status, "timeout" o "timeout-after" }
+  // ml.answers / ml.sent / ml.claimSent / ml.markedRead   lo que se escribió
+  // ml.clock           () => Date para la fecha de los mensajes nuevos
+  setupInbox() {
+    if (this.questions) return this;
+    this.questions = [];
+    this.unread = [];
+    this.convos = new Map();
+    this.claims = [];
+    this.claimDetails = new Map();
+    this.claimMsgs = new Map();
+    this.inboxFail = {};
+    this.answers = [];
+    this.sent = [];
+    this.claimSent = [];
+    this.markedRead = [];
+    return this;
+  }
+
+  inbox(method, u, body) {
+    if (!this.questions) return null;
+    const fail = this.inboxFail;
+    const failWith = (key) => {
+      const f = fail[key];
+      if (!f) return null;
+      if (f === "timeout") throw timeoutError();
+      return typeof f === "number" ? response(f, { message: f === 429 ? "too many requests" : `falla ${f}` }, f === 429 ? { "retry-after": "30" } : {}) : null;
+    };
+    let m;
+    if (method === "GET" && u.pathname === "/questions/search") {
+      const f = failWith("questions"); if (f) return f;
+      const item = u.searchParams.get("item");
+      const status = u.searchParams.get("status");
+      const list = this.questions.filter((q) => (!item || q.item_id === item) && (!status || q.status === status));
+      return response(200, { total: list.length, limit: 50, questions: list.slice(0, 50) });
+    }
+    if (method === "GET" && (m = u.pathname.match(/^\/questions\/(\d+)$/))) {
+      const q = this.questions.find((x) => String(x.id) === m[1]);
+      return q ? response(200, q) : response(404, { message: "question not found" });
+    }
+    if (method === "POST" && u.pathname === "/answers") {
+      const b = JSON.parse(body);
+      const q = this.questions.find((x) => x.id === b.question_id);
+      const apply = () => { q.status = "ANSWERED"; q.answer = { text: b.text }; this.answers.push(b); };
+      if (fail.answer === "timeout-after") { if (q) apply(); throw timeoutError(); }
+      const f = failWith("answer"); if (f) return f;
+      if (!q) return response(404, { message: "question not found" });
+      if (q.status !== "UNANSWERED") return response(400, { message: "Question already answered" });
+      apply();
+      return response(200, q);
+    }
+    if (method === "GET" && u.pathname === "/messages/unread") {
+      const f = failWith("unread"); if (f) return f;
+      return response(200, { results: this.unread.map((r) => ({ resource: r.resource || `/packs/${r.pack}/sellers/${this.userId}`, count: r.count })) });
+    }
+    if ((m = u.pathname.match(/^\/messages\/packs\/(\d+)\/sellers\/(\d+)$/))) {
+      if (m[2] !== this.userId) return response(403, { message: "forbidden" });
+      const c = this.convos.get(m[1]);
+      if (!c) return response(404, { message: "conversation not found" });
+      if (method === "GET") {
+        if (u.searchParams.get("mark_as_read") !== "false") {
+          this.unread = this.unread.filter((r) => r.pack !== m[1]);
+          this.markedRead.push(m[1]);
+        }
+        if (this.convoFail?.[m[1]]) return response(this.convoFail[m[1]], { message: "falla" }, this.convoFail[m[1]] === 429 ? { "retry-after": "30" } : {});
+        // De a `limit` mensajes, como Mercado Libre (ml.pageFail = offset que falla; ml.convoFail = { pack: status })
+        const limit = parseInt(u.searchParams.get("limit") || "10", 10);
+        const offset = parseInt(u.searchParams.get("offset") || "0", 10);
+        if (this.pageFail != null && offset === this.pageFail) return response(500, { message: "falla" });
+        return response(200, { ...c, messages: c.messages.slice(offset, offset + limit), paging: { total: c.messages.length, offset, limit } });
+      }
+      if (method === "POST") {
+        const b = JSON.parse(body);
+        const apply = () => {
+          c.messages.push({ id: `m${c.messages.length + 1}`, from: { user_id: Number(b.from.user_id) }, to: { user_id: Number(b.to.user_id) }, text: b.text,
+            message_date: { created: (this.clock ? this.clock() : new Date()).toISOString() } });
+          this.sent.push({ pack: m[1], ...b });
+        };
+        if (fail.send === "timeout-after") { apply(); throw timeoutError(); }
+        const f = failWith("send"); if (f) return f;
+        apply();
+        return response(201, { id: `m${c.messages.length}` });
+      }
+    }
+    if (method === "GET" && u.pathname === "/post-purchase/v1/claims/search") {
+      const f = failWith("claims"); if (f) return f;
+      return response(200, { paging: { total: this.claims.length, offset: 0, limit: 50 }, data: this.claims });
+    }
+    if ((m = u.pathname.match(/^\/post-purchase\/v1\/claims\/(\d+)(\/detail|\/messages|\/actions\/send-message)?$/))) {
+      const c = this.claims.find((x) => String(x.id) === m[1]);
+      if (!c) return response(404, { message: "claim not found" });
+      if (method === "GET" && !m[2]) return response(200, c);
+      if (method === "GET" && m[2] === "/detail") { const f = failWith("claimDetail"); if (f) return f; }
+      if (method === "GET" && m[2] === "/detail") return response(200, this.claimDetails.get(m[1]) || { title: "Reclamo", problem: "El producto no funciona", action_responsible: "seller" });
+      if (method === "GET" && m[2] === "/messages") {
+        const f = failWith("claimMessages"); if (f) return f;
+        return response(200, this.claimMsgs.get(m[1]) || []);
+      }
+      if (method === "POST" && m[2] === "/actions/send-message") {
+        const f = failWith("claimSend"); if (f) return f;
+        this.claimSent.push({ id: m[1], ...JSON.parse(body) });
+        return response(200, { id: m[1] });
+      }
+    }
+    return null;
   }
 
   // ─── Publicar ─────────────────────────────────────────────────────────────

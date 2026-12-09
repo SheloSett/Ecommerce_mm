@@ -6,6 +6,9 @@ import { saleStatus, shippingText, paymentText, buyerText, saleMoney, canPrintLa
 import { formatPrice } from "../../utils/formatPrice";
 import LoadErrorRetry from "./LoadErrorRetry";
 import { saveBlob, openPdf, blobErrorText } from "../../utils/mlLabels";
+import { MlConversationModal } from "./MlInbox"; // los mensajes con el comprador (09/12/2026)
+import { useBadges } from "../../context/BadgeContext";
+import { packOf } from "../../utils/mlInbox";
 
 // Ventas de Mercado Libre adentro de Órdenes → Todos los pedidos (07/12/2026). Pedido del dueño: verlas junto
 // con los pedidos de la tienda, resaltadas, con los datos del cliente, de facturación, lo que pagó y lo que
@@ -189,9 +192,11 @@ function Row({ label, children, strong }) {
 /** El detalle de una venta. */
 // onChanged: algo de la venta cambió (se descontó un surtido): para que la lista de atrás se actualice.
 export function MlSaleModal({ orderId, onClose, onChanged }) {
+  const { fetchBadges } = useBadges(); // contestar o marcar leída cambia el contador del menú
   const [sale, setSale] = useState(null);
   const [error, setError] = useState("");
   const [printing, setPrinting] = useState(null); // "zip" | "pdf" mientras se trae
+  const [chat, setChat] = useState(false); // la conversación con el comprador (09/12/2026)
   const load = () => {
     setError("");
     mlApi.sale(orderId).then((r) => setSale(r.data.sale)).catch((err) => setError(errorText(err, "No se pudo cargar la venta")));
@@ -236,7 +241,8 @@ export function MlSaleModal({ orderId, onClose, onChanged }) {
               <div className="flex flex-wrap items-center gap-2">
                 <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${TONE[st.tone]}`}>{st.text}</span>
                 <span className="text-xs text-slate-500">{paymentText(sale)} · {shippingText(sale)}</span>
-                <a href={`https://www.mercadolibre.com.ar/ventas/${sale.orderId}/detalle`} target="_blank" rel="noopener noreferrer" className="ml-auto text-xs text-blue-600 underline">Abrir en Mercado Libre</a>
+                <button type="button" onClick={() => setChat(true)} className="ml-auto px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700">Mensajes con el comprador</button>
+                <a href={`https://www.mercadolibre.com.ar/ventas/${sale.orderId}/detalle`} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">Abrir en Mercado Libre</a>
               </div>
               {sale.detailsError && <p className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-xs text-amber-900">Todavía no se pudieron traer el envío o la facturación ({sale.detailsError}). Se vuelve a intentar solo en unos minutos.</p>}
 
@@ -329,6 +335,7 @@ export function MlSaleModal({ orderId, onClose, onChanged }) {
           )}
         </div>
       </div>
+      {chat && sale && <MlConversationModal pack={packOf(sale)} onClose={() => setChat(false)} onChanged={fetchBadges} />}
     </div>
   );
 }

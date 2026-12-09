@@ -57,6 +57,8 @@ const TABLES = {
     defaults: () => ({ version: 1, state: "draft" }),
   },
   pubFoto: { fields: ["id", "fichaId", "url", "digest", "position", "createdAt"], defaults: () => ({ position: 0 }) },
+  // Preguntas y mensajes de Mercado Libre (09/12/2026): lo ya avisado va en site_config (clave mlInboxSeen)
+  siteConfig: { fields: ["id", "key", "value"], defaults: () => ({}) },
 };
 
 function cmp(a, b) {

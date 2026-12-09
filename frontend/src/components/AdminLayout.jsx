@@ -41,6 +41,11 @@ export default function AdminLayout({ children, title }) {
   const { badges } = useBadges();
 
   const hasPermission = (key) => isSuperAdmin || user?.permissions?.includes(key);
+  // Preguntas, mensajes y reclamos de Mercado Libre sin contestar. "!" si no se pudo consultar: no mostrar nada
+  // se leería como "no hay" (09/12/2026).
+  const mlBadge = badges.mercadoLibre > 0 ? badges.mercadoLibre : badges.mercadoLibreError ? "!" : 0;
+  // Quien ve las órdenes pero no los productos no tiene el menú Mercado Libre: las preguntas van en Órdenes.
+  const mlInOrders = !hasPermission("productos");
 
   const allNavItems = [
     { path: "/admin",            label: "Dashboard",  icon: "📊", permission: "finanzas" },
@@ -50,11 +55,13 @@ export default function AdminLayout({ children, title }) {
       icon: "🛒",
       permission: "ordenes",
       // Cuando el sidebar está colapsado muestra la suma total de ambos contadores
-      badge: badges.cotizaciones + badges.ordenesPendientes,
+      badge: badges.cotizaciones + badges.ordenesPendientes + (mlInOrders ? badges.mercadoLibre : 0),
+      also: mlInOrders ? ["/admin/mercadolibre/preguntas"] : [],
       subItems: [
         { label: "Todos los pedidos", tab: "",             badge: badges.ordenesPendientes },
         { label: "Cotizaciones",      tab: "cotizaciones", badge: badges.cotizaciones },
         { label: "Etiquetas de envío", href: "/admin/ordenes/etiquetas" },
+        ...(mlInOrders ? [{ label: "Preguntas de Mercado Libre", href: "/admin/mercadolibre/preguntas", badge: mlBadge }] : []),
       ],
     },
     {
@@ -96,8 +103,11 @@ export default function AdminLayout({ children, title }) {
       label: "Mercado Libre",
       icon: "🤝",
       permission: "productos",
-      also: ["/admin/publicador"],
+      also: ["/admin/publicador", "/admin/mercadolibre/preguntas"],
+      // Preguntas, mensajes y reclamos sin contestar (09/12/2026)
+      badge: mlBadge,
       subItems: [
+        { label: "Preguntas y mensajes", href: "/admin/mercadolibre/preguntas", badge: mlBadge },
         { label: "Vincular publicaciones", tab: "" },
         { label: "En la web y no en ML", tab: "faltan" },
         // El publicador de trastienda: fotos → Claude → web y Mercado Libre
@@ -227,8 +237,8 @@ export default function AdminLayout({ children, title }) {
               >
                 <span>{item.icon}</span>
                 <span className="flex-1">{item.label}</span>
-                {item.badge > 0 && (
-                  <span className="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-xs font-bold flex items-center justify-center leading-none">
+                {(item.badge > 0 || item.badge === "!") && (
+                  <span title={item.badge === "!" ? "No se pudo consultar: entrá para ver qué pasó" : undefined} className="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-xs font-bold flex items-center justify-center leading-none">
                     {item.badge > 99 ? "99+" : item.badge}
                   </span>
                 )}
@@ -277,8 +287,8 @@ export default function AdminLayout({ children, title }) {
                         }`}
                       >
                         <span className="flex-1">{sub.label}</span>
-                        {sub.badge > 0 && (
-                          <span className="min-w-[18px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                        {(sub.badge > 0 || sub.badge === "!") && (
+                          <span title={sub.badge === "!" ? "No se pudo consultar: entrá para ver qué pasó" : undefined} className="min-w-[18px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center leading-none">
                             {sub.badge > 99 ? "99+" : sub.badge}
                           </span>
                         )}

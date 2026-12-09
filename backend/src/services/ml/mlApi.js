@@ -322,6 +322,82 @@ function getShipmentLabel(token, shipmentId, opts = {}) {
   return getShipmentLabels(token, [shipmentId], { ...opts, format: "pdf" });
 }
 
+// ─── Preguntas, mensajes y reclamos (09/12/2026, ver mlInbox.js) ────────────
+// Mismas direcciones que usaba la trastienda (igwt-publicador-ml/equipo/gateway.py).
+const numId = (v) => /^\d{1,20}$/.test(String(v ?? ""));
+
+// Preguntas sin responder de la cuenta (hasta 50; las mismas opciones que usaba la trastienda).
+function searchQuestions(token, sellerId, opts = {}) {
+  if (!isId("user", sellerId)) return Promise.resolve(bad("Usuario inválido"));
+  const q = new URLSearchParams({ seller_id: sellerId, status: "UNANSWERED", limit: "50", api_version: "4" });
+  return call({ path: `/questions/search?${q}`, token, ...opts });
+}
+function getQuestion(token, questionId, opts = {}) {
+  if (!numId(questionId)) return Promise.resolve(bad("Pregunta inválida"));
+  return call({ path: `/questions/${questionId}?api_version=4`, token, ...opts });
+}
+// Lo que ya se contestó en esa publicación (para que la IA responda igual que antes).
+function itemAnsweredQuestions(token, itemId, opts = {}) {
+  if (!isId("item", itemId)) return Promise.resolve(bad("Publicación inválida"));
+  const q = new URLSearchParams({ item: itemId, status: "ANSWERED", limit: "8", sort_fields: "date_created", sort_types: "DESC", api_version: "4" });
+  return call({ path: `/questions/search?${q}`, token, ...opts });
+}
+// Escritura: si se corta, NO se sabe si entró (kind transient).
+function answerQuestion(token, questionId, text, opts = {}) {
+  // Va como número: más de 15 cifras se redondearía y la respuesta iría a otra pregunta.
+  if (!/^\d{1,15}$/.test(String(questionId ?? ""))) return Promise.resolve(bad("Pregunta inválida"));
+  return call({ method: "POST", path: "/answers", token, json: { question_id: Number(questionId), text: String(text) }, ...opts });
+}
+
+// Conversaciones de ventas con mensajes del comprador sin leer: { results: [{ resource: "/packs/<pack>/sellers/<yo>", count }] }
+function unreadMessages(token, opts = {}) {
+  return call({ path: "/messages/unread?role=seller&tag=post_sale", token, ...opts });
+}
+// La conversación de una venta (pack o venta suelta), de a 20 mensajes (offset para las siguientes). markRead
+// false: mirarla en la tienda no la da por leída en Mercado Libre; true: se da por leída (botón "Marcar como
+// leída" y después de contestar).
+function getConversation(token, packId, sellerId, { markRead = false, offset = 0, ...opts } = {}) {
+  if (!isId("order", String(packId)) || !isId("user", sellerId)) return Promise.resolve(bad("Conversación inválida"));
+  const q = new URLSearchParams({ tag: "post_sale", mark_as_read: markRead ? "true" : "false", limit: "20" });
+  if (offset > 0) q.set("offset", String(Math.min(10000, Math.floor(offset))));
+  return call({ path: `/messages/packs/${packId}/sellers/${sellerId}?${q}`, token, ...opts });
+}
+function sendMessage(token, packId, sellerId, buyerId, text, opts = {}) {
+  if (!isId("order", String(packId)) || !isId("user", sellerId) || !isId("user", String(buyerId))) return Promise.resolve(bad("Conversación inválida"));
+  return call({ method: "POST", path: `/messages/packs/${packId}/sellers/${sellerId}?tag=post_sale`, token,
+    json: { from: { user_id: sellerId }, to: { user_id: String(buyerId) }, text: String(text) }, ...opts });
+}
+// Las ventas de un carrito (pack): { orders: [{ id }] }
+function getPack(token, packId, opts = {}) {
+  if (!isId("order", String(packId))) return Promise.resolve(bad("Carrito inválido"));
+  return call({ path: `/packs/${packId}`, token, ...opts });
+}
+
+// Reclamos abiertos (de la cuenta y en los que la cuenta reclama: se filtran después por rol).
+function searchClaims(token, opts = {}) {
+  return call({ path: "/post-purchase/v1/claims/search?status=opened&limit=50", token, ...opts });
+}
+function getClaim(token, claimId, opts = {}) {
+  if (!numId(claimId)) return Promise.resolve(bad("Reclamo inválido"));
+  return call({ path: `/post-purchase/v1/claims/${claimId}`, token, ...opts });
+}
+// Lo que dice Mercado Libre del reclamo: título, problema, quién tiene que actuar.
+function getClaimDetail(token, claimId, opts = {}) {
+  if (!numId(claimId)) return Promise.resolve(bad("Reclamo inválido"));
+  return call({ path: `/post-purchase/v1/claims/${claimId}/detail`, token, ...opts });
+}
+function getClaimMessages(token, claimId, opts = {}) {
+  if (!numId(claimId)) return Promise.resolve(bad("Reclamo inválido"));
+  return call({ path: `/post-purchase/v1/claims/${claimId}/messages`, token, ...opts });
+}
+// receiverRole: "complainant" (el comprador) o "mediator" (Mercado Libre, cuando interviene).
+function sendClaimMessage(token, claimId, receiverRole, text, opts = {}) {
+  if (!numId(claimId)) return Promise.resolve(bad("Reclamo inválido"));
+  if (!["complainant", "mediator"].includes(receiverRole)) return Promise.resolve(bad("Destinatario inválido"));
+  return call({ method: "POST", path: `/post-purchase/v1/claims/${claimId}/actions/send-message`, token,
+    json: { receiver_role: receiverRole, message: String(text) }, ...opts });
+}
+
 function oauthToken(form, opts = {}) {
   return call({ method: "POST", path: "/oauth/token", form, ...opts });
 }
@@ -340,4 +416,6 @@ module.exports = {
   call, getMe, getItem, searchItemIds, putItemQuantity, oauthToken, authorizationUrl,
   domainDiscovery, getCategory, getCategoryAttributes, listingPrices, searchBySku, validateItem, createItem, setDescription, getDescription, getTrends,
   searchOrders, getOrder, getBillingInfo, getBillingInfoById, getShipment, getShipmentCosts, getShipmentLabel, getShipmentLabels,
+  searchQuestions, getQuestion, itemAnsweredQuestions, answerQuestion, unreadMessages, getConversation, sendMessage, getPack,
+  searchClaims, getClaim, getClaimDetail, getClaimMessages, sendClaimMessage,
 };

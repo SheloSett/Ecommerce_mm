@@ -172,6 +172,15 @@ export const mlApi = {
   saleAssorted:     (orderId, index, picks) => api.post(`/ml/sales/${orderId}/assorted`, { index, picks }, { timeout: 30000 }),
   saleAssortedUndo: (orderId, index) => api.delete(`/ml/sales/${orderId}/assorted/${index}`, { timeout: 30000 }),
   saleLabels:   (orderIds, format = "zip") => api.post("/ml/sales/labels", { orderIds, format }, { responseType: "blob", timeout: 90000 }),
+  // Preguntas, mensajes y reclamos (09/12/2026). inbox(true): consulta Mercado Libre antes de responder.
+  inbox:          (refresh = false) => api.get("/ml/inbox", { params: refresh ? { refresh: 1 } : {}, timeout: 60000 }),
+  suggestAnswer:  (id) => api.post(`/ml/inbox/questions/${id}/suggest`, null, { timeout: 120000 }),
+  answerQuestion: (id, text) => api.post(`/ml/inbox/questions/${id}/answer`, { text }, { timeout: 45000 }),
+  conversation:   (pack) => api.get(`/ml/inbox/packs/${pack}`, { timeout: 30000 }),
+  sendMessage:    (pack, text, lastSeenAt) => api.post(`/ml/inbox/packs/${pack}/messages`, { text, lastSeenAt }, { timeout: 45000 }),
+  markRead:       (pack, lastSeenAt) => api.post(`/ml/inbox/packs/${pack}/read`, { lastSeenAt }, { timeout: 30000 }),
+  claim:          (id) => api.get(`/ml/inbox/claims/${id}`, { timeout: 30000 }),
+  claimReply:     (id, to, text) => api.post(`/ml/inbox/claims/${id}/messages`, { to, text }, { timeout: 45000 }),
   skipProduct:  (productId, skip) => api.post(`/ml/missing/${productId}/skip`, { skip }),
   dismissMatch: (productId, poolId) => api.post(`/ml/missing/${productId}/dismiss`, { poolId }),
   // Publicar en Mercado Libre: el borrador lo arma la IA (puede tardar más de un minuto)

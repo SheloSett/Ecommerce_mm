@@ -182,9 +182,11 @@ async function whatsappQr() {
 //   whatsappAbandonedCart  "false" = el recordatorio de carrito abandonado solo por email (por defecto también
 //                          por WhatsApp; el recordatorio en sí se prende en Emails → Automáticos)
 //   whatsappRestock        "false" = el recordatorio de restock a mayoristas solo por email (por defecto también)
+//   whatsappMlInbox        "false" = sin avisos de preguntas, mensajes y reclamos de Mercado Libre (09/12/2026,
+//                          services/ml/mlInbox.js; por defecto se avisan, a los mismos números que los pedidos)
 //   footerPhone            el teléfono de la tienda (el del pie de la web): va en la firma de los avisos
 // (whatsappAbandonedCart / whatsappRestock: pedido de la clienta, 25/11/2026, "carritos abandonados... restock")
-const SETTING_KEYS = ["whatsappAdminNumbers", "whatsappNewOrder", "whatsappCustomerStatus", "whatsappDailyLimit", "whatsappAbandonedCart", "whatsappRestock", "footerPhone"];
+const SETTING_KEYS = ["whatsappAdminNumbers", "whatsappNewOrder", "whatsappCustomerStatus", "whatsappDailyLimit", "whatsappAbandonedCart", "whatsappRestock", "whatsappMlInbox", "footerPhone"];
 const DEFAULT_DAILY_LIMIT = 100;
 const MAX_DAILY_LIMIT = 400;
 
@@ -198,11 +200,12 @@ async function getWhatsappSettings() {
     dailyLimit: Math.min(MAX_DAILY_LIMIT, parseInt(v.whatsappDailyLimit, 10) > 0 ? parseInt(v.whatsappDailyLimit, 10) : DEFAULT_DAILY_LIMIT),
     abandonedCart: v.whatsappAbandonedCart !== "false",
     restock: v.whatsappRestock !== "false",
+    mlInbox: v.whatsappMlInbox !== "false",
     storePhone: v.footerPhone || "1150395166",
   };
 }
 
-async function saveWhatsappSettings({ adminNumbers, newOrder, customerStatus, dailyLimit, abandonedCart, restock }) {
+async function saveWhatsappSettings({ adminNumbers, newOrder, customerStatus, dailyLimit, abandonedCart, restock, mlInbox }) {
   const upsert = (key, value) => prisma.siteConfig.upsert({ where: { key }, update: { value }, create: { key, value } });
   const ops = [];
   if (adminNumbers !== undefined) {
@@ -217,6 +220,7 @@ async function saveWhatsappSettings({ adminNumbers, newOrder, customerStatus, da
   if (customerStatus !== undefined) ops.push(upsert("whatsappCustomerStatus", customerStatus ? "true" : "false"));
   if (abandonedCart !== undefined) ops.push(upsert("whatsappAbandonedCart", abandonedCart ? "true" : "false"));
   if (restock !== undefined) ops.push(upsert("whatsappRestock", restock ? "true" : "false"));
+  if (mlInbox !== undefined) ops.push(upsert("whatsappMlInbox", mlInbox ? "true" : "false"));
   if (dailyLimit !== undefined) {
     const n = parseInt(dailyLimit, 10);
     if (!(n >= 10 && n <= MAX_DAILY_LIMIT)) return { error: `El tope por día tiene que ser entre 10 y ${MAX_DAILY_LIMIT}` };

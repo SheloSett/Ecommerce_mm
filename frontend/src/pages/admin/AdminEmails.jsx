@@ -521,7 +521,7 @@ function WhatsappQrModal({ onClose, onConnected }) {
 function WhatsappTab() {
   const [showQr, setShowQr] = useState(false);
   const [data, setData] = useState(null);
-  const [form, setForm] = useState({ adminNumbers: "", newOrder: true, customerStatus: true, dailyLimit: 100, abandonedCart: true, restock: true });
+  const [form, setForm] = useState({ adminNumbers: "", newOrder: true, customerStatus: true, dailyLimit: 100, abandonedCart: true, restock: true, mlInbox: true });
   const [saving, setSaving] = useState(false);
   const [testTo, setTestTo] = useState("");
   const [busy, setBusy] = useState("");
@@ -536,7 +536,7 @@ function WhatsappTab() {
         setData(r.data);
         setForm({
           adminNumbers: (r.data.adminNumbers || []).join(", "), newOrder: r.data.newOrder, customerStatus: r.data.customerStatus,
-          dailyLimit: r.data.dailyLimit, abandonedCart: r.data.abandonedCart, restock: r.data.restock,
+          dailyLimit: r.data.dailyLimit, abandonedCart: r.data.abandonedCart, restock: r.data.restock, mlInbox: r.data.mlInbox !== false,
         });
       })
       // Antes: .catch((e) => toast.error(e.response?.data?.error || "No se pudo leer la configuración de WhatsApp"));
@@ -665,6 +665,16 @@ function WhatsappTab() {
           <span>
             <span className="block text-sm text-slate-800 font-medium">📦 Al cliente, el estado de su pedido</span>
             <span className="block text-xs text-slate-500">Cuando se aprueba el pago y cuando está listo para retirar o despachado. Al celular que cargó en el pedido.</span>
+          </span>
+        </label>
+        {/* Preguntas, mensajes y reclamos de Mercado Libre (09/12/2026), a los mismos números de arriba */}
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input type="checkbox" checked={form.mlInbox} onChange={(e) => setForm({ ...form, mlInbox: e.target.checked })} className="w-4 h-4 mt-0.5" />
+          <span>
+            <span className="block text-sm text-slate-800 font-medium">Preguntas y mensajes de Mercado Libre, a nosotros</span>
+            <span className="block text-xs text-slate-500">
+              Cada pregunta nueva, mensaje de un comprador o novedad en un reclamo, con el link para contestar desde el panel. A los mismos números de arriba; lo que llega junto sale en un solo mensaje (como mucho uno cada 5 minutos).
+            </span>
           </span>
         </label>
         {/* Carrito abandonado y restock (25/11/2026): el mismo recordatorio del email, también por WhatsApp */}

@@ -48,6 +48,17 @@ router.get("/sales/:orderId/label",  authMiddleware, adminMiddleware, requireAny
 // Varias ventas juntas: el .zip con todas las etiquetas y la hoja de control completa (09/12/2026)
 router.post("/sales/labels",        authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.saleLabels);
 
+// Preguntas, mensajes y reclamos (09/12/2026, ver services/ml/mlInbox.js): Órdenes o Productos
+const inbox = require("../controllers/mlInbox.controller");
+router.get("/inbox",                        authMiddleware, adminMiddleware, requireAnyPermission("ordenes", "productos"), inbox.inbox);
+router.post("/inbox/questions/:id/suggest", authMiddleware, adminMiddleware, requireAnyPermission("ordenes", "productos"), inbox.suggest);
+router.post("/inbox/questions/:id/answer",  authMiddleware, adminMiddleware, requireAnyPermission("ordenes", "productos"), inbox.answer);
+router.get("/inbox/packs/:pack",            authMiddleware, adminMiddleware, requireAnyPermission("ordenes", "productos"), inbox.conversation);
+router.post("/inbox/packs/:pack/messages",  authMiddleware, adminMiddleware, requireAnyPermission("ordenes", "productos"), inbox.send);
+router.post("/inbox/packs/:pack/read",      authMiddleware, adminMiddleware, requireAnyPermission("ordenes", "productos"), inbox.markRead);
+router.get("/inbox/claims/:id",             authMiddleware, adminMiddleware, requireAnyPermission("ordenes", "productos"), inbox.claim);
+router.post("/inbox/claims/:id/messages",   authMiddleware, adminMiddleware, requireAnyPermission("ordenes", "productos"), inbox.claimReply);
+
 // En la página y no en Mercado Libre (los vínculos se hacen con /pools/:id/link)
 router.get("/missing",                       authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.listMissing);
 router.get("/missing/:productId",              authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.missingOne);

@@ -206,6 +206,8 @@ function tokenMatches(given, expected) {
 }
 
 const STOCK_TOPICS = new Set(["stock-location", "stock-locations", "stock_locations"]);
+// Preguntas, mensajes y reclamos (09/12/2026): solo adelantan la próxima mirada (services/ml/mlInbox.js).
+const INBOX_TOPICS = new Set(["questions", "messages", "claims", "claims_actions", "post_purchase"]);
 let lastWebhookNoted = 0;
 
 async function handleNotification(body, { cfg = mlConfig(), now = new Date(), ctx = undefined } = {}) {
@@ -225,6 +227,8 @@ async function handleNotification(body, { cfg = mlConfig(), now = new Date(), ct
     if (ids.length) where = { id: { in: ids } };
   } else if (STOCK_TOPICS.has(topic) && (m = resource.match(/^\/user-products\/(MLAU\d{3,20})\/stock$/))) {
     where = { userProductId: m[1] };
+  } else if (INBOX_TOPICS.has(topic)) {
+    require("../services/ml/mlInbox").noteChange();
   } else if (topic !== "orders_v2") {
     return { ignored: "tópico" };
   } else {

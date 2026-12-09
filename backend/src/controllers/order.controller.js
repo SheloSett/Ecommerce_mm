@@ -3624,7 +3624,10 @@ async function getBadgeCounts(req, res) {
         where: { paymentMethod: { not: "COTIZACION" }, status: "PENDING", seenByAdmin: false },
       }),
     ]);
-    res.json({ cotizaciones, devoluciones, clientes, solicitudesMayorista, ordenesPendientes });
+    // Preguntas, mensajes y reclamos de Mercado Libre sin contestar (09/12/2026): lo último que se miró, en memoria
+    // mercadoLibreError: no se pudo consultar (el menú muestra "!" en vez de nada, que parecería "no hay")
+    const ml = require("../services/ml/mlInbox").counts();
+    res.json({ cotizaciones, devoluciones, clientes, solicitudesMayorista, ordenesPendientes, mercadoLibre: ml.total, mercadoLibreError: ml.unknown });
   } catch (err) {
     console.error("getBadgeCounts error:", err);
     res.status(500).json({ error: "Error al obtener contadores" });
