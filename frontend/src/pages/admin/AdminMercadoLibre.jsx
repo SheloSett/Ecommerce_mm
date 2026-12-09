@@ -538,7 +538,7 @@ export default function AdminMercadoLibre() {
                         act(p, (id) => mlApi.activate(id, "web"), "Listo: Mercado Libre recibe el stock de la web en un par de minutos");
                       }}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50">
-                      Mantener el stock en Mercado Libre
+                      Pasar el stock de la web a Mercado Libre
                     </button>
                   )}
                   {p.productId && p.assorted && (
