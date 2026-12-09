@@ -11,6 +11,7 @@ const prisma = require("../../lib/prisma");
 const api = require("./mlApi");
 const mlPublish = require("./mlPublish");
 const { makeCtx, brake } = require("./mlSync");
+const JSZip = require("jszip"); // el .zip de las etiquetas, como el que baja Mercado Libre (09/12/2026)
 
 const FIRST_DAYS = 30;            // la primera vez: los últimos 30 días
 const OVERLAP_MS = 60 * 60 * 1000; // después: desde el último cambio visto menos 1 hora
@@ -402,20 +403,88 @@ async function summary({ from, to } = {}) {
   return out;
 }
 
-/** La etiqueta del envío en PDF: { ok, buffer } o { ok: false, status, error }. */
-async function label(orderId, rawCtx = {}) {
+// Ya salió de tus manos: la etiqueta no se imprime más. Mismo criterio que canPrintLabel del panel
+// (frontend/src/utils/mlSales.js): si cambia uno, cambiar el otro.
+const HANDED = new Set(["dropped_off", "picked_up", "in_hub", "in_packing_list", "in_warehouse"]);
+function printable(row) {
+  if (!row.shippingId) return false;
+  const s = row.shipping;
+  if (!s) return true; // todavía no se sabe: se deja probar
+  return ["ready_to_ship", "handling", "pending"].includes(s.status) && !HANDED.has(s.substatus);
+}
+const shortId = (orderId) => `…${String(orderId).slice(-6)}`;
+
+/**
+ * Las etiquetas de una o varias ventas, como las baja Mercado Libre (09/12/2026, pedido del dueño):
+ * - format "zip": un .zip con el .txt (ZPL) para la impresora térmica de 10x15 y un PDF con las etiquetas y la
+ *   hoja de control completa de todas las ventas elegidas;
+ * - format "pdf": solo ese PDF (para verlo o imprimirlo en hoja).
+ * Varias ventas de un mismo carrito comparten el envío: va una sola etiqueta.
+ * Nada se saltea en silencio: si alguna venta no tiene etiqueta (sin envío, ya despachada o no existe), no se
+ * baja nada y el error dice cuál.
+ * → { ok, buffer, format, count } o { ok: false, status, error }.
+ * Antes: label(orderId) → solo el PDF de una venta.
+ */
+async function labels(orderIds, { format = "zip" } = {}, rawCtx = {}) {
   const ctx = makeCtx(rawCtx);
-  const row = api.isId("order", String(orderId || "")) ? await prisma.mlSale.findUnique({ where: { orderId: String(orderId) } }) : null;
-  if (!row) return { ok: false, status: 404, error: "No existe esa venta" };
-  if (!row.shippingId) return { ok: false, status: 400, error: "Esta venta no tiene envío de Mercado Libre: se entrega en mano o lo acordás con el comprador." };
+  const ids = [...new Set((Array.isArray(orderIds) ? orderIds : [orderIds]).map((v) => String(v || "")))];
+  if (ids.length === 0) return { ok: false, status: 400, error: "Elegí al menos una venta" };
+  if (ids.length > 50) return { ok: false, status: 400, error: "Hasta 50 ventas por vez (es el máximo de Mercado Libre)" };
+  if (!ids.every((id) => api.isId("order", id))) return { ok: false, status: 400, error: "Venta inválida" };
+  if (!["zip", "pdf"].includes(format)) return { ok: false, status: 400, error: "Formato inválido" };
+
+  const rows = await prisma.mlSale.findMany({ where: { orderId: { in: ids } } });
+  const byId = new Map(rows.map((r) => [r.orderId, r]));
+  const missing = ids.filter((id) => !byId.has(id));
+  if (missing.length) return { ok: false, status: 404, error: ids.length === 1 ? "No existe esa venta" : `No existen las ventas ${missing.map(shortId).join(", ")}` };
+  const noShip = rows.filter((r) => !r.shippingId);
+  if (noShip.length) {
+    return { ok: false, status: 400, error: ids.length === 1
+      ? "Esta venta no tiene envío de Mercado Libre: se entrega en mano o lo acordás con el comprador."
+      : `Sin envío de Mercado Libre (se entregan en mano): ${noShip.map((r) => shortId(r.orderId)).join(", ")}. Sacalas de la selección.` };
+  }
+  const handed = rows.filter((r) => !printable(r));
+  if (handed.length) {
+    return { ok: false, status: 409, error: ids.length === 1
+      ? "La etiqueta solo se puede imprimir antes de despachar el paquete."
+      : `Ya despachadas, su etiqueta no se imprime más: ${handed.map((r) => shortId(r.orderId)).join(", ")}. Sacalas de la selección.` };
+  }
+  const shipments = [...new Set(rows.map((r) => String(r.shippingId)))];
+
   const s = await mlPublish.session(ctx);
   if (!s.ok) return { ok: false, status: s.status || 400, error: s.error };
-  const r = await api.getShipmentLabel(s.token, row.shippingId, { fetchImpl: ctx.fetchImpl });
-  if (!r.ok) {
+  const failed = async (r, what) => {
     if (r.kind === "rate_limit") await brake(ctx, r.retryAfterMs);
-    return { ok: false, status: r.kind === "rejected" || r.kind === "not_found" || r.kind === "forbidden" ? 409 : 502, error: `Mercado Libre no entregó la etiqueta: ${r.message}` };
+    return { ok: false, status: r.kind === "rejected" || r.kind === "not_found" || r.kind === "forbidden" ? 409 : 502, error: `Mercado Libre no entregó ${what}: ${r.message}` };
+  };
+
+  const pdf = await api.getShipmentLabels(s.token, shipments, { format: "pdf", fetchImpl: ctx.fetchImpl });
+  if (!pdf.ok) return failed(pdf, shipments.length === 1 ? "la etiqueta" : "las etiquetas");
+  if (format === "pdf") return { ok: true, buffer: pdf.buffer, format: "pdf", count: shipments.length };
+
+  const zpl = await api.getShipmentLabels(s.token, shipments, { format: "zpl2", fetchImpl: ctx.fetchImpl });
+  if (!zpl.ok) return failed(zpl, "las etiquetas para la impresora térmica");
+  const zip = new JSZip();
+  if (zpl.kind === "zip") {
+    // Lo que manda Mercado Libre (el .txt) va tal cual, con su nombre
+    const inner = await JSZip.loadAsync(zpl.buffer);
+    let files = 0;
+    for (const entry of Object.values(inner.files)) {
+      if (entry.dir) continue;
+      zip.file(entry.name.split("/").pop(), await entry.async("nodebuffer"));
+      files++;
+    }
+    if (files === 0) return { ok: false, status: 502, error: "Mercado Libre mandó el .zip de las etiquetas vacío" };
+  } else {
+    zip.file("Etiquetas.txt", zpl.buffer);
   }
-  return { ok: true, buffer: r.buffer };
+  zip.file(shipments.length === 1 ? "Etiqueta y hoja de control.pdf" : "Etiquetas y hoja de control.pdf", pdf.buffer);
+  const buffer = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+  return { ok: true, buffer, format: "zip", count: shipments.length };
+}
+/** La etiqueta de una venta en PDF (lo que hacía antes): { ok, buffer } o { ok: false, status, error }. */
+function label(orderId, rawCtx = {}) {
+  return labels([orderId], { format: "pdf" }, rawCtx);
 }
 
-module.exports = { saleFromOrder, shippingFromShipment, sellerShippingCost, billingFromInfo, netOf, sync, tick, noteOrder, list, get, label, status, summary, freezeCosts };
+module.exports = { saleFromOrder, shippingFromShipment, sellerShippingCost, billingFromInfo, netOf, sync, tick, noteOrder, list, get, label, labels, status, summary, freezeCosts };

@@ -282,13 +282,21 @@ function getShipmentCosts(token, shipmentId, opts = {}) {
   if (!isId("order", String(shipmentId))) return Promise.resolve(bad("Envío inválido"));
   return call({ path: `/shipments/${shipmentId}/costs`, token, ...opts });
 }
-// La etiqueta del envío en PDF. Devuelve { ok, buffer } o { ok:false, kind, status, message }.
-async function getShipmentLabel(token, shipmentId, { fetchImpl = globalThis.fetch } = {}) {
-  if (!isId("order", String(shipmentId))) return bad("Envío inválido");
+// Las etiquetas de uno o varios envíos (hasta 50, el máximo de Mercado Libre) en una sola descarga (09/12/2026):
+// - format "pdf": las etiquetas y la hoja de control, para ver o imprimir en hoja → { ok, buffer, kind: "pdf" };
+// - format "zpl2": lo que se manda a la impresora térmica de 10x15. Mercado Libre lo entrega en un .zip con el
+//   .txt adentro (kind "zip"); si alguna vez lo manda suelto, es el .txt mismo (kind "txt").
+// Error: { ok:false, kind, status, message }.
+// Antes: getShipmentLabel(token, shipmentId) → solo una etiqueta y solo en PDF.
+async function getShipmentLabels(token, shipmentIds, { format = "pdf", fetchImpl = globalThis.fetch } = {}) {
+  const ids = [...new Set((Array.isArray(shipmentIds) ? shipmentIds : [shipmentIds]).map(String))];
+  if (ids.length === 0 || ids.length > 50 || !ids.every((id) => isId("order", id))) return bad("Envío inválido");
+  if (!["pdf", "zpl2"].includes(format)) return bad("Formato de etiqueta inválido");
   let res;
   try {
-    res = await fetchImpl(`${API_BASE}/shipment_labels?shipment_ids=${shipmentId}&response_type=pdf`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/pdf" }, redirect: "error", signal: AbortSignal.timeout(20000),
+    res = await fetchImpl(`${API_BASE}/shipment_labels?shipment_ids=${ids.join(",")}&response_type=${format}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: format === "pdf" ? "application/pdf" : "application/zip, text/plain" },
+      redirect: "error", signal: AbortSignal.timeout(30000),
     });
   } catch {
     return { ok: false, kind: "transient", status: 0, message: "No se pudo conectar con Mercado Libre" };
@@ -299,10 +307,19 @@ async function getShipmentLabel(token, shipmentId, { fetchImpl = globalThis.fetc
     return { ok: false, kind: classify(res.status), status: res.status, message: reasonOf(data, `Mercado Libre respondió ${res.status}`) };
   }
   const buffer = Buffer.from(await res.arrayBuffer());
-  if (buffer.length > 5 * 1024 * 1024 || buffer.subarray(0, 4).toString("latin1") !== "%PDF") {
-    return { ok: false, kind: "bad_response", status: res.status, message: "Mercado Libre no devolvió una etiqueta en PDF" };
+  const head = buffer.subarray(0, 4).toString("latin1");
+  if (buffer.length > 20 * 1024 * 1024) return { ok: false, kind: "bad_response", status: res.status, message: "Mercado Libre devolvió un archivo demasiado grande" };
+  if (format === "pdf") {
+    if (head !== "%PDF") return { ok: false, kind: "bad_response", status: res.status, message: "Mercado Libre no devolvió las etiquetas en PDF" };
+    return { ok: true, status: res.status, buffer, kind: "pdf" };
   }
-  return { ok: true, status: res.status, buffer };
+  if (head === "PK\u0003\u0004") return { ok: true, status: res.status, buffer, kind: "zip" };
+  if (buffer.toString("latin1", 0, 400).includes("^XA")) return { ok: true, status: res.status, buffer, kind: "txt" };
+  return { ok: false, kind: "bad_response", status: res.status, message: "Mercado Libre no devolvió las etiquetas para la impresora térmica" };
+}
+// Una sola etiqueta en PDF (lo que hacía antes). Devuelve { ok, buffer } o { ok:false, kind, status, message }.
+function getShipmentLabel(token, shipmentId, opts = {}) {
+  return getShipmentLabels(token, [shipmentId], { ...opts, format: "pdf" });
 }
 
 function oauthToken(form, opts = {}) {
@@ -322,5 +339,5 @@ module.exports = {
   API_BASE, AUTH_URL, PATTERNS, isId, classify, reasonOf,
   call, getMe, getItem, searchItemIds, putItemQuantity, oauthToken, authorizationUrl,
   domainDiscovery, getCategory, getCategoryAttributes, listingPrices, searchBySku, validateItem, createItem, setDescription, getDescription, getTrends,
-  searchOrders, getOrder, getBillingInfo, getBillingInfoById, getShipment, getShipmentCosts, getShipmentLabel,
+  searchOrders, getOrder, getBillingInfo, getBillingInfoById, getShipment, getShipmentCosts, getShipmentLabel, getShipmentLabels,
 };

@@ -241,3 +241,90 @@ describe("ventas de Mercado Libre", () => {
     assert.equal(mlSales.billingFromInfo({}), null);
   });
 });
+
+// Etiquetas como las baja Mercado Libre (09/12/2026, pedido del dueño): el .zip con el .txt para la térmica de
+// 10x15 y el PDF con la hoja de control; varias ventas juntas con la hoja completa. Nada se saltea en silencio.
+describe("etiquetas de Mercado Libre", () => {
+  beforeEach(() => reset());
+  const JSZip = require("jszip");
+  const labelCalls = () => ml.calls.filter((c) => c.path.startsWith("/shipment_labels"));
+  const second = (extra = {}) => order({ id: 2000001111222444, buyer: { id: 99, nickname: "OTRO", first_name: "Beto", last_name: "Gómez" }, shipping: { id: 44556677890 }, ...extra });
+  const shipmentReady = (id, substatus = "ready_to_print") => ({ id: Number(id), status: "ready_to_ship", substatus, logistic_type: "self_service", mode: "me2", receiver_address: {} });
+
+  test("una venta: el .zip trae el .txt de Mercado Libre y el PDF con la hoja de control", async () => {
+    await mlSales.sync(ctx());
+    const r = await mlSales.labels(["2000001111222333"], { format: "zip" }, ctx());
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual([r.format, r.count], ["zip", 1]);
+    const zip = await JSZip.loadAsync(r.buffer);
+    assert.deepEqual(Object.keys(zip.files).sort(), ["Etiqueta de envio.txt", "Etiqueta y hoja de control.pdf"]);
+    assert.match(await zip.file("Etiqueta de envio.txt").async("string"), /\^XA\^FD44556677889/);
+    assert.match(await zip.file("Etiqueta y hoja de control.pdf").async("string"), /^%PDF/);
+    assert.deepEqual(labelCalls().map((c) => new URL("https://x" + c.path).searchParams.get("response_type")), ["pdf", "zpl2"]);
+  });
+
+  test("solo el PDF para ver: no pide el .txt", async () => {
+    await mlSales.sync(ctx());
+    const r = await mlSales.label("2000001111222333", ctx());
+    assert.equal(r.ok, true, r.error);
+    assert.match(r.buffer.toString("latin1"), /^%PDF/);
+    assert.equal(labelCalls().length, 1);
+  });
+
+  test("varias ventas: un solo pedido a Mercado Libre, y las de un mismo carrito llevan una sola etiqueta", async () => {
+    const third = order({ id: 2000001111222555, pack_id: 777, shipping: { id: 44556677889 } }); // mismo envío que la primera
+    ml.orders = [order(), second(), third];
+    ml.shipments.set("44556677890", shipmentReady("44556677890"));
+    await mlSales.sync(ctx());
+    const r = await mlSales.labels(["2000001111222333", "2000001111222444", "2000001111222555"], { format: "zip" }, ctx());
+    assert.equal(r.ok, true, r.error);
+    assert.equal(r.count, 2, "dos envíos");
+    const zip = await JSZip.loadAsync(r.buffer);
+    assert.ok(zip.file("Etiquetas y hoja de control.pdf"), "la hoja de control completa");
+    const txt = await zip.file("Etiqueta de envio.txt").async("string");
+    assert.equal((txt.match(/\^XA/g) || []).length, 2);
+    const ids = labelCalls().map((c) => new URL("https://x" + c.path).searchParams.get("shipment_ids"));
+    assert.deepEqual(ids, ["44556677889,44556677890", "44556677889,44556677890"]);
+  });
+
+  test("si Mercado Libre manda el .txt suelto, va como Etiquetas.txt", async () => {
+    ml.zplPlain = true;
+    await mlSales.sync(ctx());
+    const r = await mlSales.labels(["2000001111222333"], { format: "zip" }, ctx());
+    const zip = await JSZip.loadAsync(r.buffer);
+    assert.ok(zip.file("Etiquetas.txt"));
+  });
+
+  test("una venta ya despachada en la selección: no baja nada y dice cuál", async () => {
+    ml.orders = [order(), second()];
+    ml.shipments.set("44556677890", shipmentReady("44556677890", "dropped_off"));
+    await mlSales.sync(ctx());
+    const r = await mlSales.labels(["2000001111222333", "2000001111222444"], { format: "zip" }, ctx());
+    assert.equal(r.ok, false);
+    assert.equal(r.status, 409);
+    assert.match(r.error, /…222444/);
+    assert.equal(labelCalls().length, 0);
+  });
+
+  test("una venta sin envío en la selección: no baja nada y dice cuál", async () => {
+    ml.orders = [order(), second({ shipping: { id: null } })];
+    await mlSales.sync(ctx());
+    const r = await mlSales.labels(["2000001111222333", "2000001111222444"], { format: "zip" }, ctx());
+    assert.equal(r.status, 400);
+    assert.match(r.error, /…222444/);
+  });
+
+  test("si falla el .txt de Mercado Libre no se entrega un .zip a medias", async () => {
+    ml.labelsFail = { zpl2: 400 };
+    await mlSales.sync(ctx());
+    const r = await mlSales.labels(["2000001111222333"], { format: "zip" }, ctx());
+    assert.equal(r.ok, false);
+    assert.match(r.error, /impresora térmica/);
+  });
+
+  test("más de 50 ventas o ninguna: se rechaza", async () => {
+    const many = Array.from({ length: 51 }, (_, i) => String(2000001111222333 + i));
+    assert.equal((await mlSales.labels(many, { format: "zip" }, ctx())).status, 400);
+    assert.equal((await mlSales.labels([], { format: "zip" }, ctx())).status, 400);
+  });
+});

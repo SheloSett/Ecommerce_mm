@@ -153,6 +153,19 @@ class FakeMl {
       const offset = parseInt(u.searchParams.get("offset") || "0", 10);
       return response(200, { results: all.slice(offset, offset + 50), paging: { total: all.length, offset, limit: 50 } });
     }
+    // Etiquetas (09/12/2026): response_type=pdf → un "PDF" con los envíos; zpl2 → un .zip con el .txt, como lo manda
+    // Mercado Libre. ml.labelsFail = { pdf|zpl2: status } simula una falla; ml.zplPlain = true manda el .txt suelto.
+    if (method === "GET" && u.pathname === "/shipment_labels") {
+      const ids = (u.searchParams.get("shipment_ids") || "").split(",");
+      const type = u.searchParams.get("response_type");
+      if (this.labelsFail?.[type]) return response(this.labelsFail[type], { message: "shipment not ready_to_print" });
+      if (type === "pdf") return new Response(Buffer.from(`%PDF-1.4 etiquetas ${ids.join(",")}`), { status: 200, headers: { "Content-Type": "application/pdf" } });
+      const txt = ids.map((id) => `^XA^FD${id}^FS^XZ`).join("\n");
+      if (this.zplPlain) return new Response(Buffer.from(txt), { status: 200, headers: { "Content-Type": "text/plain" } });
+      const zip = new (require("jszip"))();
+      zip.file("Etiqueta de envio.txt", txt);
+      return new Response(await zip.generateAsync({ type: "nodebuffer" }), { status: 200, headers: { "Content-Type": "application/zip" } });
+    }
     if (method === "GET" && (m = u.pathname.match(/^\/shipments\/(\d+)(\/costs)?$/))) {
       if (this.salesFail?.shipment) return response(this.salesFail.shipment, { message: "falla" });
       const hit = (m[2] ? this.shipmentCosts : this.shipments)?.get(m[1]);

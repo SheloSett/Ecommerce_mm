@@ -5,6 +5,7 @@ import { mlApi } from "../../services/api";
 import { saleStatus, shippingText, paymentText, buyerText, saleMoney, canPrintLabel } from "../../utils/mlSales";
 import { formatPrice } from "../../utils/formatPrice";
 import LoadErrorRetry from "./LoadErrorRetry";
+import { saveBlob, openPdf, blobErrorText } from "../../utils/mlLabels";
 
 // Ventas de Mercado Libre adentro de Órdenes → Todos los pedidos (07/12/2026). Pedido del dueño: verlas junto
 // con los pedidos de la tienda, resaltadas, con los datos del cliente, de facturación, lo que pagó y lo que
@@ -17,15 +18,30 @@ const when = (iso) => (iso ? new Date(iso).toLocaleString("es-AR", { day: "2-dig
 const errorText = (err, fallback) => err?.response?.data?.error || fallback;
 
 /** Fila de la tabla de pedidos (11 columnas, las mismas que una orden). */
-export function MlSaleRow({ sale, onOpen }) {
+// selected / onToggleSelect: la casilla para bajar las etiquetas de varias ventas juntas (09/12/2026). Solo en las
+// que todavía se pueden imprimir.
+export function MlSaleRow({ sale, onOpen, selected = false, onToggleSelect }) {
   const st = saleStatus(sale.status);
   const units = (sale.items || []).reduce((s, it) => s + it.quantity, 0);
   const photo = (sale.items || [])[0]?.thumbnail || (sale.items || [])[0]?.product?.image || null;
+  const selectable = !!onToggleSelect && canPrintLabel(sale);
   return (
     // Sin fondo de color (el dueño: "que esté en amarillo no", se confunde con los pedidos nuevos): alcanza con el
-    // canal en amarillo. Sin casilla: las acciones en lote son de los pedidos de la tienda.
-    <tr onClick={onOpen} className="border-b border-slate-50 hover:bg-slate-50 cursor-pointer transition-colors">
-      <td className="px-4 py-3" />
+    // canal en amarillo. La casilla es solo para las etiquetas (las otras acciones en lote son de los pedidos de
+    // la tienda). Antes: sin casilla.
+    <tr onClick={onOpen} className={`border-b border-slate-50 hover:bg-slate-50 cursor-pointer transition-colors ${selected ? "bg-slate-50" : ""}`}>
+      <td className="px-4 py-3" onClick={(e) => selectable && e.stopPropagation()}>
+        {selectable && (
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={() => onToggleSelect(sale.orderId)}
+            title="Elegir para bajar su etiqueta junto con otras"
+            aria-label={`Elegir la etiqueta de la venta ${sale.orderId}`}
+            className="w-4 h-4 accent-slate-800 cursor-pointer"
+          />
+        )}
+      </td>
       <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-600 whitespace-nowrap" title={`Venta ${sale.orderId} de Mercado Libre`}>ML …{sale.orderId.slice(-6)}</td>
       <td className="px-4 py-3">
         <div className="flex items-center gap-2">
@@ -53,6 +69,38 @@ export function MlSaleRow({ sale, onOpen }) {
   );
 }
 
+/**
+ * Las etiquetas de las ventas elegidas (09/12/2026): un .zip con todas (el .txt para la térmica de 10x15 y el PDF
+ * con la hoja de control completa), o el PDF para verlo. printableCount: cuántas de la lista se pueden imprimir,
+ * para "Elegir todas".
+ */
+export function MlLabelsBar({ count, printableCount, busy, onZip, onPdf, onSelectAll, onClear }) {
+  if (!count && !printableCount) return null;
+  if (!count) {
+    return (
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+        <span>{printableCount} venta{printableCount === 1 ? "" : "s"} de Mercado Libre con la etiqueta lista para imprimir.</span>
+        <button type="button" onClick={onSelectAll} className="px-3 py-1 rounded-lg border border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50">Elegir todas</button>
+      </div>
+    );
+  }
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm">
+      <span className="font-semibold text-slate-800">{count} venta{count === 1 ? "" : "s"} de Mercado Libre elegida{count === 1 ? "" : "s"}</span>
+      {count < printableCount && <button type="button" onClick={onSelectAll} className="text-xs font-semibold text-slate-600 underline">Elegir las {printableCount}</button>}
+      <div className="ml-auto flex flex-wrap gap-2">
+        <button type="button" onClick={onZip} disabled={!!busy} title="El .txt para la impresora térmica de 10x15 y el PDF con la hoja de control completa" className="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-semibold disabled:opacity-50">
+          {busy === "zip" ? "Trayendo las etiquetas…" : "Descargar etiquetas (.zip)"}
+        </button>
+        <button type="button" onClick={onPdf} disabled={!!busy} className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-100 disabled:opacity-50">
+          {busy === "pdf" ? "Abriendo…" : "Ver PDF"}
+        </button>
+        <button type="button" onClick={onClear} disabled={!!busy} className="px-2 text-xs text-slate-500 hover:text-slate-800">Cancelar</button>
+      </div>
+    </div>
+  );
+}
+
 /** Renglón arriba de la tabla: cuántas ventas de ML hay, cuándo se trajeron y el botón para actualizar. */
 export function MlSalesBar({ info, error, busy, onRefresh, onRetry }) {
   if (error) return <LoadErrorRetry compact message={`Ventas de Mercado Libre: ${error}`} onRetry={onRetry} className="mb-3" />;
@@ -77,28 +125,26 @@ function Row({ label, children, strong }) {
 export function MlSaleModal({ orderId, onClose }) {
   const [sale, setSale] = useState(null);
   const [error, setError] = useState("");
-  const [printing, setPrinting] = useState(false);
+  const [printing, setPrinting] = useState(null); // "zip" | "pdf" mientras se trae
   const load = () => {
     setError("");
     mlApi.sale(orderId).then((r) => setSale(r.data.sale)).catch((err) => setError(errorText(err, "No se pudo cargar la venta")));
   };
   useEffect(() => { load(); }, [orderId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const printLabel = async () => {
-    setPrinting(true);
+  // "zip": el .txt para la térmica de 10x15 y el PDF, como lo baja Mercado Libre; "pdf": abrir el PDF (09/12/2026).
+  // Antes: solo abría el PDF.
+  const getLabel = async (format) => {
+    setPrinting(format);
     try {
-      const r = await mlApi.saleLabel(orderId);
-      const url = URL.createObjectURL(new Blob([r.data], { type: "application/pdf" }));
-      const w = window.open(url, "_blank");
-      if (!w) toast.error("El navegador bloqueó la ventana de la etiqueta: permití las ventanas emergentes.");
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      const r = await mlApi.saleLabel(orderId, format);
+      if (format === "zip") saveBlob(r.data, `etiqueta-ml-${orderId}.zip`, "application/zip");
+      else if (!openPdf(r.data)) toast.error("El navegador bloqueó la ventana de la etiqueta: permití las ventanas emergentes.");
     } catch (err) {
-      // El error viene como archivo (se pidió un PDF): leerle el texto
-      let text = "No se pudo traer la etiqueta";
-      try { text = JSON.parse(await err.response.data.text()).error || text; } catch { /* sin detalle */ }
-      toast.error(text, { duration: 8000 });
+      // El error viene como archivo (se pidió un archivo): leerle el texto
+      toast.error(await blobErrorText(err, "No se pudo traer la etiqueta"), { duration: 8000 });
     } finally {
-      setPrinting(false);
+      setPrinting(null);
     }
   };
 
@@ -201,9 +247,14 @@ export function MlSaleModal({ orderId, onClose }) {
                     <p className="text-[11px] text-slate-400 pt-1">La etiqueta solo se puede imprimir antes de despachar el paquete.</p>
                   )}
                   {canPrintLabel(sale) && (
-                    <button type="button" onClick={printLabel} disabled={printing} className="mt-2 px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-semibold disabled:opacity-50">
-                      {printing ? "Trayendo la etiqueta…" : "Imprimir etiqueta de Mercado Libre"}
-                    </button>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button type="button" onClick={() => getLabel("zip")} disabled={!!printing} title="El .txt para la impresora térmica de 10x15 y el PDF con la hoja de control, como lo baja Mercado Libre" className="px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-semibold disabled:opacity-50">
+                        {printing === "zip" ? "Trayendo la etiqueta…" : "Descargar etiqueta (.zip)"}
+                      </button>
+                      <button type="button" onClick={() => getLabel("pdf")} disabled={!!printing} className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200 disabled:opacity-50">
+                        {printing === "pdf" ? "Abriendo…" : "Ver PDF"}
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>

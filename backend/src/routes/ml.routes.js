@@ -43,6 +43,8 @@ router.get("/sales/summary",         authMiddleware, adminMiddleware, requireAny
 router.post("/sales/refresh",        authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.refreshSales);
 router.get("/sales/:orderId",        authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.getSale);
 router.get("/sales/:orderId/label",  authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.saleLabel);
+// Varias ventas juntas: el .zip con todas las etiquetas y la hoja de control completa (09/12/2026)
+router.post("/sales/labels",        authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.saleLabels);
 
 // En la página y no en Mercado Libre (los vínculos se hacen con /pools/:id/link)
 router.get("/missing",                       authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.listMissing);
