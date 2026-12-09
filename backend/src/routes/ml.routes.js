@@ -40,6 +40,8 @@ router.post("/link-by-title",        authMiddleware, adminMiddleware, requireAny
 // Ventas de Mercado Libre en Órdenes (solo lectura; permiso Órdenes)
 router.get("/sales",                 authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.listSales);
 router.get("/sales/summary",         authMiddleware, adminMiddleware, requireAnyPermission("finanzas", "metricas"), ml.salesSummary);
+router.post("/sales/:orderId/assorted",          authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.saleAssorted);
+router.delete("/sales/:orderId/assorted/:index", authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.saleAssortedUndo);
 router.post("/sales/refresh",        authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.refreshSales);
 router.get("/sales/:orderId",        authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.getSale);
 router.get("/sales/:orderId/label",  authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.saleLabel);

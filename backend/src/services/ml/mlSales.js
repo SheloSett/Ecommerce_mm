@@ -146,7 +146,11 @@ function keepCosts(items, oldItems) {
   const old = Array.isArray(oldItems) ? oldItems : [];
   return items.map((it) => {
     const prev = old.find((o) => o.itemId === it.itemId && (o.variationId || null) === (it.variationId || null) && o.cost != null);
-    return prev ? { ...it, cost: prev.cost, costAt: prev.costAt || null } : it;
+    const kept = prev ? { ...it, cost: prev.cost, costAt: prev.costAt || null } : it;
+    // Lo que se descontó de un surtido también queda (ver deductAssorted): si no, al volver a traer la venta
+    // se perdería y se podría descontar dos veces.
+    const done = old.find((o) => o.itemId === it.itemId && (o.variationId || null) === (it.variationId || null) && Array.isArray(o.picked));
+    return done ? { ...kept, picked: done.picked, pickedAt: done.pickedAt || null, pickedBy: done.pickedBy || null } : kept;
   });
 }
 async function freezeCosts(now = new Date()) {
@@ -310,7 +314,7 @@ async function attachProducts(sales) {
   const poolById = new Map(pools.map((p) => [p.id, p]));
   const products = await prisma.product.findMany({
     where: { id: { in: [...new Set(pools.map((p) => p.productId))] } },
-    select: { id: true, name: true, sku: true, images: true, cost: true, currency: true, variants: { select: { id: true, sku: true, cost: true, combination: true } } },
+    select: { id: true, name: true, sku: true, images: true, cost: true, currency: true, variants: { select: { id: true, sku: true, cost: true, combination: true, stock: true, stockUnlimited: true, active: true } } },
   });
   const productById = new Map(products.map((p) => [p.id, p]));
   const find = (it) => {
@@ -327,12 +331,110 @@ async function attachProducts(sales) {
       // el costo de una unidad vendida en Mercado Libre es el del producto por esa cantidad.
       cost: (v?.cost ?? p.cost) != null ? Math.round((v?.cost ?? p.cost) * (pool.unitsPerSale || 1) * 100) / 100 : null, currency: p.currency || "ARS",
       unitsPerSale: pool.unitsPerSale || 1, assorted: !!pool.assorted,
+      // Surtido: las variantes del producto, para decir cuáles salieron en esta venta
+      ...(pool.assorted ? { variants: (p.variants || []).filter((x) => x.active !== false).map((x) => ({
+        id: x.id, label: (Array.isArray(x.combination) ? x.combination.map((c) => c?.value).filter(Boolean).join(" / ") : "") || x.sku || `Variante ${x.id}`,
+        qty: x.stock, unlimited: !!x.stockUnlimited, // lo que hay hoy (solo para mostrar)
+      })) } : {}),
     };
   };
   return sales.map((s) => ({ ...s, items: (Array.isArray(s.items) ? s.items : []).map((it) => ({ ...it, product: find(it), thumbnail: photoOf(it) })) }));
 }
 
-const withNet = (s) => ({ ...s, net: netOf(s), netPending: s.shippingCost == null && s.status !== "cancelled" });
+// assortedPending: una venta pagada con algún producto surtido al que todavía no se le descontó el stock.
+const withNet = (s) => ({
+  ...s, net: netOf(s), netPending: s.shippingCost == null && s.status !== "cancelled",
+  assortedPending: s.status === "paid" && (Array.isArray(s.items) ? s.items : []).some((it) => it.product?.assorted && !Array.isArray(it.picked)),
+});
+
+// ── Surtidos: qué variantes salieron en una venta ──
+// Una publicación vinculada como "surtido" va con el producto entero (el cable que en Mercado Libre es una
+// sola publicación y en la web tiene 5 colores): el sistema no sabe qué color se mandó, así que no descuenta
+// solo. En el detalle de la venta el admin dice cuántas de cada variante salieron y recién ahí se descuenta.
+// Queda anotado en la línea de la venta (items[i].picked) para no descontar dos veces; se puede deshacer.
+const stockService = () => require("../stock.service");
+
+async function loadAssortedLine(orderId, index) {
+  if (!api.isId("order", String(orderId || ""))) return { error: "No existe esa venta", status: 404 };
+  const row = await prisma.mlSale.findUnique({ where: { orderId: String(orderId) } });
+  if (!row) return { error: "No existe esa venta", status: 404 };
+  const i = parseInt(index, 10);
+  const full = (await attachProducts([row]))[0];
+  const item = Number.isInteger(i) ? full.items[i] : null;
+  if (!item) return { error: "Esa línea no está en la venta", status: 404 };
+  if (!item.product?.assorted) return { error: "Ese producto no está vinculado como surtido", status: 409 };
+  return { row, i, item };
+}
+
+/** Descuenta de la web las variantes que salieron. picks: [{ variantId, qty }], que sumen lo vendido. */
+async function deductAssorted(orderId, index, picks, actor) {
+  const l = await loadAssortedLine(orderId, index);
+  if (l.error) return { ok: false, ...l };
+  const { row, i, item } = l;
+  if (row.status !== "paid") return { ok: false, status: 409, error: "Solo se descuenta el stock de una venta pagada" };
+  if (Array.isArray(item.picked)) return { ok: false, status: 409, error: "Esta venta ya tiene el stock descontado. Si te equivocaste, deshacelo primero." };
+  const need = item.quantity * (item.product.unitsPerSale || 1);
+  const byId = new Map(item.product.variants.map((v) => [v.id, v]));
+  const clean = [];
+  for (const p of Array.isArray(picks) ? picks : []) {
+    const variantId = parseInt(p?.variantId, 10);
+    const qty = Number(p?.qty);
+    if (!qty) continue;
+    if (!byId.has(variantId) || !Number.isInteger(qty) || qty < 0) return { ok: false, status: 400, error: "Revisá las cantidades: tienen que ser números enteros de las variantes de ese producto" };
+    if (clean.some((c) => c.variantId === variantId)) return { ok: false, status: 400, error: "Una variante está repetida" };
+    clean.push({ variantId, qty, label: byId.get(variantId).label });
+  }
+  const total = clean.reduce((a, c) => a + c.qty, 0);
+  if (total !== need) return { ok: false, status: 400, error: `Tienen que sumar ${need} (cargaste ${total})` };
+
+  const stock = stockService();
+  const short = [];
+  await stock.transaction(async (tx) => {
+    // Dentro de la transacción y con la venta releída: dos clics a la vez no descuentan dos veces.
+    const fresh = await tx.mlSale.findUnique({ where: { orderId: row.orderId } });
+    const items = Array.isArray(fresh?.items) ? fresh.items : [];
+    if (!items[i] || Array.isArray(items[i].picked)) throw Object.assign(new Error("ya"), { already: true });
+    await stock.lockUnits(tx, clean.map((c) => ({ productId: item.product.id, variantId: c.variantId })));
+    for (const c of clean) {
+      const r = await stock.adjustStock({
+        productId: item.product.id, variantId: c.variantId, delta: -c.qty, reason: stock.REASONS.VENTA_ML,
+        ref: { type: "ml", id: row.orderId }, actor: actor || "Panel", note: `Venta surtida de Mercado Libre ${row.orderId}`, tx,
+      });
+      if (r.ok && r.shortfall > 0) short.push(`${c.label}: faltaban ${r.shortfall}`);
+    }
+    items[i] = { ...items[i], picked: clean, pickedAt: new Date().toISOString(), pickedBy: actor ? String(actor).slice(0, 120) : null };
+    await tx.mlSale.update({ where: { orderId: row.orderId }, data: { items } });
+  }).catch((err) => { if (!err.already) throw err; });
+  const after = await prisma.mlSale.findUnique({ where: { orderId: row.orderId } });
+  if (!Array.isArray(after.items?.[i]?.picked)) return { ok: false, status: 500, error: "No se pudo descontar el stock" };
+  return { ok: true, picked: after.items[i].picked, short };
+}
+
+/** Deshace un descuento de surtido: devuelve el stock a esas variantes y deja la línea sin descontar. */
+async function undoAssorted(orderId, index, actor) {
+  const l = await loadAssortedLine(orderId, index);
+  if (l.error) return { ok: false, ...l };
+  const { row, i, item } = l;
+  if (!Array.isArray(item.picked)) return { ok: false, status: 409, error: "Esta venta no tiene el stock descontado" };
+  const stock = stockService();
+  await stock.transaction(async (tx) => {
+    const fresh = await tx.mlSale.findUnique({ where: { orderId: row.orderId } });
+    const items = Array.isArray(fresh?.items) ? fresh.items : [];
+    const picked = items[i]?.picked;
+    if (!Array.isArray(picked)) return;
+    await stock.lockUnits(tx, picked.map((c) => ({ productId: item.product.id, variantId: c.variantId })));
+    for (const c of picked) {
+      await stock.adjustStock({
+        productId: item.product.id, variantId: c.variantId, delta: c.qty, reason: stock.REASONS.CAMBIO_ML,
+        ref: { type: "ml", id: row.orderId }, actor: actor || "Panel", note: `Se deshizo el descuento de la venta surtida ${row.orderId}`, tx,
+      });
+    }
+    const { picked: _p, pickedAt: _a, pickedBy: _b, ...rest } = items[i];
+    items[i] = rest;
+    await tx.mlSale.update({ where: { orderId: row.orderId }, data: { items } });
+  });
+  return { ok: true };
+}
 
 /** Las ventas entre dos fechas (para intercalarlas en Órdenes), la más nueva primero. */
 async function list({ from, to, search, limit } = {}) {
@@ -487,4 +589,4 @@ function label(orderId, rawCtx = {}) {
   return labels([orderId], { format: "pdf" }, rawCtx);
 }
 
-module.exports = { saleFromOrder, shippingFromShipment, sellerShippingCost, billingFromInfo, netOf, sync, tick, noteOrder, list, get, label, labels, status, summary, freezeCosts };
+module.exports = { saleFromOrder, shippingFromShipment, sellerShippingCost, billingFromInfo, netOf, sync, tick, noteOrder, list, get, label, labels, status, summary, freezeCosts, deductAssorted, undoAssorted };

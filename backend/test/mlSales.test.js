@@ -235,6 +235,33 @@ describe("ventas de Mercado Libre", () => {
     assert.equal((await mlSales.summary({})).cost, 8000, "2 packs vendidos × 5 cables × $ 800");
   });
 
+  test("surtido: se dice qué variantes salieron y recién ahí baja el stock; no se descuenta dos veces; se puede deshacer", async () => {
+    db.product.push({ id: 7, name: "CABLE MINI PLUG", sku: "CAB", stock: 0, cost: 800, currency: "ARS" });
+    db.productVariant.push({ id: 71, productId: 7, stock: 10, combination: [{ name: "Color", value: "Negro" }] }, { id: 72, productId: 7, stock: 4, combination: [{ name: "Color", value: "Rojo" }] });
+    db.mlPool.push({ id: 3, key: "UP:MLAU1", productId: 7, variantId: null, active: false, status: "OK", unitsPerSale: 1, assorted: true });
+    db.mlListing.push({ id: 1, itemId: "MLA2340672061", variationId: "", poolId: 3, title: "Cable", status: "active" });
+    await mlSales.sync(ctx());
+    let s = (await mlSales.list({})).sales[0];
+    assert.equal(s.assortedPending, true);
+    assert.deepEqual(s.items[0].product.variants.map((v) => [v.label, v.qty]), [["Negro", 10], ["Rojo", 4]]);
+    assert.match((await mlSales.deductAssorted(s.orderId, 0, [{ variantId: 71, qty: 1 }], "Ana")).error, /sumar 2/);
+    assert.equal((await mlSales.deductAssorted(s.orderId, 0, [{ variantId: 99, qty: 2 }], "Ana")).ok, false);
+    const r = await mlSales.deductAssorted(s.orderId, 0, [{ variantId: 71, qty: 1 }, { variantId: 72, qty: 1 }], "Ana");
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual(db.productVariant.map((v) => v.stock), [9, 3]);
+    assert.equal((await mlSales.deductAssorted(s.orderId, 0, [{ variantId: 71, qty: 2 }], "Ana")).status, 409, "ya descontada");
+    assert.deepEqual(db.productVariant.map((v) => v.stock), [9, 3]);
+    // Al volver a traer la venta desde Mercado Libre, lo descontado no se pierde
+    ml.orders = [order({ last_updated: "2026-12-07T11:00:00.000-03:00" })];
+    await mlSales.sync(ctx());
+    s = (await mlSales.list({})).sales[0];
+    assert.equal(s.assortedPending, false);
+    assert.deepEqual(s.items[0].picked.map((p) => [p.label, p.qty]), [["Negro", 1], ["Rojo", 1]]);
+    assert.equal((await mlSales.undoAssorted(s.orderId, 0, "Ana")).ok, true);
+    assert.deepEqual(db.productVariant.map((v) => v.stock), [10, 4]);
+    assert.equal((await mlSales.list({})).sales[0].assortedPending, true);
+  });
+
   test("facturación en formato de lista (additional_info)", () => {
     const b = mlSales.billingFromInfo({ billing_info: { doc_type: "CUIT", doc_number: "30712345678", additional_info: [{ type: "BUSINESS_NAME", value: "ACME SA" }, { type: "TAXPAYER_TYPE_ID", value: "IVA Responsable Inscripto" }, { type: "STREET_NAME", value: "Rivadavia" }, { type: "STREET_NUMBER", value: "100" }] } });
     assert.deepEqual([b.name, b.docType, b.docNumber, b.taxType, b.address], ["ACME SA", "CUIT", "30712345678", "IVA Responsable Inscripto", "Rivadavia 100"]);

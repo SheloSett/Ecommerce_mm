@@ -17,6 +17,70 @@ const TONE = {
 const when = (iso) => (iso ? new Date(iso).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 const errorText = (err, fallback) => err?.response?.data?.error || fallback;
 
+// Surtido (09/12/2026): la publicación está vinculada con el producto entero (en Mercado Libre es una sola y en
+// la web tiene colores). El sistema no sabe qué color salió: acá se dice cuántas de cada variante se mandaron
+// y recién ahí se descuenta el stock de la web. Queda anotado en la venta; se puede deshacer.
+function AssortedBox({ orderId, index, item, paid, onChanged }) {
+  const need = item.quantity * (item.product.unitsPerSale || 1);
+  const [qty, setQty] = useState({});
+  const [busy, setBusy] = useState(false);
+  const total = Object.values(qty).reduce((a, n) => a + (parseInt(n, 10) || 0), 0);
+  const variants = item.product.variants || [];
+
+  if (Array.isArray(item.picked)) {
+    const undo = async () => {
+      if (!confirm("¿Deshacer el descuento? Las unidades vuelven al stock de la web.")) return;
+      setBusy(true);
+      try { await mlApi.saleAssortedUndo(orderId, index); toast.success("Deshecho: el stock volvió a la web"); onChanged(); }
+      catch (err) { toast.error(errorText(err, "No se pudo deshacer")); }
+      finally { setBusy(false); }
+    };
+    return (
+      <div className="mt-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2 py-1.5 text-xs text-emerald-900">
+        Stock descontado: {item.picked.map((p) => `${p.qty} ${p.label}`).join(", ")}{item.pickedBy ? ` · ${item.pickedBy}` : ""}.{" "}
+        <button type="button" onClick={undo} disabled={busy} className="underline font-semibold disabled:opacity-50">Deshacer</button>
+      </div>
+    );
+  }
+  if (!paid) return null;
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const picks = variants.map((v) => ({ variantId: v.id, qty: parseInt(qty[v.id], 10) || 0 })).filter((p) => p.qty > 0);
+      const r = await mlApi.saleAssorted(orderId, index, picks);
+      if (r.data.short?.length) toast.error(`Descontado, pero no alcanzaba el stock: ${r.data.short.join("; ")}. Quedó en 0.`, { duration: 9000 });
+      else toast.success("Stock descontado");
+      onChanged();
+    } catch (err) {
+      toast.error(errorText(err, "No se pudo descontar"), { duration: 8000 });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-1 rounded-lg bg-amber-50 border border-amber-300 p-2 space-y-2">
+      <div className="text-xs font-semibold text-amber-900">¿Qué mandaste? Tiene que sumar {need}. Recién ahí se descuenta el stock de la web.</div>
+      {variants.length === 0 && <div className="text-xs text-red-700">El producto de la web no tiene variantes activas.</div>}
+      <div className="flex flex-wrap gap-2">
+        {variants.map((v) => (
+          <label key={v.id} className="flex items-center gap-1 rounded-lg bg-white border border-slate-200 px-2 py-1 text-xs text-slate-700">
+            {v.label} <span className="text-slate-400">({v.unlimited ? "∞" : v.qty})</span>
+            <input type="number" min="0" max={need} value={qty[v.id] ?? ""} onChange={(e) => setQty((q) => ({ ...q, [v.id]: e.target.value }))}
+              className="w-14 rounded border border-slate-300 px-1 py-0.5 text-sm" />
+          </label>
+        ))}
+      </div>
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={submit} disabled={busy || total !== need} className="px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-semibold disabled:opacity-50">
+          {busy ? "Descontando…" : "Descontar del stock"}
+        </button>
+        <span className={`text-xs ${total === need ? "text-emerald-700" : "text-slate-500"}`}>Cargaste {total} de {need}</span>
+        {need === 1 && variants.length > 0 && <span className="text-xs text-slate-500">Poné 1 en el color que mandaste.</span>}
+      </div>
+    </div>
+  );
+}
+
 /** Fila de la tabla de pedidos (11 columnas, las mismas que una orden). */
 // selected / onToggleSelect: la casilla para bajar las etiquetas de varias ventas juntas (09/12/2026). Solo en las
 // que todavía se pueden imprimir.
@@ -59,6 +123,7 @@ export function MlSaleRow({ sale, onOpen, selected = false, onToggleSelect }) {
       <td className="px-4 py-3 whitespace-nowrap">
         <div className="font-semibold text-slate-800">{formatPrice(sale.total)}</div>
         {sale.status !== "cancelled" && <div className="text-[11px] text-slate-500">{sale.netPending ? "te deja ML: calculando…" : `te deja ML ${formatPrice(sale.net)}`}</div>}
+        {sale.assortedPending && <div className="text-[11px] font-semibold text-amber-700">Falta descontar el surtido</div>}
       </td>
       <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${TONE[st.tone]}`}>{st.text}</span></td>
       <td className="px-4 py-3 hidden sm:table-cell text-xs text-slate-500 whitespace-nowrap">{when(sale.dateCreated)}</td>
@@ -122,7 +187,8 @@ function Row({ label, children, strong }) {
 }
 
 /** El detalle de una venta. */
-export function MlSaleModal({ orderId, onClose }) {
+// onChanged: algo de la venta cambió (se descontó un surtido): para que la lista de atrás se actualice.
+export function MlSaleModal({ orderId, onClose, onChanged }) {
   const [sale, setSale] = useState(null);
   const [error, setError] = useState("");
   const [printing, setPrinting] = useState(null); // "zip" | "pdf" mientras se trae
@@ -213,6 +279,7 @@ export function MlSaleModal({ orderId, onClose }) {
                             {it.itemId && <Link to={`/admin/productos/mercadolibre?q=${encodeURIComponent(it.itemId)}`} className="font-semibold text-blue-700 underline">Vincular o crear en la web</Link>}
                           </div>
                         )}
+                      {it.product?.assorted && <AssortedBox orderId={sale.orderId} index={i} item={it} paid={sale.status === "paid"} onChanged={() => { load(); onChanged?.(); }} />}
                     </div>
                     <div className="text-right text-sm whitespace-nowrap"><div>{it.quantity} × {formatPrice(it.unitPrice)}</div><div className="font-semibold">{formatPrice(it.quantity * it.unitPrice)}</div></div>
                   </div>

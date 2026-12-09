@@ -168,6 +168,9 @@ export const mlApi = {
   // Antes: saleLabel: (orderId) => api.get(`/ml/sales/${orderId}/label`, { responseType: "blob", timeout: 40000 }),
   saleLabel:    (orderId, format = "pdf") => api.get(`/ml/sales/${orderId}/label`, { params: { format }, responseType: "blob", timeout: 60000 }),
   // Varias ventas juntas, con la hoja de control completa (09/12/2026)
+  // Surtidos: qué variantes salieron en una venta (descuenta el stock) y deshacerlo (09/12/2026)
+  saleAssorted:     (orderId, index, picks) => api.post(`/ml/sales/${orderId}/assorted`, { index, picks }, { timeout: 30000 }),
+  saleAssortedUndo: (orderId, index) => api.delete(`/ml/sales/${orderId}/assorted/${index}`, { timeout: 30000 }),
   saleLabels:   (orderIds, format = "zip") => api.post("/ml/sales/labels", { orderIds, format }, { responseType: "blob", timeout: 90000 }),
   skipProduct:  (productId, skip) => api.post(`/ml/missing/${productId}/skip`, { skip }),
   dismissMatch: (productId, poolId) => api.post(`/ml/missing/${productId}/dismiss`, { poolId }),

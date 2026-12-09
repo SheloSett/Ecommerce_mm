@@ -2588,7 +2588,7 @@ ${pagesHtml}
             onClear={() => setMlLabelSel([])}
           />
         )}
-        {mlOpen && <MlSaleModal orderId={mlOpen} onClose={() => setMlOpen(null)} />}
+        {mlOpen && <MlSaleModal orderId={mlOpen} onClose={() => setMlOpen(null)} onChanged={fetchMlSales} />}
 
         {/* Tabla */}
         {/* Wrapper relativo (sin overflow) para poder anclar las flechas laterales con sticky */}

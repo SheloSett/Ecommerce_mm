@@ -328,6 +328,27 @@ async function salesSummary(req, res) {
     res.status(500).json({ error: "No se pudo calcular lo de Mercado Libre" });
   }
 }
+// Surtidos: qué variantes salieron en una venta (descuenta el stock) y deshacerlo.
+async function saleAssorted(req, res) {
+  try {
+    const r = await mlSales.deductAssorted(req.params.orderId, req.body?.index, req.body?.picks, actorOf(req.user));
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+    res.json(r);
+  } catch (err) {
+    console.error("[mercadolibre] surtido:", err);
+    res.status(500).json({ error: "No se pudo descontar el stock" });
+  }
+}
+async function saleAssortedUndo(req, res) {
+  try {
+    const r = await mlSales.undoAssorted(req.params.orderId, req.params.index, actorOf(req.user));
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+    res.json(r);
+  } catch (err) {
+    console.error("[mercadolibre] deshacer surtido:", err);
+    res.status(500).json({ error: "No se pudo deshacer" });
+  }
+}
 async function refreshSales(req, res) {
   const days = Math.min(90, Math.max(0, parseInt(req.body?.days, 10) || 0)) || null;
   // Si justo las está trayendo sola (cada 10 minutos, o completando envíos), no es un error.
@@ -376,6 +397,7 @@ async function saleLabels(req, res) {
 
 module.exports = {
   linkBySkuPlan, linkBySkuApply, linkByTitlePlan, linkByTitleApply,
+  saleAssorted, saleAssortedUndo,
   listSales, getSale, refreshSales, saleLabel, saleLabels, salesSummary,
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,
