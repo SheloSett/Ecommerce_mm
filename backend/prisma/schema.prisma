@@ -1014,6 +1014,12 @@ model MlPool {
   review         Json?     // si quedó en REVISAR: los números y el motivo, para el panel
   linkedAt       DateTime?
   linkedBy       String?
+  // Packs (09/12/2026): una venta de esta publicación son unitsPerSale unidades del producto de la web
+  // ("Pack X5 Cable" = 5 cables). assorted: se entrega surtido, así que va vinculado con el producto entero
+  // (variantId null aunque el producto tenga variantes). Por ahora solo cuentan para el costo: un pozo con
+  // unitsPerSale > 1 o assorted no se puede activar (no comparte stock).
+  unitsPerSale   Int       @default(1)
+  assorted       Boolean   @default(false)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 

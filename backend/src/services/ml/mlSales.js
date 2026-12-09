@@ -322,7 +322,10 @@ async function attachProducts(sales) {
       id: p.id, name: p.name, sku: v?.sku || p.sku, variantId: v?.id || null,
       variant: v && Array.isArray(v.combination) ? v.combination.map((c) => c?.value).filter(Boolean).join(" / ") : null,
       image: Array.isArray(p.images) ? p.images[0] || null : null,
-      cost: v?.cost ?? p.cost ?? null, currency: p.currency || "ARS",
+      // Un pack: una venta de la publicación son varias unidades del producto (pool.unitsPerSale), así que
+      // el costo de una unidad vendida en Mercado Libre es el del producto por esa cantidad.
+      cost: (v?.cost ?? p.cost) != null ? Math.round((v?.cost ?? p.cost) * (pool.unitsPerSale || 1) * 100) / 100 : null, currency: p.currency || "ARS",
+      unitsPerSale: pool.unitsPerSale || 1, assorted: !!pool.assorted,
     };
   };
   return sales.map((s) => ({ ...s, items: (Array.isArray(s.items) ? s.items : []).map((it) => ({ ...it, product: find(it), thumbnail: photoOf(it) })) }));

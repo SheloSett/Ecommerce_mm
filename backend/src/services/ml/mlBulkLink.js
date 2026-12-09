@@ -23,6 +23,7 @@ async function plan() {
   const linked = new Set(pools.filter((p) => p.productId).map((p) => keyOf(p)));
   const unitsBySku = new Map();
   for (const u of units) {
+    if (u.assorted) continue; // "surtido" se elige a mano
     const sku = normSku(u.sku);
     if (!sku) continue;
     if (!unitsBySku.has(sku)) unitsBySku.set(sku, []);
@@ -102,7 +103,7 @@ async function planByTitle({ state = "active" } = {}) {
     linkableUnits(),
   ]);
   const linked = new Set(pools.filter((p) => p.productId).map((p) => keyOf(p)));
-  const free = units.filter((u) => !linked.has(keyOf(u))).map((u) => ({ u, words: wordsOf(u.name) }));
+  const free = units.filter((u) => !u.assorted && !linked.has(keyOf(u))).map((u) => ({ u, words: wordsOf(u.name) }));
   const byPool = new Map();
   for (const l of listings) {
     if (!l.poolId) continue;
@@ -113,7 +114,7 @@ async function planByTitle({ state = "active" } = {}) {
   // puede vincular con una VARIANTE de la web. Si el producto de la web no tiene variantes, vincular tres
   // colores con el mismo producto no cierra (el dueño lo encontró con el parlante, 07/12/2026): no se propone
   // el par y va a needVariants, con el producto de la web al que hay que crearle las variantes.
-  const whole = units.filter((u) => u.variantId == null).map((u) => ({ u, words: wordsOf(u.name) }));
+  const whole = units.filter((u) => u.variantId == null && !u.assorted).map((u) => ({ u, words: wordsOf(u.name) }));
   const out = { pairs: [], without: 0, needVariants: [] };
   for (const p of pools) {
     const ls = byPool.get(p.id);

@@ -291,6 +291,9 @@ async function linkableUnits() {
       units.push({ productId: p.id, variantId: null, name: p.name, sku: p.sku, qty: p.stock, stockUnlimited: p.stockUnlimited, image, slug: p.slug || null });
       continue;
     }
+    // El producto entero, para una publicación que se entrega surtida (un pack de colores variados): no es de
+    // ninguna variante. Solo para vincular a mano; las propuestas automáticas no lo usan (assorted: true).
+    units.push({ productId: p.id, variantId: null, assorted: true, name: `${p.name} — surtido (cualquier variante)`, sku: p.sku, qty: p.variants.reduce((a, v) => a + (v.stockUnlimited ? 0 : v.stock || 0), 0), stockUnlimited: p.variants.some((v) => v.stockUnlimited), image, slug: p.slug || null });
     for (const v of p.variants) {
       const combo = Array.isArray(v.combination) ? v.combination.map((c) => c?.value).filter(Boolean).join(" / ") : "";
       units.push({ productId: p.id, variantId: v.id, name: combo ? `${p.name} — ${combo}` : p.name, sku: v.sku || null, productSku: p.sku, qty: v.stock, stockUnlimited: v.stockUnlimited, image: v.image || image, slug: p.slug || null });
@@ -305,6 +308,7 @@ function suggestionsFor(listings, units) {
   const titleWords = wordsOf(listings.map((l) => l.title).join(" "));
   const scored = [];
   for (const u of units) {
+    if (u.assorted) continue; // "surtido" se elige a mano
     const bySku = u.sku && skus.has(normSku(u.sku));
     const score = bySku ? 2 : similarity(titleWords, wordsOf(u.name));
     if (bySku || score >= 0.5) scored.push({ ...u, score, by: bySku ? "sku" : "titulo" });

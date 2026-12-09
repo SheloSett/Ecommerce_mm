@@ -140,7 +140,8 @@ export const mlApi = {
   cycles:      (id) => api.get(`/ml/pools/${id}/cycles`),
   // Números de este momento para la ventana de Activar / Resolver (lee Mercado Libre)
   peek:        (id) => api.get(`/ml/pools/${id}/peek`, { timeout: 30000 }),
-  link:        (id, productId, variantId) => api.post(`/ml/pools/${id}/link`, { productId, variantId }),
+  // extra: { unitsPerSale, assorted } para un pack (09/12/2026)
+  link:        (id, productId, variantId, extra = {}) => api.post(`/ml/pools/${id}/link`, { productId, variantId, ...extra }),
   unlink:      (id) => api.post(`/ml/pools/${id}/unlink`),
   // activar y resolver leen Mercado Libre en el momento: pueden tardar más de lo normal
   activate:    (id, choice, number) => api.post(`/ml/pools/${id}/activate`, { choice, number }, { timeout: 30000 }),

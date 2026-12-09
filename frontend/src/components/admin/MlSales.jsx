@@ -160,7 +160,7 @@ export function MlSaleModal({ orderId, onClose }) {
                       <div className="font-medium text-slate-800">{it.title}</div>
                       <div className="text-xs text-slate-500">{[it.variation, it.sku ? `SKU ${it.sku}` : null, it.itemId].filter(Boolean).join(" · ")}</div>
                       {it.product
-                        ? <div className="text-xs text-emerald-700">En la web: <Link to={`/admin/productos?search=${encodeURIComponent(it.product.sku || it.product.name)}`} className="underline">{it.product.name}</Link>{it.product.variant ? ` (${it.product.variant})` : ""}{it.cost != null ? ` · costo de esta venta ${formatPrice(it.cost)}` : it.product.cost != null ? ` · costo ${formatPrice(it.product.cost, it.product.currency)}` : " · sin costo cargado"}</div>
+                        ? <div className="text-xs text-emerald-700">En la web: <Link to={`/admin/productos?search=${encodeURIComponent(it.product.sku || it.product.name)}`} className="underline">{it.product.name}</Link>{it.product.variant ? ` (${it.product.variant})` : ""}{it.product.unitsPerSale > 1 ? ` · pack de ${it.product.unitsPerSale}${it.product.assorted ? " surtido" : ""}` : ""}{it.cost != null ? ` · costo de esta venta ${formatPrice(it.cost)}` : it.product.cost != null ? ` · costo ${formatPrice(it.product.cost, it.product.currency)}` : " · sin costo cargado"}</div>
                         : (
                           <div className="text-xs text-amber-700">
                             Sin vincular con un producto de la web (no se sabe el costo).{" "}

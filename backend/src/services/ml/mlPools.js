@@ -79,6 +79,8 @@ async function listPools() {
     if (!byPool.has(l.poolId)) byPool.set(l.poolId, []);
     byPool.get(l.poolId).push(l);
   }
+  // Clave con "s" para el producto entero de un surtido (no pisa nada: un producto con variantes no tiene otra
+  // unidad sin variante).
   const unitByKey = new Map(units.map((u) => [`${u.productId}:${u.variantId ?? ""}`, u]));
   const linkedKeys = new Set(pools.filter((p) => p.productId).map((p) => `${p.productId}:${p.variantId ?? ""}`));
   return pools
@@ -89,6 +91,7 @@ async function listPools() {
       return {
         id: p.id, key: p.key, userProductId: p.userProductId,
         productId: p.productId, variantId: p.variantId, active: p.active, status: p.status,
+        unitsPerSale: p.unitsPerSale || 1, assorted: !!p.assorted,
         unit: unit ? { name: unit.name, sku: unit.sku, productSku: unit.productSku, qty: unit.qty, stockUnlimited: unit.stockUnlimited } : null,
         mlQty: p.lastRead?.qty ?? null, lastReadAt: p.lastReadAt, lastSyncAt: p.lastSyncAt,
         lastError: p.lastError, review: p.review, pendingWrite: p.writeTarget,
@@ -127,7 +130,9 @@ async function searchUnits(q) {
 function linkPool(id, body, actor) {
   return withLock(() => linkPoolLocked(id, body || {}, actor));
 }
-async function linkPoolLocked(id, { productId, variantId }, actor) {
+// unitsPerSale: cuántas unidades del producto de la web son una venta de esta publicación (un pack de 5 = 5).
+// assorted: se entrega surtido: va con el producto entero aunque tenga variantes (09/12/2026).
+async function linkPoolLocked(id, { productId, variantId, unitsPerSale, assorted }, actor) {
   const pool = await getPool(id);
   if (!pool) return fail("No existe ese pozo", 404);
   if (pool.active) return fail("Primero desactivá el vínculo actual");
@@ -135,18 +140,23 @@ async function linkPoolLocked(id, { productId, variantId }, actor) {
   const vid = variantId == null || variantId === "" ? null : toId(variantId);
   if (!pid || (variantId != null && variantId !== "" && !vid)) return fail("Elegí un producto de la página");
 
+  const units = unitsPerSale == null || unitsPerSale === "" ? 1 : Number(unitsPerSale);
+  if (!Number.isInteger(units) || units < 1 || units > 1000) return fail("Las unidades por venta tienen que ser un número entero entre 1 y 1000");
+  const isAssorted = assorted === true;
+  if (isAssorted && vid) return fail("Surtido es para el producto entero, sin elegir una variante");
   if (!vid) {
     const variants = await prisma.productVariant.count({ where: { productId: pid } });
-    if (variants > 0) return fail("Ese producto tiene variantes: vinculá la variante que corresponde");
+    if (variants > 0 && !isAssorted) return fail("Ese producto tiene variantes: vinculá la variante que corresponde, o marcá que se entrega surtido");
+    if (variants === 0 && isAssorted) return fail("Ese producto no tiene variantes: no hace falta marcarlo como surtido");
   }
   const unit = await unitInfo(pid, vid);
   if (!unit) return fail("No existe ese producto o variante");
 
   await prisma.mlPool.update({
     where: { id: pool.id },
-    data: { ...CLEAR_SYNC, productId: pid, variantId: vid, active: false, status: "OK", linkedAt: new Date(), linkedBy: actor ? String(actor).slice(0, 120) : null, dirty: true },
+    data: { ...CLEAR_SYNC, productId: pid, variantId: vid, unitsPerSale: units, assorted: isAssorted, active: false, status: "OK", linkedAt: new Date(), linkedBy: actor ? String(actor).slice(0, 120) : null, dirty: true },
   });
-  return { ok: true, unit };
+  return { ok: true, unit, unitsPerSale: units, assorted: isAssorted };
 }
 
 function unlinkPool(id) {
@@ -161,7 +171,7 @@ async function unlinkPoolLocked(id) {
   if (pool.active) return fail("Primero desactivá el vínculo (deja de compartir stock) y después desvinculalo", 409);
   await prisma.mlPool.update({
     where: { id: pool.id },
-    data: { ...CLEAR_SYNC, productId: null, variantId: null, active: false, status: "OK", linkedAt: null, linkedBy: null, dirty: false },
+    data: { ...CLEAR_SYNC, productId: null, variantId: null, unitsPerSale: 1, assorted: false, active: false, status: "OK", linkedAt: null, linkedBy: null, dirty: false },
   });
   return { ok: true };
 }
@@ -189,6 +199,9 @@ async function activatePoolLocked(id, { choice, number } = {}, actor, rawCtx = {
   // ventas de Mercado Libre sin leer. Un pozo activo frenado se arregla con Resolver (resolving).
   // Revisión del 30/11/2026: el panel escondía el botón, pero la API lo aceptaba.
   if (pool.active && !resolving) return fail("Este vínculo ya comparte stock", 409);
+  // Un pack (o un surtido) todavía no comparte stock: 1 venta son varias unidades de la web y el motor trabaja
+  // de a una. Sirve para el costo y la ganancia. Compartir stock con packs es el paso siguiente.
+  if ((pool.unitsPerSale || 1) > 1 || pool.assorted) return fail("Esta publicación está vinculada como pack o surtido: por ahora cuenta para el costo y la ganancia, pero todavía no comparte stock.", 409);
   const members = await prisma.mlListing.findMany({ where: { poolId: pool.id } });
   // Mercado Libre pasó la publicación a otro grupo y "Traer publicaciones" la movió a un pozo nuevo:
   // este quedó vacío. Antes la ventana fallaba con "El pozo no tiene publicaciones" sin decir qué hacer.

@@ -69,9 +69,12 @@ function Modal({ title, onClose, children }) {
 // Elegir el producto o la variante de la página para un pozo.
 function LinkModal({ pool, onClose, onDone }) {
   const [q, setQ] = useState("");
-  const [units, setUnits] = useState([]);
+  const [found, setUnits] = useState([]); // lo que devolvió el buscador
   const [searchError, setSearchError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Packs (09/12/2026): cuántas unidades del producto de la web son una venta de esta publicación.
+  const [perSaleText, setPerSaleText] = useState("1");
+  const perSale = Math.max(1, parseInt(perSaleText, 10) || 1);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -86,8 +89,8 @@ function LinkModal({ pool, onClose, onDone }) {
   const link = async (u) => {
     setBusy(true);
     try {
-      await mlApi.link(pool.id, u.productId, u.variantId);
-      toast.success("Vinculado. Para compartir stock, apretá Activar.");
+      await mlApi.link(pool.id, u.productId, u.variantId, { unitsPerSale: perSale, assorted: !!u.assorted });
+      toast.success(perSale > 1 || u.assorted ? "Vinculado como pack: ya cuenta para el costo y la ganancia." : "Vinculado. Para compartir stock, apretá Activar.");
       onDone();
     } catch (err) {
       toast.error(errorText(err, "No se pudo vincular"));
@@ -124,6 +127,13 @@ function LinkModal({ pool, onClose, onDone }) {
           {first?.permalink && <a href={first.permalink} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">Ver la publicación</a>}
         </div>
       </div>
+      <div className="rounded-xl border border-slate-200 p-3 space-y-1">
+        <label className="flex items-center gap-2 text-sm text-slate-700">
+          ¿Cuántas unidades del producto de la web son una venta de esta publicación?
+          <input type="number" min="1" max="1000" value={perSaleText} onChange={(e) => setPerSaleText(e.target.value)} className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm" />
+        </label>
+        <p className="text-xs text-slate-500">Dejá 1 si es el mismo artículo. Si la publicación es un pack (por ejemplo "Pack X5"), poné 5 y vinculala con el producto suelto: el costo de cada venta va a ser 5 veces el del producto. Si el pack se entrega surtido, buscá el producto y elegí la opción que dice «surtido». Un pack por ahora no comparte stock.</p>
+      </div>
       {pool.suggestions?.length > 0 && (
         <div className="space-y-2">
           <div className="text-xs font-semibold text-slate-500 uppercase">Sugeridos</div>
@@ -133,9 +143,9 @@ function LinkModal({ pool, onClose, onDone }) {
       <div className="space-y-2">
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nombre o SKU…"
           className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-        {units.map((u) => <Row key={`${u.productId}:${u.variantId ?? ""}`} u={u} />)}
+        {found.map((u) => <Row key={`${u.productId}:${u.variantId ?? ""}:${u.assorted ? "s" : ""}`} u={u} />)}
         {searchError && <p className="text-xs text-red-600">{searchError}</p>}
-        {q.trim().length >= 2 && units.length === 0 && !searchError && <p className="text-xs text-slate-400">Sin resultados.</p>}
+        {q.trim().length >= 2 && found.length === 0 && !searchError && <p className="text-xs text-slate-400">Sin resultados.</p>}
       </div>
     </Modal>
   );
@@ -464,6 +474,11 @@ export default function AdminMercadoLibre() {
                       </div>
                     ))}
                     <span className={`inline-block mt-1 px-2 py-0.5 rounded-full text-xs font-semibold ${TONE[st.tone]}`}>{st.text}</span>
+                    {p.productId && (p.unitsPerSale > 1 || p.assorted) && (
+                      <span className="inline-block mt-1 ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-800" title="Cuenta para el costo y la ganancia. Todavía no comparte stock.">
+                        Pack: 1 venta = {p.unitsPerSale} de la web{p.assorted ? " · surtido" : ""}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -498,7 +513,10 @@ export default function AdminMercadoLibre() {
                       title="No está en la web: crearlo con los datos de esta publicación"
                       className="px-3 py-1.5 rounded-lg border border-blue-300 text-blue-700 text-xs font-semibold hover:bg-blue-50">🌐 Crear en la web</button>
                   )}
-                  {p.productId && !p.active && p.status === "OK" && (
+                  {p.productId && !p.active && p.status === "OK" && (p.unitsPerSale > 1 || p.assorted) && (
+                    <span className="self-center text-xs text-slate-500">Pack: todavía no comparte stock.</span>
+                  )}
+                  {p.productId && !p.active && p.status === "OK" && !(p.unitsPerSale > 1 || p.assorted) && (
                     <button type="button" onClick={() => setModal({ type: "activate", pool: p })}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Activar</button>
                   )}

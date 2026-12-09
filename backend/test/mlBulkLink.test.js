@@ -110,3 +110,48 @@ describe("vincular por SKU", () => {
     assert.equal((await bulk.apply([], "Ana")).ok, false);
   });
 });
+
+describe("packs y surtidos al vincular", () => {
+  const mlPools = require("../src/services/ml/mlPools");
+  beforeEach(() => {
+    n = 0;
+    db = { mlAccount: [], mlPool: [], mlListing: [], mlCycle: [], product: [], productVariant: [], movements: [] };
+    db.product.push({ id: 1, name: "CABLE", sku: "CAB", stock: 50 }, { id: 3, name: "CABLE COLORES", sku: "CABC", stock: 0 });
+    db.productVariant.push({ id: 31, productId: 3, sku: "CABC-N", stock: 10, combination: [{ name: "Color", value: "Negro" }] }, { id: 32, productId: 3, sku: "CABC-G", stock: 7, combination: [{ name: "Color", value: "Gris" }] });
+  });
+
+  test("un pack de 5 se vincula con sus unidades por venta y no se puede activar", async () => {
+    pool(1, null);
+    const r = await mlPools.linkPool(1, { productId: 1, variantId: null, unitsPerSale: 5 }, "Ana");
+    assert.equal(r.ok, true, r.error);
+    assert.equal(db.mlPool[0].unitsPerSale, 5);
+    const act = await mlPools.activatePool(1, { choice: "web" }, "Ana", {});
+    assert.equal(act.ok, false);
+    assert.match(act.error, /pack o surtido/);
+    assert.equal((await mlPools.linkPool(1, { productId: 1, unitsPerSale: 0 }, "Ana")).ok, false);
+    assert.equal((await mlPools.linkPool(1, { productId: 1, unitsPerSale: 2.5 }, "Ana")).ok, false);
+    await mlPools.unlinkPool(1);
+    assert.deepEqual([db.mlPool[0].unitsPerSale, db.mlPool[0].assorted], [1, false]);
+  });
+
+  test("surtido: va con el producto entero aunque tenga variantes", async () => {
+    pool(1, null);
+    assert.match((await mlPools.linkPool(1, { productId: 3, variantId: null }, "Ana")).error, /surtido/);
+    const r = await mlPools.linkPool(1, { productId: 3, variantId: null, unitsPerSale: 5, assorted: true }, "Ana");
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual([db.mlPool[0].productId, db.mlPool[0].variantId, db.mlPool[0].assorted], [3, null, true]);
+    const listed = (await mlPools.listPools())[0];
+    assert.match(listed.unit.name, /surtido/);
+    assert.equal(listed.unit.qty, 17, "la suma de las variantes");
+    assert.equal((await mlPools.linkPool(1, { productId: 1, assorted: true }, "Ana")).ok, false, "sin variantes no es surtido");
+    assert.equal((await mlPools.linkPool(1, { productId: 3, variantId: 31, assorted: true }, "Ana")).ok, false);
+  });
+
+  test("las propuestas automáticas no ofrecen el surtido", async () => {
+    pool(1, "CABC", { listing: { title: "Cable Colores Pack" } });
+    assert.equal((await bulk.plan()).matches.length, 0);
+    const byTitle = await bulk.planByTitle();
+    assert.ok(byTitle.pairs.length > 0);
+    assert.ok(byTitle.pairs.every((p) => p.options.every((o) => !/surtido/.test(o.name))));
+  });
+});

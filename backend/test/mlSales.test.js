@@ -225,6 +225,16 @@ describe("ventas de Mercado Libre", () => {
     assert.equal((await mlSales.get("2000001111222333", { refresh: true, ctx: ctx() })).shipping.status, "shipped");
   });
 
+  test("un pack: el costo de la venta es el del producto por las unidades del pack", async () => {
+    db.product.push({ id: 7, name: "CABLE MINI PLUG", sku: "CAB", stock: 50, cost: 800, currency: "ARS" });
+    db.mlPool.push({ id: 3, key: "UP:MLAU1", productId: 7, variantId: null, active: false, status: "OK", unitsPerSale: 5 });
+    db.mlListing.push({ id: 1, itemId: "MLA2340672061", variationId: "", poolId: 3, title: "Pack X5 Cable", status: "active" });
+    await mlSales.sync(ctx());
+    const s = await mlSales.get("2000001111222333");
+    assert.deepEqual([s.items[0].product.cost, s.items[0].product.unitsPerSale, s.items[0].cost], [4000, 5, 4000]);
+    assert.equal((await mlSales.summary({})).cost, 8000, "2 packs vendidos × 5 cables × $ 800");
+  });
+
   test("facturación en formato de lista (additional_info)", () => {
     const b = mlSales.billingFromInfo({ billing_info: { doc_type: "CUIT", doc_number: "30712345678", additional_info: [{ type: "BUSINESS_NAME", value: "ACME SA" }, { type: "TAXPAYER_TYPE_ID", value: "IVA Responsable Inscripto" }, { type: "STREET_NAME", value: "Rivadavia" }, { type: "STREET_NUMBER", value: "100" }] } });
     assert.deepEqual([b.name, b.docType, b.docNumber, b.taxType, b.address], ["ACME SA", "CUIT", "30712345678", "IVA Responsable Inscripto", "Rivadavia 100"]);
