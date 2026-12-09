@@ -21,8 +21,9 @@ import { useCartPromosState } from "../../hooks/useCartPromos";
 // 01/12/2026: un pedido que falla se avisa con Reintentar en vez de verse como "no hay"
 import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 // Ventas de Mercado Libre intercaladas en Todos los pedidos (07/12/2026)
-import { MlSaleRow, MlSalesBar, MlSaleModal } from "../../components/admin/MlSales";
-import { saleMatches, saleRange, mergeRows } from "../../utils/mlSales";
+import { MlSaleRow, MlSalesBar, MlSaleModal, MlLabelsBar } from "../../components/admin/MlSales";
+import { saleMatches, saleRange, mergeRows, canPrintLabel } from "../../utils/mlSales";
+import { labelsFileName, keepPrintable, saveBlob, openPdf, blobErrorText } from "../../utils/mlLabels";
 import { mlApi } from "../../services/api";
 import { cartPromoSummary } from "../../utils/cartPromo";
 // Datos del pedido en la hoja de impresión: escapados (el cliente escribe nombre, teléfono y nota)
@@ -919,6 +920,34 @@ export default function AdminOrders() {
     }
   };
   const orderRows = isCotizaciones ? orders.map((order) => ({ order })) : mergeRows(orders, mlSales, filterSort);
+
+  // Etiquetas de varias ventas de ML juntas (09/12/2026, pedido del dueño: "si imprimo varias a la vez, que me
+  // haga la hoja de control completa", y en .zip como Mercado Libre). Solo se eligen las que se pueden imprimir.
+  const [mlLabelSel, setMlLabelSel] = useState([]); // números de venta elegidos
+  const [mlLabelBusy, setMlLabelBusy] = useState(null); // "zip" | "pdf" mientras se traen
+  const mlPrintable = mlSales.filter(canPrintLabel);
+  // Si la lista cambia (filtro, página, una que se despachó), la selección se queda solo con las que siguen
+  useEffect(() => { setMlLabelSel((sel) => { const next = keepPrintable(sel, mlSales, canPrintLabel); return next.length === sel.length ? sel : next; }); }, [mlSales]);
+  const toggleMlLabel = (orderId) => setMlLabelSel((sel) => (sel.includes(orderId) ? sel.filter((id) => id !== orderId) : [...sel, orderId]));
+  const getMlLabels = async (format) => {
+    if (mlLabelSel.length > 50) { toast.error("Hasta 50 etiquetas por vez (es el máximo de Mercado Libre)"); return; }
+    setMlLabelBusy(format);
+    try {
+      const r = await mlApi.saleLabels(mlLabelSel, format);
+      const n = Number(r.headers?.["x-etiquetas"]) || mlLabelSel.length;
+      if (format === "zip") {
+        saveBlob(r.data, labelsFileName(), "application/zip");
+        toast.success(`${n} etiqueta${n === 1 ? "" : "s"} de Mercado Libre descargada${n === 1 ? "" : "s"}`);
+        setMlLabelSel([]);
+      } else if (!openPdf(r.data)) {
+        toast.error("El navegador bloqueó la ventana de las etiquetas: permití las ventanas emergentes.");
+      }
+    } catch (err) {
+      toast.error(await blobErrorText(err, "No se pudieron traer las etiquetas"), { duration: 10000 });
+    } finally {
+      setMlLabelBusy(null);
+    }
+  };
 
   // En la vista de cotizaciones necesitamos proveedores (select por ítem) y el catálogo
   // (buscador de "agregar producto"). Se cargan una sola vez al entrar a esa vista.
@@ -2548,6 +2577,17 @@ ${pagesHtml}
         {!isCotizaciones && (mlError || mlInfo) && (
           <MlSalesBar info={mlInfo} error={mlError} busy={mlBusy} onRefresh={refreshMlSales} onRetry={fetchMlSales} />
         )}
+        {!isCotizaciones && (
+          <MlLabelsBar
+            count={mlLabelSel.length}
+            printableCount={mlPrintable.length}
+            busy={mlLabelBusy}
+            onZip={() => getMlLabels("zip")}
+            onPdf={() => getMlLabels("pdf")}
+            onSelectAll={() => setMlLabelSel(mlPrintable.map((s) => s.orderId).slice(0, 50))}
+            onClear={() => setMlLabelSel([])}
+          />
+        )}
         {mlOpen && <MlSaleModal orderId={mlOpen} onClose={() => setMlOpen(null)} />}
 
         {/* Tabla */}
@@ -2603,7 +2643,7 @@ ${pagesHtml}
                 ) : (
                   orderRows.map((row) => {
                     // Venta de Mercado Libre: su propia fila, resaltada (no es un pedido de la tienda)
-                    if (row.sale) return <MlSaleRow key={`ml-${row.sale.orderId}`} sale={row.sale} onOpen={() => setMlOpen(row.sale.orderId)} />;
+                    if (row.sale) return <MlSaleRow key={`ml-${row.sale.orderId}`} sale={row.sale} onOpen={() => setMlOpen(row.sale.orderId)} selected={mlLabelSel.includes(row.sale.orderId)} onToggleSelect={toggleMlLabel} />;
                     const order = row.order;
                     const status = STATUS_CONFIG[order.status];
                     const isChecked = checkedIds.includes(order.id);

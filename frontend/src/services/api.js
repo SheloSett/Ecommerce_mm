@@ -164,7 +164,11 @@ export const mlApi = {
   salesSummary: (params) => api.get("/ml/sales/summary", { params, timeout: 30000 }),
   sale:         (orderId) => api.get(`/ml/sales/${orderId}`),
   refreshSales: (days) => api.post("/ml/sales/refresh", days ? { days } : {}, { timeout: 120000 }),
-  saleLabel:    (orderId) => api.get(`/ml/sales/${orderId}/label`, { responseType: "blob", timeout: 40000 }),
+  // format "zip": el .txt para la térmica de 10x15 y el PDF, como Mercado Libre; "pdf": solo el PDF (09/12/2026).
+  // Antes: saleLabel: (orderId) => api.get(`/ml/sales/${orderId}/label`, { responseType: "blob", timeout: 40000 }),
+  saleLabel:    (orderId, format = "pdf") => api.get(`/ml/sales/${orderId}/label`, { params: { format }, responseType: "blob", timeout: 60000 }),
+  // Varias ventas juntas, con la hoja de control completa (09/12/2026)
+  saleLabels:   (orderIds, format = "zip") => api.post("/ml/sales/labels", { orderIds, format }, { responseType: "blob", timeout: 90000 }),
   skipProduct:  (productId, skip) => api.post(`/ml/missing/${productId}/skip`, { skip }),
   dismissMatch: (productId, poolId) => api.post(`/ml/missing/${productId}/dismiss`, { poolId }),
   // Publicar en Mercado Libre: el borrador lo arma la IA (puede tardar más de un minuto)

@@ -336,23 +336,47 @@ async function refreshSales(req, res) {
   if (!r.ok) return res.status(409).json({ error: r.error });
   res.json(r);
 }
+// Manda las etiquetas: el .zip (para la térmica, con el PDF adentro) como descarga, el PDF para ver.
+function sendLabels(res, r, base) {
+  if (!r.ok) return res.status(r.status || 502).json({ error: r.error });
+  const zip = r.format === "zip";
+  res.setHeader("Content-Type", zip ? "application/zip" : "application/pdf");
+  res.setHeader("Content-Disposition", `${zip ? "attachment" : "inline"}; filename="${base}.${zip ? "zip" : "pdf"}"`);
+  res.setHeader("X-Etiquetas", String(r.count || 1)); // cuántas etiquetas (envíos) trae
+  res.setHeader("Access-Control-Expose-Headers", "X-Etiquetas");
+  res.setHeader("Cache-Control", "no-store");
+  res.send(r.buffer);
+}
+// GET /api/ml/sales/:orderId/label?format=zip|pdf — la de una venta (09/12/2026: también el .zip).
+// Antes: siempre el PDF, y el nombre del archivo usaba /D/g en vez de /\D/g.
 async function saleLabel(req, res) {
   try {
-    const r = await mlSales.label(req.params.orderId);
-    if (!r.ok) return res.status(r.status || 502).json({ error: r.error });
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `inline; filename="etiqueta-ml-${String(req.params.orderId).replace(/D/g, "")}.pdf"`);
-    res.setHeader("Cache-Control", "no-store");
-    res.send(r.buffer);
+    const format = req.query.format === "zip" ? "zip" : "pdf";
+    const r = await mlSales.labels([req.params.orderId], { format });
+    sendLabels(res, r, `etiqueta-ml-${String(req.params.orderId).replace(/\D/g, "")}`);
   } catch (err) {
     console.error("[mercadolibre] etiqueta:", err);
     res.status(500).json({ error: "No se pudo traer la etiqueta" });
   }
 }
+// POST /api/ml/sales/labels { orderIds: [...], format: "zip" | "pdf" } — varias ventas juntas, con la hoja de
+// control completa (09/12/2026).
+async function saleLabels(req, res) {
+  try {
+    const orderIds = Array.isArray(req.body?.orderIds) ? req.body.orderIds : [];
+    const format = req.body?.format === "pdf" ? "pdf" : "zip";
+    const r = await mlSales.labels(orderIds, { format });
+    const day = new Date().toISOString().slice(0, 10);
+    sendLabels(res, r, `etiquetas-ml-${day}`);
+  } catch (err) {
+    console.error("[mercadolibre] etiquetas:", err);
+    res.status(500).json({ error: "No se pudieron traer las etiquetas" });
+  }
+}
 
 module.exports = {
   linkBySkuPlan, linkBySkuApply, linkByTitlePlan, linkByTitleApply,
-  listSales, getSale, refreshSales, saleLabel, salesSummary,
+  listSales, getSale, refreshSales, saleLabel, saleLabels, salesSummary,
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,
   listMissing, missingOne, webDraft, mlImage, skipProduct, dismissMatch, startAiSearch,
