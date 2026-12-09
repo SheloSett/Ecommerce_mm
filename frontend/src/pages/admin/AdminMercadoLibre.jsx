@@ -493,7 +493,8 @@ export default function AdminMercadoLibre() {
                     <span className={`inline-block mt-1 px-2 py-0.5 rounded-full text-xs font-semibold ${TONE[st.tone]}`}>{st.text}</span>
                     {p.productId && (p.unitsPerSale > 1 || p.assorted) && (
                       <span className="inline-block mt-1 ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-800" title={p.assorted ? "Cuenta para el costo y la ganancia. El stock se descuenta a mano en cada venta." : "Una venta de esta publicación descuenta esas unidades de la web."}>
-                        Pack: 1 venta = {p.unitsPerSale} de la web{p.assorted ? " · surtido" : ""}
+                        {/* "Pack" solo si de verdad son varias unidades: un surtido de a uno no es un pack */}
+                        {p.unitsPerSale > 1 ? `Pack: 1 venta = ${p.unitsPerSale} de la web${p.assorted ? " · surtido" : ""}` : "Surtido"}
                       </span>
                     )}
                   </div>
