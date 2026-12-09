@@ -11,6 +11,7 @@ import { mlApi, getImageUrl } from "../../services/api";
 import { poolStatus, numbersMatch, cycleKind, parseStockNumber, since, accountStatus } from "../../utils/mlTexts";
 import { movementDate } from "../../utils/stockMovements";
 import { formatPrice } from "../../utils/formatPrice";
+import { stockSheetHtml } from "../../utils/mlStockSheet";
 
 // Productos → Mercado Libre: las publicaciones de la cuenta, cada una vinculada (o no) a un producto o
 // variante de la página. Las publicaciones que Mercado Libre agrupa (mismo producto, distinta
@@ -352,6 +353,17 @@ export default function AdminMercadoLibre() {
     return c;
   }, [matches]);
 
+  // Hoja para contar stock: la lista que está en pantalla (con sus filtros), completa, con los dos números.
+  const printSheet = () => {
+    const names = { todos: "Todas", sin: "Sin vincular", vinculado: "Vinculadas", activo: "Compartiendo stock", problema: "Con problemas" };
+    const states = { active: "activas", paused: "pausadas", all: "activas y pausadas" };
+    const html = stockSheetHtml(shown, { title: `${names[filter] || "Todas"} · ${states[mlState] || ""}${q.trim() ? ` · búsqueda "${q.trim()}"` : ""}` });
+    const w = window.open("", "_blank");
+    if (!w) { toast.error("El navegador bloqueó la ventana: permití las ventanas emergentes para imprimir."); return; }
+    w.document.write(html);
+    w.document.close();
+  };
+
   const account = accountStatus(status?.status);
 
   return (
@@ -414,6 +426,11 @@ export default function AdminMercadoLibre() {
             </button>
           ))}
           {pools && <span className="ml-auto text-slate-500">{shown.length} en la lista</span>}
+          {pools && shown.length > 0 && (
+            <button type="button" onClick={printSheet} className="px-3 py-1 rounded-full font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50">
+              Imprimir para contar stock
+            </button>
+          )}
         </div>
 
         {loadError && <LoadErrorRetry message={loadError} detail={pools ? "Lo que ves es de la última vez que se pudo cargar." : null} onRetry={load} />}
