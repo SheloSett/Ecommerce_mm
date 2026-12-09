@@ -6,6 +6,7 @@ import MlMissingTab from "../../components/admin/MlMissingTab";
 import MlCreateWebModal from "../../components/admin/MlCreateWebModal";
 import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import MlBulkLinkModal from "../../components/admin/MlBulkLinkModal";
+import MlBulkActivateModal from "../../components/admin/MlBulkActivateModal";
 import MlTitleLinkModal from "../../components/admin/MlTitleLinkModal";
 import { mlApi, getImageUrl } from "../../services/api";
 import { poolStatus, numbersMatch, cycleKind, parseStockNumber, since, accountStatus } from "../../utils/mlTexts";
@@ -415,6 +416,10 @@ export default function AdminMercadoLibre() {
             className="px-4 py-2 rounded-xl border border-blue-300 text-blue-700 hover:bg-blue-50 text-sm font-semibold">
             Vincular por nombre parecido
           </button>
+          <button type="button" onClick={() => setModal({ type: "activateMatching" })}
+            className="px-4 py-2 rounded-xl border border-emerald-300 text-emerald-700 hover:bg-emerald-50 text-sm font-semibold">
+            Activar las que coinciden
+          </button>
           <button type="button" onClick={refresh} disabled={status?.refreshing || status?.status !== "CONECTADA"}
             className="px-4 py-2 rounded-xl bg-yellow-400 hover:bg-yellow-500 text-slate-900 text-sm font-semibold disabled:opacity-50">
             {status?.refreshing ? "Trayendo…" : "Traer publicaciones"}
@@ -596,6 +601,7 @@ export default function AdminMercadoLibre() {
       )}
       {modal?.type === "byTitle" && <MlTitleLinkModal onClose={() => setModal(null)} onDone={load} />}
       {modal?.type === "bulk" && <MlBulkLinkModal onClose={() => setModal(null)} onDone={load} />}
+      {modal?.type === "activateMatching" && <MlBulkActivateModal onClose={() => setModal(null)} onDone={load} />}
       {modal?.type === "cycles" && <CyclesModal pool={modal.pool} onClose={() => setModal(null)} />}
     </AdminLayout>
   );

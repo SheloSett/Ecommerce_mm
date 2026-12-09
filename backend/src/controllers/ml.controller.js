@@ -18,6 +18,7 @@ const mlToWeb = require("../services/ml/mlToWeb"); // En Mercado Libre y no en l
 const mlMatchAi = require("../services/ml/mlMatchAi");
 const mlPublish = require("../services/ml/mlPublish");
 const mlSales = require("../services/ml/mlSales");
+const mlBulkActivate = require("../services/ml/mlBulkActivate"); // activar las que coinciden (09/12/2026)
 const mlBulkLink = require("../services/ml/mlBulkLink"); // vincular por SKU de una vez (07/12/2026) // ventas de Mercado Libre en el panel (07/12/2026)
 
 const MODES = new Set(["APAGADO", "OBSERVAR", "ACTIVO"]);
@@ -302,6 +303,10 @@ async function linkByTitleApply(req, res) {
   }
 }
 
+// ─── Activar de una vez las que coinciden (permiso Productos) ────────────────
+const activateMatchingPlan  = wrap(() => mlBulkActivate.plan());
+const activateMatchingApply = wrap((req) => mlBulkActivate.apply(req.body?.poolIds, actorOf(req.user)));
+
 // ─── Ventas de Mercado Libre (permiso Órdenes) ──────────────────────────────
 async function listSales(req, res) {
   try {
@@ -400,7 +405,7 @@ async function saleLabels(req, res) {
 }
 
 module.exports = {
-  linkBySkuPlan, linkBySkuApply, linkByTitlePlan, linkByTitleApply,
+  linkBySkuPlan, linkBySkuApply, linkByTitlePlan, linkByTitleApply, activateMatchingPlan, activateMatchingApply,
   saleAssorted, saleAssortedUndo,
   listSales, getSale, refreshSales, saleLabel, saleLabels, salesSummary,
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,

@@ -159,6 +159,9 @@ export const mlApi = {
   linkByTitleApply: (pairs) => api.post("/ml/link-by-title", { pairs }, { timeout: 120000 }),
   linkBySkuPlan:  () => api.get("/ml/link-by-sku", { timeout: 30000 }),
   linkBySkuApply: (poolIds) => api.post("/ml/link-by-sku", { poolIds }, { timeout: 120000 }),
+  // Activar de una vez los vínculos donde la web y Mercado Libre ya coinciden (de a 15 por pedido)
+  activateMatchingPlan:  () => api.get("/ml/activate-matching", { timeout: 60000 }),
+  activateMatchingApply: (poolIds) => api.post("/ml/activate-matching", { poolIds }, { timeout: 90000 }),
   // Ventas de Mercado Libre en Órdenes (07/12/2026)
   sales:        (params) => api.get("/ml/sales", { params, timeout: 30000 }),
   salesSummary: (params) => api.get("/ml/sales/summary", { params, timeout: 30000 }),

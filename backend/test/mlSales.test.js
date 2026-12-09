@@ -121,6 +121,39 @@ describe("ventas de Mercado Libre", () => {
     assert.equal(db.mlSale.length, 1);
   });
 
+  test("una venta nueva hace releer su publicación vinculada enseguida (sin esperar el barrido ni el aviso)", async () => {
+    db.mlPool.push({ id: 1, key: "UP:MLAU1", productId: 10, variantId: null, active: true, status: "OK", dirty: false, unitsPerSale: 1, assorted: false });
+    db.mlListing.push({ id: 1, itemId: "MLA2340672061", variationId: "", poolId: 1, title: "Tapa Trasera", status: "active" });
+    db.mlPool.push({ id: 2, key: "UP:MLAU2", productId: 11, variantId: null, active: true, status: "OK", dirty: false, unitsPerSale: 1, assorted: true });
+    db.mlListing.push({ id: 2, itemId: "MLA2340672062", variationId: "", poolId: 2, title: "Surtido", status: "active" });
+    ml.orders = [order(), order({ id: 2000001111222444, order_items: [{ item: { id: "MLA2340672062", title: "Surtido" }, quantity: 1, unit_price: 100, sale_fee: 10 }] })];
+    await mlSales.sync(ctx());
+    assert.equal(db.mlPool[0].dirty, true, "la vinculada se relee");
+    assert.equal(db.mlPool[1].dirty, false, "el surtido va por su cuenta");
+
+    db.mlPool[0].dirty = false;
+    await mlSales.sync(ctx());
+    assert.equal(db.mlPool[0].dirty, false, "una venta ya vista y sin cambios no vuelve a marcar");
+
+    ml.orders = [order({ status: "cancelled", last_updated: "2026-12-07T10:00:00.000-03:00" })];
+    await mlSales.sync(ctx());
+    assert.equal(db.mlPool[0].dirty, true, "una cancelación también se relee");
+  });
+
+  test("sin avisos de Mercado Libre las ventas se consultan cada 3 minutos; con avisos, cada 10", async () => {
+    await mlSales.sync(ctx());
+    clock.t += 2 * 60 * 1000;
+    assert.equal(await mlSales.tick(ctx()), null, "a los 2 minutos todavía no");
+    clock.t += 70 * 1000;
+    assert.equal((await mlSales.tick(ctx())).ok, true, "a los 3 minutos sí");
+
+    db.mlAccount[0].lastWebhookAt = clock.now(); // Mercado Libre avisa
+    clock.t += 4 * 60 * 1000;
+    assert.equal(await mlSales.tick(ctx()), null, "con avisos, a los 4 minutos no");
+    clock.t += 7 * 60 * 1000;
+    assert.equal((await mlSales.tick(ctx())).ok, true, "con avisos, a los 10 minutos sí");
+  });
+
   test("en modo Apagado no consulta nada", async () => {
     reset("APAGADO");
     const before = ml.calls.length;

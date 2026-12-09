@@ -5,8 +5,10 @@
 // stock: eso es del motor de stock compartido (mlSync), que ya baja la web cuando una publicación vinculada
 // y activa se vende. Tampoco toca el Dashboard ni Caja.
 //
-// Cuándo se traen: cada 10 minutos (tick, desde el cron de cada minuto), apenas llega un aviso de venta
-// (noteOrder) y con el botón "Actualizar" del panel. Con Mercado Libre en Apagado no se consulta nada.
+// Cuándo se traen: cada 10 minutos (3 si Mercado Libre no está mandando avisos; tick, desde el cron de cada
+// minuto), apenas llega un aviso de venta (noteOrder) y con el botón "Actualizar" del panel. Con Mercado Libre
+// en Apagado no se consulta nada. Una venta nueva hace que el motor relea su publicación (markSold): así la web
+// baja el stock enseguida aunque no lleguen los avisos de Mercado Libre.
 const prisma = require("../../lib/prisma");
 const api = require("./mlApi");
 const mlPublish = require("./mlPublish");
@@ -16,6 +18,10 @@ const JSZip = require("jszip"); // el .zip de las etiquetas, como el que baja Me
 const FIRST_DAYS = 30;            // la primera vez: los últimos 30 días
 const OVERLAP_MS = 60 * 60 * 1000; // después: desde el último cambio visto menos 1 hora
 const EVERY_MS = 10 * 60 * 1000;
+// Sin avisos de Mercado Libre (ninguno en las últimas 2 horas), las ventas se consultan cada 3 minutos: son las
+// que le dicen al motor de stock que relea esa publicación enseguida (ver markSold). Con avisos, cada 10.
+const EVERY_MS_NO_WEBHOOK = 3 * 60 * 1000;
+const WEBHOOK_FRESH_MS = 2 * 60 * 60 * 1000;
 const MAX_PAGES = 20;             // 1000 ventas por pasada
 const MAX_DETAILS = 60;           // envíos y facturación por pasada (el resto queda para la siguiente)
 // El envío cambia (lista → despachada → en camino → entregada) SIN que cambie la venta, así que no vuelve a
@@ -227,6 +233,7 @@ async function sync(rawCtx = {}, { days = null } = {}) {
       : new Date(newest.lastUpdated.getTime() - OVERLAP_MS);
 
     const pending = [];
+    const sold = new Set(); // publicaciones con una venta nueva o que cambió (por ejemplo, cancelada)
     const billingIds = new Map();
     for (let page = 0; page < MAX_PAGES; page++) {
       const r = await api.searchOrders(s.token, s.account.mlUserId, { from, offset: page * 50 }, { fetchImpl: ctx.fetchImpl });
@@ -245,6 +252,7 @@ async function sync(rawCtx = {}, { days = null } = {}) {
         // El envío y la facturación: si nunca se trajeron bien, o si la venta cambió desde entonces.
         const changed = !before || !before.detailsAt || (sale.lastUpdated && before.lastUpdated && sale.lastUpdated > before.lastUpdated) || before.status !== sale.status;
         if (changed) pending.push(sale);
+        if (!before || before.status !== sale.status) for (const it of sale.items) if (it.itemId) sold.add(it.itemId);
         const bid = billingIdOf(o);
         if (bid) billingIds.set(sale.orderId, bid);
       }
@@ -252,6 +260,8 @@ async function sync(rawCtx = {}, { days = null } = {}) {
       if (!results.length || (page + 1) * 50 >= total) break;
       await ctx.sleep?.(200);
     }
+    // Antes de pedir envíos y facturación: que el motor de stock relea ya esas publicaciones.
+    await markSold(sold);
     // Las que quedaron sin detalle de pasadas anteriores también cuentan.
     const stale = await prisma.mlSale.findMany({ where: { detailsAt: null, orderId: { notIn: pending.map((p) => p.orderId) } }, orderBy: { dateCreated: "desc" }, take: MAX_DETAILS });
     for (const sale of [...pending, ...stale].slice(0, MAX_DETAILS)) {
@@ -285,17 +295,43 @@ async function sync(rawCtx = {}, { days = null } = {}) {
   }
 }
 
+/**
+ * Una venta nueva (o que cambió de estado) en publicaciones vinculadas: el motor de stock las relee en la
+ * próxima pasada en vez de esperar su turno en el barrido (hasta ~25 minutos). Es lo que hace un aviso de
+ * Mercado Libre de la publicación; sirve igual cuando los avisos no llegan. No toca el stock: lo hace el motor
+ * con su lectura. Los surtidos van por su cuenta (mlAssorted). Una falla acá no frena la carga de ventas.
+ */
+async function markSold(itemIds) {
+  if (!itemIds.size) return 0;
+  try {
+    const listings = await prisma.mlListing.findMany({ where: { itemId: { in: [...itemIds] } } });
+    const poolIds = [...new Set(listings.map((l) => l.poolId).filter(Boolean))];
+    if (!poolIds.length) return 0;
+    const r = await prisma.mlPool.updateMany({ where: { id: { in: poolIds }, productId: { not: null }, assorted: false }, data: { dirty: true } });
+    if (r.count) require("./mlWorker").kick();
+    return r.count;
+  } catch (err) {
+    console.error("[mercadolibre] ventas: no se pudieron marcar las publicaciones para releer:", err.message);
+    return 0;
+  }
+}
+
 /** Llegó un aviso de venta (orders_v2): traer en la próxima vuelta. */
 function noteOrder() { wanted = true; }
 
-/** Cada minuto desde el cron: trae si pasaron 10 minutos, o si hay un aviso pendiente (y pasó 1 minuto). */
+/**
+ * Cada minuto desde el cron: trae si pasaron 10 minutos (3 si Mercado Libre no está mandando avisos), o si
+ * hay un aviso pendiente (y pasó 1 minuto).
+ */
 async function tick(rawCtx = {}) {
   const ctx = makeCtx(rawCtx);
   if (!ctx.cfg.enabled || state.running) return null;
   const since = state.at ? ctx.now().getTime() - new Date(state.at).getTime() : Infinity;
-  if (since < 55 * 1000 || (!wanted && since < EVERY_MS)) return null;
-  const account = await prisma.mlAccount.findFirst({ select: { status: true, mode: true } });
+  if (since < 55 * 1000) return null;
+  const account = await prisma.mlAccount.findFirst({ select: { status: true, mode: true, lastWebhookAt: true } });
   if (account?.status !== "CONECTADA" || account.mode === "APAGADO") return null; // sin ruido en el estado
+  const heard = account.lastWebhookAt && ctx.now().getTime() - new Date(account.lastWebhookAt).getTime() < WEBHOOK_FRESH_MS;
+  if (!wanted && since < (heard ? EVERY_MS : EVERY_MS_NO_WEBHOOK)) return null;
   return sync(rawCtx);
 }
 

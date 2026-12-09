@@ -1,0 +1,68 @@
+// "Activar las que coinciden" (09/12/2026): los vínculos sin activar donde la web y Mercado Libre ya muestran
+// lo mismo se activan de una vez, quedando ese número. En los packs, "lo mismo" es Mercado Libre = web dividido
+// las unidades del pack (mlTarget). Los que no coinciden se listan con los dos números para activarlos uno por
+// uno eligiendo cuál queda; los surtidos (se activan con su propio botón), los frenados, los de variaciones del
+// formato viejo y los de stock ilimitado quedan afuera, con el motivo.
+//
+// La lista usa la última lectura del motor (el barrido también lee los vinculados sin activar). Al activar, cada
+// uno vuelve a leer Mercado Libre y se activa solo si sigue coincidiendo (mlPools.activatePool, onlyIfMatch):
+// una venta en el medio no lo activa con un número viejo.
+const prisma = require("../../lib/prisma");
+const { webStock, mlTarget, per, makeCtx } = require("./mlSync");
+const mlPools = require("./mlPools");
+
+const MAX_PER_CALL = 15; // el panel manda de a tandas y muestra el avance (cada una lee Mercado Libre)
+
+async function plan() {
+  const pools = await prisma.mlPool.findMany({ where: { productId: { not: null }, active: false } });
+  const listings = pools.length ? await prisma.mlListing.findMany({ where: { poolId: { in: pools.map((p) => p.id) } } }) : [];
+  const byPool = new Map();
+  for (const l of listings) {
+    if (!byPool.has(l.poolId)) byPool.set(l.poolId, []);
+    byPool.get(l.poolId).push(l);
+  }
+  const match = [];
+  const differ = [];
+  const skipped = [];
+  for (const p of pools) {
+    const ls = byPool.get(p.id) || [];
+    const head = ls.find((l) => l.status === "active") || ls[0] || null;
+    const info = await mlPools.unitInfo(p.productId, p.variantId ?? null);
+    const base = {
+      poolId: p.id, title: head?.title || p.key, itemId: head?.itemId || null, permalink: head?.permalink || null,
+      thumbnail: head?.thumbnail || null, paused: ls.length > 0 && !ls.some((l) => l.status === "active"),
+      unitName: info?.name || `Producto #${p.productId}`, unitsPerSale: per(p),
+    };
+    const skip = (reason) => skipped.push({ ...base, reason });
+    if (p.assorted) { skip("Surtido: se activa con su propio botón"); continue; }
+    if (p.status !== "OK") { skip("Tiene un problema: resolvelo primero desde la lista"); continue; }
+    if (!ls.length) { skip("Mercado Libre la pasó a otro grupo: hay que volver a vincularla"); continue; }
+    if (ls.some((l) => l.variationId)) { skip("Variaciones del formato viejo de Mercado Libre: todavía no se puede"); continue; }
+    const web = await webStock({ productId: p.productId, variantId: p.variantId ?? null });
+    if (web.missing) { skip(web.reason || "El producto de la web ya no existe"); continue; }
+    if (web.unlimited) { skip("Stock ilimitado en la web: sacale el ilimitado para compartir stock"); continue; }
+    if (!Number.isInteger(p.lastRead?.qty)) { skip("Todavía no se leyó en Mercado Libre: probá en unos minutos"); continue; }
+    const row = { ...base, web: web.qty, ml: p.lastRead.qty, target: mlTarget(web.qty, p), readAt: p.lastReadAt };
+    (row.ml === row.target ? match : differ).push(row);
+  }
+  const byTitle = (a, b) => String(a.title).localeCompare(String(b.title), "es");
+  const account = await prisma.mlAccount.findFirst({ select: { mode: true } });
+  return { ok: true, mode: account?.mode || "APAGADO", match: match.sort(byTitle), differ: differ.sort(byTitle), skipped: skipped.sort(byTitle) };
+}
+
+async function apply(idsRaw, actor, rawCtx = {}) {
+  const ids = Array.isArray(idsRaw) ? idsRaw.map((v) => (typeof v === "number" ? v : parseInt(v, 10))) : [];
+  if (!ids.length || ids.length > MAX_PER_CALL || ids.some((n) => !Number.isInteger(n) || n <= 0) || new Set(ids).size !== ids.length) {
+    return { ok: false, status: 400, error: `Mandá entre 1 y ${MAX_PER_CALL} vínculos por vez` };
+  }
+  const ctx = makeCtx(rawCtx);
+  const results = [];
+  for (let i = 0; i < ids.length; i++) {
+    if (i && ctx.sleep) await ctx.sleep(300); // de a uno: Mercado Libre frena las ráfagas
+    const r = await mlPools.activatePool(ids[i], { choice: "web", onlyIfMatch: true }, actor, rawCtx);
+    results.push(r.ok ? { poolId: ids[i], ok: true, number: r.number } : { poolId: ids[i], ok: false, error: r.error });
+  }
+  return { ok: true, activated: results.filter((r) => r.ok).length, results };
+}
+
+module.exports = { plan, apply, MAX_PER_CALL };

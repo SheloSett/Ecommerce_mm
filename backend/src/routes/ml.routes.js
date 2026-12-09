@@ -36,6 +36,8 @@ router.post("/link-by-sku",          authMiddleware, adminMiddleware, requireAny
 // Lo mismo por nombre parecido: propuestas para revisar de a pares
 router.get("/link-by-title",         authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.linkByTitlePlan);
 router.post("/link-by-title",        authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.linkByTitleApply);
+router.get("/activate-matching",     authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.activateMatchingPlan);
+router.post("/activate-matching",    authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.activateMatchingApply);
 
 // Ventas de Mercado Libre en Órdenes (solo lectura; permiso Órdenes)
 router.get("/sales",                 authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.listSales);

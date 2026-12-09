@@ -5,7 +5,7 @@ const prisma = require("../../lib/prisma");
 const stock = require("../stock.service");
 const rules = require("./mlRules");
 const { getAccessToken, ACCOUNT_ID } = require("./mlAuth");
-const { makeCtx, readOne, webStock, withLock, per } = require("./mlSync");
+const { makeCtx, readOne, webStock, withLock, per, mlTarget } = require("./mlSync");
 const { linkableUnits, suggestionsFor } = require("./mlListings");
 const { DbNull } = require("./mlJson");
 
@@ -190,7 +190,9 @@ function activatePool(id, body, actor, rawCtx = {}) {
 // queda el número de la página, primero se le descuentan las ventas que hizo Mercado Libre desde la
 // última lectura (mientras estuvo frenado la página no las copió). En la primera activación no: hasta
 // ese momento el stock se manejaba a mano en los dos lados y el número de la página ya es el que vale.
-async function activatePoolLocked(id, { choice, number } = {}, actor, rawCtx = {}, resolving = false) {
+// onlyIfMatch ("Activar las que coinciden", mlBulkActivate.js): se activa solo si Mercado Libre muestra, en
+// esta lectura, lo mismo que la página (en los packs: la página dividida por las unidades del pack).
+async function activatePoolLocked(id, { choice, number, onlyIfMatch = false } = {}, actor, rawCtx = {}, resolving = false) {
   const ctx = makeCtx(rawCtx);
   const pool = await getPool(id);
   if (!pool) return fail("No existe ese pozo", 404);
@@ -231,6 +233,9 @@ async function activatePoolLocked(id, { choice, number } = {}, actor, rawCtx = {
   const r = await readOne(pool, account, { token: t.token }, ctx);
   if (!r.ok) return fail(readError(r));
   const snap = { qty: r.qty, sold: r.sold };
+  if (onlyIfMatch && snap.qty !== mlTarget(before.qty, pool)) {
+    return fail(`Ya no coinciden: Mercado Libre tiene ${snap.qty} y la web ${before.qty}${k > 1 ? ` (${mlTarget(before.qty, pool)} packs de ${k})` : ""}. Activala con su botón, eligiendo el número.`, 409);
+  }
   // Siempre en unidades de la página: lo de Mercado Libre, por las unidades del pack.
   const N = choice === "web" ? before.qty : choice === "ml" ? snap.qty * k : typed;
   const now = ctx.now();
