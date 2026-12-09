@@ -142,8 +142,9 @@ function makeTable(db, name, now) {
   return {
     findUnique: async ({ where } = {}) => clone(find(where)) ?? null,
     findFirst: async ({ where, orderBy } = {}) => clone(order(rows().filter((r) => matches(r, where, spec)), orderBy)[0]) ?? null,
-    findMany: async ({ where, orderBy, take } = {}) => {
+    findMany: async ({ where, orderBy, take, skip } = {}) => {
       let list = order(rows().filter((r) => matches(r, where, spec)), orderBy);
+      if (skip) list = list.slice(skip);
       if (take) list = list.slice(0, take);
       return list.map(clone);
     },

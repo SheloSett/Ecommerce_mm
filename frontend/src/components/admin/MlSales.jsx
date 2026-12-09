@@ -176,10 +176,11 @@ export function MlSalesBar({ info, error, busy, onRefresh, onRetry }) {
   const sync = info.sync || {};
   return (
     <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-yellow-200 bg-yellow-50 px-3 py-2 text-xs text-yellow-900">
-      <span><b>Mercado Libre:</b> {info.total} venta{info.total === 1 ? "" : "s"} traída{info.total === 1 ? "" : "s"}, intercaladas por fecha.</span>
+      {/* Antes: "…traídas, intercaladas por fecha." y el aviso "En este tramo hay más de las que se muestran" (cuando
+          iban mezcladas con los pedidos de la web; desde el 09/12/2026 están en su pestaña, por páginas) */}
+      <span><b>Mercado Libre:</b> {info.total} venta{info.total === 1 ? "" : "s"} traída{info.total === 1 ? "" : "s"}.</span>
       {sync.at && sync.ok && <span className="text-yellow-800/80">Actualizado {when(sync.at)}.</span>}
       {sync.ok === false && <span className="font-semibold text-red-700">No se pudieron traer las últimas: {sync.error}</span>}
-      {info.more && <span className="font-semibold">En este tramo hay más de las que se muestran: usá el buscador.</span>}
       <button type="button" onClick={onRefresh} disabled={busy} className="ml-auto px-3 py-1 rounded-lg bg-yellow-400 hover:bg-yellow-500 text-slate-900 font-semibold disabled:opacity-50">{busy ? "Trayendo…" : "Actualizar"}</button>
     </div>
   );

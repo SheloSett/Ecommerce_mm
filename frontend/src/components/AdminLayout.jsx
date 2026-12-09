@@ -59,6 +59,8 @@ export default function AdminLayout({ children, title }) {
       also: mlInOrders ? ["/admin/mercadolibre/preguntas"] : [],
       subItems: [
         { label: "Todos los pedidos", tab: "",             badge: badges.ordenesPendientes },
+        // 09/12/2026: las ventas de Mercado Libre en su pestaña (antes iban mezcladas en Todos los pedidos)
+        { label: "Ventas de Mercado Libre", tab: "mercadolibre" },
         { label: "Cotizaciones",      tab: "cotizaciones", badge: badges.cotizaciones },
         { label: "Etiquetas de envío", href: "/admin/ordenes/etiquetas" },
         ...(mlInOrders ? [{ label: "Preguntas de Mercado Libre", href: "/admin/mercadolibre/preguntas", badge: mlBadge }] : []),

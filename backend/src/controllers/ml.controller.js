@@ -310,7 +310,8 @@ const activateMatchingApply = wrap((req) => mlBulkActivate.apply(req.body?.poolI
 // ─── Ventas de Mercado Libre (permiso Órdenes) ──────────────────────────────
 async function listSales(req, res) {
   try {
-    res.json(await mlSales.list({ from: req.query.from, to: req.query.to, search: req.query.search, limit: req.query.limit }));
+    const q = req.query;
+    res.json(await mlSales.list({ from: q.from, to: q.to, search: q.search, limit: q.limit, page: q.page, status: q.status, sort: q.sort }));
   } catch (err) {
     console.error("[mercadolibre] ventas:", err);
     res.status(500).json({ error: "No se pudieron leer las ventas de Mercado Libre" });

@@ -1,4 +1,4 @@
-// Ventas de Mercado Libre en Órdenes (07/12/2026): textos y el intercalado con los pedidos de la tienda.
+// Ventas de Mercado Libre en Órdenes (07/12/2026): textos de la venta y la plata.
 // Funciones puras, con tests en mlSales.test.js.
 
 const STATUS = {
@@ -62,38 +62,8 @@ export function buyerText(sale) {
   return sale?.buyerName || sale?.shipping?.receiver || sale?.buyerNickname || "Comprador de Mercado Libre";
 }
 
-// ¿Entra esta venta con los filtros de Órdenes? status: el filtro de estado de los pedidos de la tienda.
-export function saleMatches(sale, { status = "", customerType = "" } = {}) {
-  if (customerType === "MAYORISTA") return false; // las de Mercado Libre son minoristas
-  if (!status) return true;
-  if (status === "APPROVED") return sale.status === "paid";
-  if (status === "CANCELLED") return sale.status === "cancelled";
-  return false;
-}
-
-// Entre qué fechas van las ventas de ML de esta página de pedidos. orders: los de la página, ya ordenados.
-// prevEdge: la fecha del último pedido de la página anterior (para no perder las ventas que caen entre dos
-// páginas); null si no se sabe. Devuelve { from, to } (from excluido, to incluido); sin tope = undefined.
-export function saleRange(orders, { page = 1, totalPages = 1, sort = "desc", prevEdge = null } = {}) {
-  const first = orders[0]?.createdAt;
-  const last = orders[orders.length - 1]?.createdAt;
-  const isFirst = page <= 1;
-  const isLast = page >= totalPages;
-  if (sort === "asc") {
-    // de vieja a nueva: la página va de `first` (más vieja) a `last` (más nueva)
-    return { from: isFirst ? undefined : (prevEdge || first), to: isLast ? undefined : last };
-  }
-  return { from: isLast ? undefined : last, to: isFirst ? undefined : (prevEdge || first) };
-}
-
-// Pedidos y ventas en una sola lista por fecha: [{ order } | { sale }].
-export function mergeRows(orders, sales, sort = "desc") {
-  const rows = [
-    ...orders.map((order) => ({ order, at: new Date(order.createdAt).getTime() })),
-    ...sales.map((sale) => ({ sale, at: new Date(sale.dateCreated).getTime() })),
-  ];
-  return rows.sort((a, b) => (sort === "asc" ? a.at - b.at : b.at - a.at));
-}
+// (09/12/2026) Acá estaban saleMatches, saleRange y mergeRows, para intercalar las ventas con los pedidos de la web
+// en Todos los pedidos. Desde que las ventas de Mercado Libre tienen su pestaña no se usan: están en el historial de git.
 
 // La plata de una venta: lo que se sabe y lo que falta. cost/profit solo si TODAS las líneas están vinculadas
 // con un producto de la web que tiene costo en pesos.

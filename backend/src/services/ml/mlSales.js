@@ -478,8 +478,12 @@ async function undoAssorted(orderId, index, actor) {
 }
 
 /** Las ventas entre dos fechas (para intercalarlas en Órdenes), la más nueva primero. */
-async function list({ from, to, search, limit } = {}) {
+// page, status y sort (09/12/2026): para la pestaña «Ventas de Mercado Libre» de Órdenes, que las muestra solas
+// y por páginas. status: "paid" | "cancelled" (cualquier otro valor: todas). sort: "asc" = más viejas primero.
+// (status se renombra a saleStatus: status() es el estado de la sincronización, más abajo)
+async function list({ from, to, search, limit, page, status: saleStatus, sort } = {}) {
   const where = {};
+  if (saleStatus === "paid" || saleStatus === "cancelled") where.status = saleStatus;
   const f = date(from); const t = date(to);
   if (f || t) where.dateCreated = { ...(f ? { gt: f } : {}), ...(t ? { lte: t } : {}) };
   const text = String(search || "").trim().slice(0, 80);
@@ -491,11 +495,17 @@ async function list({ from, to, search, limit } = {}) {
     ];
   }
   const take = Math.min(200, Math.max(1, parseInt(limit, 10) || 100));
-  const [rows, total] = await Promise.all([
-    prisma.mlSale.findMany({ where, orderBy: { dateCreated: "desc" }, take }),
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  // total: todas las traídas (el renglón de arriba); pagination: las que entran con el filtro
+  const [rows, total, matching] = await Promise.all([
+    prisma.mlSale.findMany({ where, orderBy: { dateCreated: sort === "asc" ? "asc" : "desc" }, skip: (pageNum - 1) * take, take }),
     prisma.mlSale.count(),
+    prisma.mlSale.count({ where }),
   ]);
-  return { sales: (await attachProducts(rows)).map(withNet), total, sync: status() };
+  return {
+    sales: (await attachProducts(rows)).map(withNet), total, sync: status(),
+    pagination: { page: pageNum, limit: take, total: matching, totalPages: Math.max(1, Math.ceil(matching / take)) },
+  };
 }
 
 /** Una venta. refresh: si el envío sigue en movimiento, se vuelve a pedir a Mercado Libre antes de mostrarla. */

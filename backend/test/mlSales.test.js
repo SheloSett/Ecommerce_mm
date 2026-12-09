@@ -182,6 +182,25 @@ describe("ventas de Mercado Libre", () => {
     assert.equal((await mlSales.list({ from: "2026-12-01T00:00:00Z" })).sales.length, 1);
   });
 
+  test("la pestaña Ventas de Mercado Libre: por páginas, por estado y de vieja a nueva (09/12/2026)", async () => {
+    for (let i = 1; i <= 5; i++) {
+      db.mlSale.push({ id: i, orderId: `200000000000000${i}`, status: i === 3 ? "cancelled" : "paid", dateCreated: new Date(Date.UTC(2026, 11, i, 12)),
+        total: 1000, paid: 1000, saleFee: 0, shippingCost: 0, currency: "ARS", items: [], payments: [] });
+    }
+    const last = (r) => r.sales.map((s) => s.orderId.slice(-1));
+    const p1 = await mlSales.list({ limit: 2, page: 1 });
+    assert.deepEqual(last(p1), ["5", "4"]);
+    assert.deepEqual(p1.pagination, { page: 1, limit: 2, total: 5, totalPages: 3 });
+    assert.deepEqual(last(await mlSales.list({ limit: 2, page: 3 })), ["1"]);
+    const paid = await mlSales.list({ status: "paid" });
+    assert.equal(paid.pagination.total, 4);
+    assert.equal(paid.total, 5); // el renglón de arriba cuenta todas las traídas
+    assert.equal(typeof paid.sync, "object"); // status() sigue siendo el de la sincronización
+    assert.deepEqual(last(await mlSales.list({ status: "cancelled" })), ["3"]);
+    assert.deepEqual(last(await mlSales.list({ status: "cualquiera" })), ["5", "4", "3", "2", "1"]);
+    assert.deepEqual(last(await mlSales.list({ sort: "asc", limit: 2 })), ["1", "2"]);
+  });
+
   test("si Mercado Libre no deja ver la facturación (403), queda anotado y no se reintenta para siempre", async () => {
     ml.salesFail = { billing: 403 };
     await mlSales.sync(ctx());

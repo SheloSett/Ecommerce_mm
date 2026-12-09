@@ -22,7 +22,8 @@ import { useCartPromosState } from "../../hooks/useCartPromos";
 import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 // Ventas de Mercado Libre intercaladas en Todos los pedidos (07/12/2026)
 import { MlSaleRow, MlSalesBar, MlSaleModal, MlLabelsBar } from "../../components/admin/MlSales";
-import { saleMatches, saleRange, mergeRows, canPrintLabel } from "../../utils/mlSales";
+// Antes: import { saleMatches, saleRange, mergeRows, canPrintLabel } — las de intercalar ya no se usan (09/12/2026)
+import { canPrintLabel } from "../../utils/mlSales";
 import { labelsFileName, keepPrintable, saveBlob, openPdf, blobErrorText } from "../../utils/mlLabels";
 import { mlApi } from "../../services/api";
 import { cartPromoSummary } from "../../utils/cartPromo";
@@ -80,6 +81,9 @@ export default function AdminOrders() {
   const [searchParams] = useSearchParams();
   const tab = searchParams.get("tab") || "";
   const isCotizaciones = tab === "cotizaciones";
+  // Ventas de Mercado Libre en su pestaña (09/12/2026, pedido del dueño). Antes iban intercaladas por fecha
+  // con los pedidos de la web en "Todos los pedidos"; ahora cada una en la suya.
+  const isMl = tab === "mercadolibre";
 
   const [orders, setOrders] = useState([]);
   const [pagination, setPagination] = useState(null);
@@ -868,44 +872,48 @@ export default function AdminOrders() {
       .finally(() => { if (seq === ordersSeq.current) setLoading(false); });
   };
 
+  // En la pestaña de Mercado Libre no se piden los pedidos de la web (ver fetchMlSales)
   useEffect(() => {
+    if (isMl) return;
     fetchOrders();
-  }, [page, filterStatus, filterSearch, filterSort, filterType, isCotizaciones]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page, filterStatus, filterSearch, filterSort, filterType, isCotizaciones, isMl]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ── Ventas de Mercado Libre (07/12/2026) ──
-  // Se piden las del mismo tramo de fechas que la página de pedidos que se está viendo y se intercalan por
-  // fecha, resaltadas. Solo en Todos los pedidos. Si fallan, se avisa arriba de la tabla (los pedidos de la
-  // tienda se siguen viendo): nunca se muestran como "no hay".
+  // ── Ventas de Mercado Libre (07/12/2026; en su pestaña desde el 09/12/2026) ──
+  // Antes: se pedían las del mismo tramo de fechas que la página de pedidos de la web y se intercalaban por fecha
+  // (saleRange + mergeRows, con saleMatches para traducir el filtro de estado). Ahora la pestaña tiene sus propias
+  // páginas y su filtro de estado (Pagadas / Canceladas); el buscador y el orden son los mismos de arriba.
+  // Si fallan, se dice que no se pudieron cargar: nunca se muestran como "no hay".
   const [mlSales, setMlSales] = useState([]);
   const [mlInfo, setMlInfo] = useState(null);
   const [mlError, setMlError] = useState("");
   const [mlBusy, setMlBusy] = useState(false);
   const [mlOpen, setMlOpen] = useState(null); // número de la venta abierta
+  const [mlLoading, setMlLoading] = useState(false);
+  const [mlPage, setMlPage] = useState(1);
+  const [mlPagination, setMlPagination] = useState(null);
+  const [mlStatus, setMlStatus] = useState(""); // "" | "paid" | "cancelled"
   const mlSeq = useRef(0);
-  const mlEdges = useRef({ key: "", byPage: {} }); // fecha del último pedido de cada página ya vista
   const fetchMlSales = () => {
     const seq = ++mlSeq.current;
-    if (isCotizaciones || loading || ordersError) { setMlSales([]); return; }
-    const key = `${filterStatus}|${filterSearch}|${filterSort}|${filterType}`;
-    if (mlEdges.current.key !== key) mlEdges.current = { key, byPage: {} };
-    const totalPages = pagination?.totalPages || 1;
-    const range = saleRange(orders, { page, totalPages, sort: filterSort, prevEdge: mlEdges.current.byPage[page - 1] || null });
-    if (orders.length) mlEdges.current.byPage[page] = orders[orders.length - 1].createdAt;
-    mlApi.sales({ ...range, search: filterSearch || undefined, limit: 200 })
+    if (!isMl) { setMlSales([]); setMlLoading(false); return; }
+    setMlLoading(true);
+    mlApi.sales({ page: mlPage, limit: 20, status: mlStatus || undefined, sort: filterSort, search: filterSearch || undefined })
       .then((res) => {
         if (seq !== mlSeq.current) return;
-        const list = res.data.sales || [];
-        setMlSales(list.filter((s) => saleMatches(s, { status: filterStatus, customerType: filterType })));
-        setMlInfo({ total: res.data.total, sync: res.data.sync, more: list.length >= 200 });
+        setMlSales(res.data.sales || []);
+        setMlPagination(res.data.pagination || null);
+        setMlInfo({ total: res.data.total, sync: res.data.sync });
         setMlError("");
       })
       .catch((err) => {
         if (seq !== mlSeq.current) return;
         setMlSales([]);
+        setMlPagination(null);
         setMlError(err?.response?.data?.error || "no se pudieron cargar");
-      });
+      })
+      .finally(() => { if (seq === mlSeq.current) setMlLoading(false); });
   };
-  useEffect(() => { fetchMlSales(); }, [orders, pagination, loading, ordersError, isCotizaciones]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { fetchMlSales(); }, [isMl, mlPage, mlStatus, filterSearch, filterSort]); // eslint-disable-line react-hooks/exhaustive-deps
   const refreshMlSales = async () => {
     setMlBusy(true);
     try {
@@ -919,7 +927,13 @@ export default function AdminOrders() {
       fetchMlSales();
     }
   };
-  const orderRows = isCotizaciones ? orders.map((order) => ({ order })) : mergeRows(orders, mlSales, filterSort);
+  // Antes: isCotizaciones ? orders.map(...) : mergeRows(orders, mlSales, filterSort) (intercaladas por fecha)
+  const orderRows = isMl ? mlSales.map((sale) => ({ sale })) : orders.map((order) => ({ order }));
+  // Lo que se está viendo: los pedidos de la web o las ventas de Mercado Libre
+  const listLoading = isMl ? mlLoading : loading;
+  const listPagination = isMl ? mlPagination : pagination;
+  const listPage = isMl ? mlPage : page;
+  const setListPage = isMl ? setMlPage : setPage;
 
   // Etiquetas de varias ventas de ML juntas (09/12/2026, pedido del dueño: "si imprimo varias a la vez, que me
   // haga la hoja de control completa", y en .zip como Mercado Libre). Solo se eligen las que se pueden imprimir.
@@ -2443,6 +2457,26 @@ ${pagesHtml}
   return (
     <AdminLayout title="Órdenes">
       <div className="space-y-6">
+        {/* Pestañas: ventas de la web / de Mercado Libre (09/12/2026). Son las mismas del menú de la izquierda
+            ("Todos los pedidos" y "Ventas de Mercado Libre"). */}
+        <div className="flex gap-1 border-b border-slate-200">
+          {[{ key: "", label: "Ventas de la web" }, { key: "mercadolibre", label: "Ventas de Mercado Libre" }].map(({ key, label }) => {
+            const active = (key === "mercadolibre") === isMl;
+            return (
+              <button
+                key={key || "web"}
+                type="button"
+                onClick={() => { if (!active) navigate(key ? `/admin/ordenes?tab=${key}` : "/admin/ordenes"); }}
+                className={`-mb-px px-4 py-2 text-sm font-semibold border-b-2 transition-colors ${
+                  active ? "border-blue-600 text-blue-700" : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Fila superior: Nueva venta + Buscador + Sort + Tipo */}
         <div className="flex items-center gap-2 flex-wrap">
           <button
@@ -2468,13 +2502,13 @@ ${pagesHtml}
             <input
               type="text"
               value={filterSearch}
-              onChange={(e) => { setFilterSearch(e.target.value); setPage(1); }}
-              placeholder="Buscar cliente o #orden..."
+              onChange={(e) => { setFilterSearch(e.target.value); setPage(1); setMlPage(1); }}
+              placeholder={isMl ? "Buscar comprador o # de venta..." : "Buscar cliente o #orden..."}
               className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
             />
             {filterSearch && (
               <button
-                onClick={() => { setFilterSearch(""); setPage(1); }}
+                onClick={() => { setFilterSearch(""); setPage(1); setMlPage(1); }}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
               >
                 ✕
@@ -2484,7 +2518,7 @@ ${pagesHtml}
 
           {/* Sort por fecha */}
           <button
-            onClick={() => { setFilterSort((s) => s === "desc" ? "asc" : "desc"); setPage(1); }}
+            onClick={() => { setFilterSort((s) => s === "desc" ? "asc" : "desc"); setPage(1); setMlPage(1); }}
             className="flex items-center gap-1.5 px-3 py-2 border border-slate-200 rounded-lg text-sm font-medium text-slate-700 hover:border-blue-400 bg-white whitespace-nowrap transition-colors"
             title={filterSort === "desc" ? "Mostrando más nuevos primero" : "Mostrando más viejos primero"}
           >
@@ -2495,8 +2529,8 @@ ${pagesHtml}
             )}
           </button>
 
-          {/* Filtro Minorista / Mayorista */}
-          <div className="flex rounded-lg border border-slate-200 overflow-hidden text-sm bg-white">
+          {/* Filtro Minorista / Mayorista (las ventas de Mercado Libre son todas minoristas: ahí no va) */}
+          {!isMl && <div className="flex rounded-lg border border-slate-200 overflow-hidden text-sm bg-white">
             {[{ value: "", label: "Todos" }, { value: "MINORISTA", label: "Minorista" }, { value: "MAYORISTA", label: "Mayorista" }].map(({ value, label }) => (
               <button
                 key={value}
@@ -2510,18 +2544,21 @@ ${pagesHtml}
                 {label}
               </button>
             ))}
-          </div>
+          </div>}
         </div>
 
-        {/* Filtros por estado */}
+        {/* Filtros por estado. En Mercado Libre, los de sus ventas (los de la web no corresponden). */}
         <div className="flex gap-2 flex-wrap">
-          {[{ value: "", label: "Todas" }, ...Object.entries(STATUS_CONFIG).map(([v, c]) => ({ value: v, label: c.label }))].map(
+          {(isMl
+            ? [{ value: "", label: "Todas" }, { value: "paid", label: "Pagadas" }, { value: "cancelled", label: "Canceladas" }]
+            : [{ value: "", label: "Todas" }, ...Object.entries(STATUS_CONFIG).map(([v, c]) => ({ value: v, label: c.label }))]
+          ).map(
             ({ value, label }) => (
               <button
                 key={value}
-                onClick={() => { setFilterStatus(value); setPage(1); }}
+                onClick={() => { if (isMl) { setMlStatus(value); setMlPage(1); } else { setFilterStatus(value); setPage(1); } }}
                 className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
-                  filterStatus === value
+                  (isMl ? mlStatus : filterStatus) === value
                     ? "bg-blue-600 text-white"
                     : "bg-white border border-slate-200 text-slate-700 hover:border-blue-400"
                 }`}
@@ -2532,8 +2569,8 @@ ${pagesHtml}
           )}
         </div>
 
-        {/* Barra de acciones masivas (aparece solo si hay algo seleccionado) */}
-        {checkedIds.length > 0 && (
+        {/* Barra de acciones masivas (aparece solo si hay algo seleccionado; son pedidos de la web) */}
+        {!isMl && checkedIds.length > 0 && (
           // Antes esta barra era roja (solo servía para borrar). Ahora también imprime y genera la
           // OC combinada, así que se vuelve neutral.
           <div className="flex items-center gap-3 flex-wrap bg-slate-100 border border-slate-300 rounded-xl px-5 py-3">
@@ -2574,10 +2611,12 @@ ${pagesHtml}
           </div>
         )}
 
-        {!isCotizaciones && (mlError || mlInfo) && (
-          <MlSalesBar info={mlInfo} error={mlError} busy={mlBusy} onRefresh={refreshMlSales} onRetry={fetchMlSales} />
+        {/* Antes: en "Todos los pedidos" (!isCotizaciones), junto con los pedidos de la web. El error de la lista
+            se muestra adentro de la tabla. */}
+        {isMl && mlInfo && (
+          <MlSalesBar info={mlInfo} error="" busy={mlBusy} onRefresh={refreshMlSales} onRetry={fetchMlSales} />
         )}
-        {!isCotizaciones && (
+        {isMl && (
           <MlLabelsBar
             count={mlLabelSel.length}
             printableCount={mlPrintable.length}
@@ -2599,14 +2638,15 @@ ${pagesHtml}
               <thead>
                 <tr className="text-left text-slate-500 text-xs uppercase tracking-wide border-b border-slate-200 bg-slate-50">
                   {/* Checkbox seleccionar todos */}
+                  {/* En Mercado Libre las casillas son para las etiquetas: "Elegir todas" está arriba de la tabla */}
                   <th className="px-4 py-3 w-10">
-                    <input
+                    {!isMl && <input
                       type="checkbox"
                       checked={allChecked}
                       ref={(el) => { if (el) el.indeterminate = someChecked; }}
                       onChange={toggleAll}
                       className="w-4 h-4 accent-blue-600 cursor-pointer"
-                    />
+                    />}
                   </th>
                   <th className="px-4 py-3">#</th>
                   <th className="px-4 py-3">Cliente</th>
@@ -2621,13 +2661,19 @@ ${pagesHtml}
                 </tr>
               </thead>
               <tbody>
-                {loading ? (
+                {listLoading ? (
                   <tr>
                     <td colSpan={11} className="px-6 py-12 text-center">
                       <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto" />
                     </td>
                   </tr>
-                ) : ordersError ? (
+                ) : isMl && mlError ? (
+                  <tr>
+                    <td colSpan={11} className="px-6 py-8">
+                      <LoadErrorRetry message={`No se pudieron cargar las ventas de Mercado Libre: ${mlError}`} detail="No es que no haya: el servidor no respondió." onRetry={fetchMlSales} />
+                    </td>
+                  </tr>
+                ) : !isMl && ordersError ? (
                   // 01/12/2026: antes un error caía en "No hay órdenes con este filtro."
                   <tr>
                     <td colSpan={11} className="px-6 py-8">
@@ -2636,8 +2682,8 @@ ${pagesHtml}
                   </tr>
                 ) : orderRows.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="px-6 py-12 text-center text-slate-400">
-                      No hay órdenes con este filtro.
+                    <td colSpan={11} className="px-6 py-12 text-center text-slate-400">
+                      {isMl ? "No hay ventas de Mercado Libre con este filtro." : "No hay órdenes con este filtro."}
                     </td>
                   </tr>
                 ) : (
@@ -2865,14 +2911,15 @@ ${pagesHtml}
         </div>
 
         {/* Paginación */}
-        {pagination && pagination.totalPages > 1 && (
-          <div className="flex justify-center gap-2">
-            {[...Array(pagination.totalPages)].map((_, i) => (
+        {/* La de la pestaña que se está viendo (web o Mercado Libre) */}
+        {listPagination && listPagination.totalPages > 1 && (
+          <div className="flex justify-center gap-2 flex-wrap">
+            {[...Array(listPagination.totalPages)].map((_, i) => (
               <button
                 key={i}
-                onClick={() => setPage(i + 1)}
+                onClick={() => setListPage(i + 1)}
                 className={`w-9 h-9 rounded-lg font-semibold text-sm ${
-                  page === i + 1
+                  listPage === i + 1
                     ? "bg-blue-600 text-white"
                     : "bg-white border border-slate-200 text-slate-700 hover:border-blue-400"
                 }`}
