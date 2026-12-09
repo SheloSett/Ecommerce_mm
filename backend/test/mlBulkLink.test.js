@@ -120,14 +120,12 @@ describe("packs y surtidos al vincular", () => {
     db.productVariant.push({ id: 31, productId: 3, sku: "CABC-N", stock: 10, combination: [{ name: "Color", value: "Negro" }] }, { id: 32, productId: 3, sku: "CABC-G", stock: 7, combination: [{ name: "Color", value: "Gris" }] });
   });
 
-  test("un pack de 5 se vincula con sus unidades por venta y no se puede activar", async () => {
+  test("un pack de 5 se vincula con sus unidades por venta", async () => {
     pool(1, null);
     const r = await mlPools.linkPool(1, { productId: 1, variantId: null, unitsPerSale: 5 }, "Ana");
     assert.equal(r.ok, true, r.error);
     assert.equal(db.mlPool[0].unitsPerSale, 5);
-    const act = await mlPools.activatePool(1, { choice: "web" }, "Ana", {});
-    assert.equal(act.ok, false);
-    assert.match(act.error, /pack o surtido/);
+    // Que se puede activar y cómo comparte stock está en mlSync.test.js ("packs")
     assert.equal((await mlPools.linkPool(1, { productId: 1, unitsPerSale: 0 }, "Ana")).ok, false);
     assert.equal((await mlPools.linkPool(1, { productId: 1, unitsPerSale: 2.5 }, "Ana")).ok, false);
     await mlPools.unlinkPool(1);

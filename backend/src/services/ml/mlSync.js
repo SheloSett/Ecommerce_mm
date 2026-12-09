@@ -131,6 +131,17 @@ async function readOne(pool, account, tokenBox, ctx, saveStatuses = false) {
   return r;
 }
 
+// ── Packs (09/12/2026) ──
+// Una publicación puede ser un pack: una venta suya son pool.unitsPerSale unidades del producto de la página
+// ("Pack X5 Cable" = 5 cables). Mercado Libre cuenta packs; la página, unidades sueltas. Todo lo que el motor
+// lee de Mercado Libre (ventas, cambios, el número más bajo de un REVISAR) se multiplica por las unidades del
+// pack antes de aplicarlo a la página, y lo que se le escribe a Mercado Libre es la página dividida por esas
+// unidades, redondeado para abajo (con 23 cables hay 4 packs). Con unitsPerSale = 1 no cambia nada.
+// Varias publicaciones (el cable suelto y su pack) pueden compartir el stock del mismo producto: cada una
+// es un pozo de esa unidad y todas se escriben con su propio número.
+const per = (pool) => Math.max(1, Number.isInteger(pool?.unitsPerSale) ? pool.unitsPerSale : 1);
+const mlTarget = (webQty, pool) => Math.floor(webQty / per(pool));
+
 // Stock actual de la unidad: { qty, unlimited }, o { missing } si no existe o el producto tiene variantes.
 async function webStock(unit, db = prisma) {
   if (unit.variantId) {
@@ -159,7 +170,8 @@ async function syncUnitLocked(unit, ctx) {
   if (account.pausedUntil && account.pausedUntil > ctx.now()) return { skipped: "frenada" };
 
   const pools = await prisma.mlPool.findMany({ where: { productId: unit.productId, variantId: unit.variantId ?? null } });
-  const open = pools.filter((p) => !FROZEN.has(p.status));
+  // Un surtido (assorted) va con el producto entero y no se sincroniza: se descuenta a mano en cada venta.
+  const open = pools.filter((p) => !FROZEN.has(p.status) && !p.assorted);
   const syncing = account.mode === "ACTIVO" ? open.filter((p) => p.active) : [];
   const observed = open.filter((p) => !p.active);
   const all = [...syncing, ...observed];
@@ -201,7 +213,7 @@ async function syncUnitLocked(unit, ctx) {
       const webBefore = Number.isInteger(web.qty) ? web.qty : null;
       await log(prisma, pool.id, "OBSERVA", {
         readQty: rd.snap.qty, delta: o.dq, webBefore,
-        webAfter: webBefore !== null && !web.unlimited ? Math.max(0, webBefore + o.dq) : null,
+        webAfter: webBefore !== null && !web.unlimited ? Math.max(0, webBefore + o.dq * per(pool)) : null,
         detail: `Mercado Libre: ${pool.agreed} → ${rd.snap.qty}` + (o.ds ? ` (vendidos +${o.ds})` : "") + ". Sin escribir: el vínculo no está activo.",
       });
       summary.observed++;
@@ -237,16 +249,17 @@ async function syncUnitLocked(unit, ctx) {
     const keys = plans.map((p) => p.pool.key).join(",");
     let current = web.qty;
     let shortfall = 0;
-    const sales = plans.reduce((s, p) => s + (p.d.kind === "apply" ? p.d.sales : 0), 0);
-    const other = plans.reduce((s, p) => s + (p.d.kind === "apply" ? p.d.other : 0), 0);
-    const conservative = plans.reduce((s, p) => s + (p.d.kind === "review" ? p.d.conservative : 0), 0);
+    // En unidades de la página: lo de cada pozo por las unidades de su pack (ver "Packs" arriba).
+    const sales = plans.reduce((s, p) => s + (p.d.kind === "apply" ? p.d.sales * per(p.pool) : 0), 0);
+    const other = plans.reduce((s, p) => s + (p.d.kind === "apply" ? p.d.other * per(p.pool) : 0), 0);
+    const conservative = plans.reduce((s, p) => s + (p.d.kind === "review" ? p.d.conservative * per(p.pool) : 0), 0);
 
     if (!web.unlimited) {
       const move = async (delta, reason, note) => {
         const r = await stock.adjustStock({ ...unitArgs, delta, reason, ref: { type: "ml", id: keys }, actor: ACTOR, note, tx });
         if (r.ok) { current = r.after; shortfall += r.shortfall || 0; }
       };
-      if (sales > 0) await move(-sales, stock.REASONS.VENTA_ML, sales === 1 ? "Venta en Mercado Libre" : `${sales} ventas en Mercado Libre`);
+      if (sales > 0) await move(-sales, stock.REASONS.VENTA_ML, sales === 1 ? "Venta en Mercado Libre" : `${sales} unidades vendidas en Mercado Libre`);
       if (other !== 0) await move(other, stock.REASONS.CAMBIO_ML, "Cambio hecho en Mercado Libre (carga a mano, cancelación o publicador)");
       if (conservative < 0) await move(conservative, stock.REASONS.CAMBIO_ML, "Número más bajo mientras se revisa una diferencia con Mercado Libre");
     }
@@ -258,7 +271,7 @@ async function syncUnitLocked(unit, ctx) {
       // resuelva: si la relectura o la escritura se cortan, el pozo no queda olvidado.
       // Solo un pozo OK se escribe (writeIfNeeded saltea los demás). Antes no se miraba el estado y un pozo
       // en ERROR que difería quedaba con una revisión reservada cada 2 minutos para siempre (revisión 30/11).
-      const willWrite = pool.status === "OK" && !web.unlimited && current !== snap.qty && ["apply", "same", "baseline"].includes(d.kind);
+      const willWrite = pool.status === "OK" && !web.unlimited && mlTarget(current, pool) !== snap.qty && ["apply", "same", "baseline"].includes(d.kind);
       const data = {
         ...book, attempts: 0, lastError: web.unlimited ? "Stock ilimitado en la página: no se sincroniza" : null,
         nextAttemptAt: willWrite ? new Date(now.getTime() + LEASE_MS) : null, lastSyncAt: now,
@@ -269,9 +282,9 @@ async function syncUnitLocked(unit, ctx) {
         if (d.afterWrite) Object.assign(data, { writeTarget: null, writeOutcome: null });
         if (d.kind === "apply" && (d.sales || d.other || d.afterWrite)) {
           await log(tx, pool.id, "APLICA", {
-            readQty: snap.qty, delta: -d.sales + d.other, webBefore: web.qty, webAfter: web.unlimited ? null : current,
+            readQty: snap.qty, delta: (-d.sales + d.other) * per(pool), webBefore: web.qty, webAfter: web.unlimited ? null : current,
             result: d.afterWrite ? "cierre de escritura" : "cambio en Mercado Libre",
-            detail: `Mercado Libre: ${d.afterWrite ? `escrito ${pool.writeTarget}` : pool.agreed} → ${snap.qty}; ventas ${d.sales}, otros ${d.other}`,
+            detail: `Mercado Libre: ${d.afterWrite ? `escrito ${pool.writeTarget}` : pool.agreed} → ${snap.qty}; ventas ${d.sales}, otros ${d.other}` + (per(pool) > 1 ? ` (pack de ${per(pool)}: por ${per(pool)} en la página)` : ""),
           });
         }
       } else if (d.kind === "hold") {
@@ -288,10 +301,10 @@ async function syncUnitLocked(unit, ctx) {
         const review = {
           reason: d.reason, ml: snap.qty, web: web.unlimited ? null : current, wrote: pool.writeTarget ?? null,
           before: pool.writeBase?.qty ?? null, sold: snap.sold, at: now.toISOString(),
-          lowered: web.unlimited ? 0 : Math.max(0, -(d.conservative || 0)),
+          lowered: web.unlimited ? 0 : Math.max(0, -(d.conservative || 0)), // en unidades de Mercado Libre (packs)
         };
         Object.assign(data, { status: "REVISAR", review, lastError: clip(d.reason) });
-        await log(tx, pool.id, "REVISAR", { readQty: snap.qty, delta: d.conservative, webBefore: web.qty, webAfter: web.unlimited ? null : current, detail: d.reason });
+        await log(tx, pool.id, "REVISAR", { readQty: snap.qty, delta: d.conservative * per(pool), webBefore: web.qty, webAfter: web.unlimited ? null : current, detail: d.reason });
         reviews.push({ pool, review });
       }
       await tx.mlPool.update({ where: { id: pool.id }, data });
@@ -330,7 +343,7 @@ async function writeIfNeeded(unit, plan, account, tokenBox, ctx) {
   const pool = await prisma.mlPool.findUnique({ where: { id: plan.pool.id } });
   if (!pool || !pool.active || pool.status !== "OK" || pool.writeTarget !== null) return { result: "skip" };
   const web = await webStock(unit);
-  if (web.missing || web.unlimited || web.qty === plan.snap.qty) {
+  if (web.missing || web.unlimited || mlTarget(web.qty, pool) === plan.snap.qty) {
     if (pool.writeWantedAt) await prisma.mlPool.update({ where: { id: pool.id }, data: { writeWantedAt: null } });
     return { result: "skip" };
   }
@@ -375,8 +388,8 @@ async function writeIfNeeded(unit, plan, account, tokenBox, ctx) {
 
   // El número de la página justo ahora (pudo cambiar desde la transacción).
   const latest = await webStock(unit);
-  if (latest.missing || latest.unlimited || latest.qty === snap.qty) return { result: "skip" };
-  const W = latest.qty;
+  if (latest.missing || latest.unlimited || mlTarget(latest.qty, pool) === snap.qty) return { result: "skip" };
+  const W = mlTarget(latest.qty, pool); // packs: la página dividida por las unidades del pack
 
   // Anotar ANTES de llamar: si se corta en el medio, la próxima pasada cierra las cuentas igual (y se
   // reserva la revisión por si el proceso se reinicia justo acá).
@@ -435,4 +448,4 @@ async function writeIfNeeded(unit, plan, account, tokenBox, ctx) {
   return { result: "skip" };
 }
 
-module.exports = { syncUnit, withLock, webStock, readOne, brake, makeCtx, backoffMs, ACTOR, FROZEN };
+module.exports = { syncUnit, withLock, webStock, readOne, brake, makeCtx, backoffMs, ACTOR, FROZEN, per, mlTarget };

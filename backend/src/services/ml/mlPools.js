@@ -5,7 +5,7 @@ const prisma = require("../../lib/prisma");
 const stock = require("../stock.service");
 const rules = require("./mlRules");
 const { getAccessToken, ACCOUNT_ID } = require("./mlAuth");
-const { makeCtx, readOne, webStock, withLock } = require("./mlSync");
+const { makeCtx, readOne, webStock, withLock, per } = require("./mlSync");
 const { linkableUnits, suggestionsFor } = require("./mlListings");
 const { DbNull } = require("./mlJson");
 
@@ -199,9 +199,10 @@ async function activatePoolLocked(id, { choice, number } = {}, actor, rawCtx = {
   // ventas de Mercado Libre sin leer. Un pozo activo frenado se arregla con Resolver (resolving).
   // Revisión del 30/11/2026: el panel escondía el botón, pero la API lo aceptaba.
   if (pool.active && !resolving) return fail("Este vínculo ya comparte stock", 409);
-  // Un pack (o un surtido) todavía no comparte stock: 1 venta son varias unidades de la web y el motor trabaja
-  // de a una. Sirve para el costo y la ganancia. Compartir stock con packs es el paso siguiente.
-  if ((pool.unitsPerSale || 1) > 1 || pool.assorted) return fail("Esta publicación está vinculada como pack o surtido: por ahora cuenta para el costo y la ganancia, pero todavía no comparte stock.", 409);
+  // Un surtido no comparte stock solo: no se sabe qué variantes salen en cada venta (se descuentan a mano).
+  // Un pack de un solo artículo sí: el motor multiplica y divide por sus unidades (mlSync, "Packs").
+  if (pool.assorted) return fail("Esta publicación está vinculada como surtido: cuenta para el costo y la ganancia, pero el stock se descuenta a mano en cada venta.", 409);
+  const k = per(pool);
   const members = await prisma.mlListing.findMany({ where: { poolId: pool.id } });
   // Mercado Libre pasó la publicación a otro grupo y "Traer publicaciones" la movió a un pozo nuevo:
   // este quedó vacío. Antes la ventana fallaba con "El pozo no tiene publicaciones" sin decir qué hacer.
@@ -229,10 +230,11 @@ async function activatePoolLocked(id, { choice, number } = {}, actor, rawCtx = {
   const r = await readOne(pool, account, { token: t.token }, ctx);
   if (!r.ok) return fail(readError(r));
   const snap = { qty: r.qty, sold: r.sold };
-  const N = choice === "web" ? before.qty : choice === "ml" ? snap.qty : typed;
+  // Siempre en unidades de la página: lo de Mercado Libre, por las unidades del pack.
+  const N = choice === "web" ? before.qty : choice === "ml" ? snap.qty * k : typed;
   const now = ctx.now();
   // Antes: soldDelta(pool.lastRead?.sold, snap.sold). Ver missedSalesFor.
-  const missedSales = resolving ? missedSalesFor(pool, snap.sold) : 0;
+  const missedSales = (resolving ? missedSalesFor(pool, snap.sold) : 0) * k; // en unidades de la página
 
   const result = await stock.transaction(async (tx) => {
     await stock.lockUnits(tx, [unit]);
@@ -304,9 +306,11 @@ async function peekPool(id, rawCtx = {}) {
   if (!r.ok) return fail(readError(r));
   const resolving = pool.active && (pool.status === "REVISAR" || pool.status === "ERROR");
   // Antes: soldDelta(pool.lastRead?.sold, r.sold). Ver missedSalesFor.
-  const missedSales = resolving ? missedSalesFor(pool, r.sold) : 0;
+  const k = per(pool);
+  const missedSales = (resolving ? missedSalesFor(pool, r.sold) : 0) * k; // en unidades de la página
   return {
-    ok: true, ml: r.qty, web: web.unlimited ? null : web.qty, unlimited: !!web.unlimited, missedSales,
+    // ml: lo que muestra Mercado Libre (packs). mlUnits: eso en unidades de la página. unitsPerSale: del pack.
+    ok: true, ml: r.qty, mlUnits: r.qty * k, unitsPerSale: k, web: web.unlimited ? null : web.qty, unlimited: !!web.unlimited, missedSales,
     webAfterSales: web.unlimited ? null : Math.max(0, web.qty - missedSales),
   };
 }

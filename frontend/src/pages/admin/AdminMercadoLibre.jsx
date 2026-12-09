@@ -74,6 +74,9 @@ function LinkModal({ pool, onClose, onDone }) {
   const [busy, setBusy] = useState(false);
   // Packs (09/12/2026): cuántas unidades del producto de la web son una venta de esta publicación.
   const [perSaleText, setPerSaleText] = useState("1");
+  // Surtido: la publicación se entrega con variantes mezcladas. Se vincula con el producto entero, elijas la
+  // variante que elijas (el dueño no encontraba la opción cuando solo estaba en el buscador).
+  const [assortedPick, setAssortedPick] = useState(false);
   const perSale = Math.max(1, parseInt(perSaleText, 10) || 1);
 
   useEffect(() => {
@@ -89,8 +92,10 @@ function LinkModal({ pool, onClose, onDone }) {
   const link = async (u) => {
     setBusy(true);
     try {
-      await mlApi.link(pool.id, u.productId, u.variantId, { unitsPerSale: perSale, assorted: !!u.assorted });
-      toast.success(perSale > 1 || u.assorted ? "Vinculado como pack: ya cuenta para el costo y la ganancia." : "Vinculado. Para compartir stock, apretá Activar.");
+      // Surtido solo tiene sentido en un producto con variantes: ahí va el producto entero (sin variante).
+      const asAssorted = !!u.assorted || (assortedPick && u.variantId != null);
+      await mlApi.link(pool.id, u.productId, asAssorted ? null : u.variantId, { unitsPerSale: perSale, assorted: asAssorted });
+      toast.success(asAssorted ? "Vinculado como surtido: cuenta para el costo; el stock se descuenta a mano en cada venta." : "Vinculado. Para compartir stock, apretá Activar.");
       onDone();
     } catch (err) {
       toast.error(errorText(err, "No se pudo vincular"));
@@ -132,7 +137,11 @@ function LinkModal({ pool, onClose, onDone }) {
           ¿Cuántas unidades del producto de la web son una venta de esta publicación?
           <input type="number" min="1" max="1000" value={perSaleText} onChange={(e) => setPerSaleText(e.target.value)} className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-sm" />
         </label>
-        <p className="text-xs text-slate-500">Dejá 1 si es el mismo artículo. Si la publicación es un pack (por ejemplo "Pack X5"), poné 5 y vinculala con el producto suelto: el costo de cada venta va a ser 5 veces el del producto. Si el pack se entrega surtido, buscá el producto y elegí la opción que dice «surtido». Un pack por ahora no comparte stock.</p>
+        <p className="text-xs text-slate-500">Dejá 1 si es el mismo artículo. Si la publicación es un pack (por ejemplo "Pack X5"), poné 5 y vinculala con el producto suelto: cada venta cuenta y descuenta 5 de la web.</p>
+        <label className="flex items-start gap-2 text-sm text-slate-700 pt-1">
+          <input type="checkbox" checked={assortedPick} onChange={(e) => setAssortedPick(e.target.checked)} className="w-4 h-4 mt-0.5" />
+          <span>Se entrega <b>surtido</b> (colores o modelos mezclados)<span className="block text-xs text-slate-500">Queda vinculada con el producto entero, elijas la variante que elijas. Cuenta para el costo, pero el stock no se descuenta solo: en cada venta hay que decir qué variantes salieron.</span></span>
+        </label>
       </div>
       {pool.suggestions?.length > 0 && (
         <div className="space-y-2">
@@ -200,6 +209,11 @@ function NumberModal({ pool, mode, onClose, onDone }) {
         <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">{pool.review?.reason || pool.lastError}</div>
       )}
       <p className="text-sm text-slate-600">¿Qué número queda? Se carga en los dos lados.</p>
+      {live?.unitsPerSale > 1 && (
+        <div className="rounded-xl bg-violet-50 border border-violet-200 px-3 py-2 text-xs text-violet-900">
+          Es un pack de {live.unitsPerSale}. Los números de acá son en <b>unidades sueltas de la web</b>; a Mercado Libre se le carga ese número dividido {live.unitsPerSale} (para abajo). Con {web ?? "…"} en la web quedan {web != null ? Math.floor(web / live.unitsPerSale) : "…"} packs.
+        </div>
+      )}
       {liveError && <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">{liveError}</div>}
       <div className="space-y-2">
         <ChoiceOption id="web" {...pick}>
@@ -211,7 +225,10 @@ function NumberModal({ pool, mode, onClose, onDone }) {
             </span>
           )}
         </ChoiceOption>
-        <ChoiceOption id="ml" {...pick}>El de Mercado Libre ahora: <b>{ml ?? "…"}</b></ChoiceOption>
+        <ChoiceOption id="ml" {...pick}>
+          El de Mercado Libre ahora: <b>{ml ?? "…"}</b>
+          {live?.unitsPerSale > 1 && <span className="block text-xs text-slate-500">Son {ml} packs de {live.unitsPerSale}: la página quedaría en <b>{live.mlUnits}</b> unidades.</span>}
+        </ChoiceOption>
         <ChoiceOption id="number" {...pick}>
           Otro número (por ejemplo, el que contaste):
           <input type="text" inputMode="numeric" value={typed} onFocus={() => setChoice("number")} onChange={(e) => setTyped(e.target.value)}
@@ -475,7 +492,7 @@ export default function AdminMercadoLibre() {
                     ))}
                     <span className={`inline-block mt-1 px-2 py-0.5 rounded-full text-xs font-semibold ${TONE[st.tone]}`}>{st.text}</span>
                     {p.productId && (p.unitsPerSale > 1 || p.assorted) && (
-                      <span className="inline-block mt-1 ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-800" title="Cuenta para el costo y la ganancia. Todavía no comparte stock.">
+                      <span className="inline-block mt-1 ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-800" title={p.assorted ? "Cuenta para el costo y la ganancia. El stock se descuenta a mano en cada venta." : "Una venta de esta publicación descuenta esas unidades de la web."}>
                         Pack: 1 venta = {p.unitsPerSale} de la web{p.assorted ? " · surtido" : ""}
                       </span>
                     )}
@@ -513,10 +530,10 @@ export default function AdminMercadoLibre() {
                       title="No está en la web: crearlo con los datos de esta publicación"
                       className="px-3 py-1.5 rounded-lg border border-blue-300 text-blue-700 text-xs font-semibold hover:bg-blue-50">🌐 Crear en la web</button>
                   )}
-                  {p.productId && !p.active && p.status === "OK" && (p.unitsPerSale > 1 || p.assorted) && (
-                    <span className="self-center text-xs text-slate-500">Pack: todavía no comparte stock.</span>
+                  {p.productId && !p.active && p.status === "OK" && p.assorted && (
+                    <span className="self-center text-xs text-slate-500">Surtido: el stock se descuenta a mano en cada venta.</span>
                   )}
-                  {p.productId && !p.active && p.status === "OK" && !(p.unitsPerSale > 1 || p.assorted) && (
+                  {p.productId && !p.active && p.status === "OK" && !p.assorted && (
                     <button type="button" onClick={() => setModal({ type: "activate", pool: p })}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Activar</button>
                   )}

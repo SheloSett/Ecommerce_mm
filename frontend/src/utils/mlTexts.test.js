@@ -22,6 +22,9 @@ test("los números coinciden o no", () => {
   assert.equal(numbersMatch({ unit: { qty: 5 }, mlQty: 4 }), false);
   assert.equal(numbersMatch({ unit: { qty: 5, stockUnlimited: true }, mlQty: 4 }), null);
   assert.equal(numbersMatch({ unit: null, mlQty: 4 }), null);
+  assert.equal(numbersMatch({ unit: { qty: 47 }, mlQty: 9, unitsPerSale: 5 }), true, "47 sueltos son 9 packs de 5");
+  assert.equal(numbersMatch({ unit: { qty: 47 }, mlQty: 10, unitsPerSale: 5 }), false);
+  assert.equal(numbersMatch({ unit: { qty: 47 }, mlQty: 9, unitsPerSale: 5, assorted: true }), null);
 });
 
 test("bitácora", () => {

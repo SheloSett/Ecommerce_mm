@@ -641,3 +641,85 @@ describe("revisión: otros", () => {
     assert.equal(ml.qty(UP), 100 - 1 - mlSales);
   });
 });
+
+// Packs (09/12/2026): una venta de la publicación son varias unidades de la página.
+describe("packs: una venta en Mercado Libre son varias unidades de la página", () => {
+  const PACK_UP = "MLAU500";
+  const PACK_ITEM = "MLA1000500";
+  // Además del pozo 1 (si se pide), un pozo 2 que es un pack de 5 del mismo producto.
+  async function withPack({ web, packs, single = false }) {
+    await setup({ web, mlQty: web });
+    if (!single) { db.mlPool.length = 0; db.mlListing.length = 0; }
+    ml.addUp(PACK_UP, packs);
+    ml.addItem(PACK_ITEM, { up: PACK_UP, sold: 2 });
+    const long = new Date(T0 - 10 * 60 * 1000);
+    await fake.mlPool.create({ data: {
+      id: 2, key: `UP:${PACK_UP}`, userProductId: PACK_UP, productId: 1, variantId: null, active: true, status: "OK", unitsPerSale: 5,
+      agreed: packs, agreedSold: { [PACK_ITEM]: 2 }, lastRead: { qty: packs, sold: { [PACK_ITEM]: 2 } }, lastReadAt: long, lastChangeAt: long,
+    } });
+    await fake.mlListing.create({ data: { itemId: PACK_ITEM, variationId: "", poolId: 2, userProductId: PACK_UP, title: "Pack X5", status: "active" } });
+  }
+
+  test("se vende un pack de 5: la página baja 5 y no se escribe nada", async () => {
+    await withPack({ web: 50, packs: 10 });
+    ml.sell(PACK_ITEM, 1);
+    await sync();
+    assert.equal(webQty(), 45);
+    assert.equal(ml.qty(PACK_UP), 9);
+    assert.deepEqual(reasons(), ["VENTA_ML:-5"]);
+    assert.equal(ml.puts.length, 0, "45 / 5 = 9: Mercado Libre ya está bien");
+  });
+
+  test("se venden sueltos en la página: a Mercado Libre va la página dividida 5, para abajo", async () => {
+    await withPack({ web: 50, packs: 10 });
+    await webSale(3);                    // 47 → 9 packs
+    await settle();
+    assert.equal(ml.qty(PACK_UP), 9);
+    assert.equal(webQty(), 47, "la página no se toca al escribir");
+    const puts = ml.puts.length;
+    await webSale(1);                    // 46 → siguen siendo 9 packs
+    await settle();
+    assert.equal(ml.puts.length, puts, "no cambia la cantidad de packs: no se escribe");
+    assert.equal(ml.qty(PACK_UP), 9);
+  });
+
+  test("carga a mano de packs en Mercado Libre: la página sube por 5", async () => {
+    await withPack({ web: 50, packs: 10 });
+    ml.setQty(PACK_UP, 12);
+    await sync();
+    assert.equal(webQty(), 60);
+    assert.deepEqual(reasons(), ["CAMBIO_ML:10"]);
+  });
+
+  test("el suelto y el pack comparten el stock del mismo producto", async () => {
+    await withPack({ web: 50, packs: 10, single: true });
+    ml.sell(PACK_ITEM, 1);               // un pack: −5 en la página
+    await settle();
+    assert.equal(webQty(), 45);
+    assert.equal(ml.qty(UP), 45, "a la publicación del suelto se le escribe 45");
+    assert.equal(ml.qty(PACK_UP), 9);
+    ml.sell(ITEM, 2);                    // dos sueltos: −2
+    await settle();
+    assert.equal(webQty(), 43);
+    assert.equal(ml.qty(UP), 43);
+    assert.equal(ml.qty(PACK_UP), 8, "43 / 5 = 8 packs");
+  });
+
+  test("activar un pack: 'el de Mercado Libre' deja la página en packs × 5; un surtido no se activa", async () => {
+    const mlPools = require("../src/services/ml/mlPools");
+    await withPack({ web: 64, packs: 20 });
+    pool(2).active = false;
+    const peek = await mlPools.peekPool(2, ctx());
+    assert.deepEqual([peek.ml, peek.mlUnits, peek.unitsPerSale, peek.web], [20, 100, 5, 64]);
+    const r = await mlPools.activatePool(2, { choice: "ml" }, "Ana", ctx());
+    assert.equal(r.ok, true, r.error);
+    assert.equal(webQty(), 100);
+    pool(2).active = false;
+    const w = await mlPools.activatePool(2, { choice: "web" }, "Ana", ctx());
+    assert.equal(w.ok, true, w.error);
+    await settle();
+    assert.equal(ml.qty(PACK_UP), 20);
+    pool(2).active = false; pool(2).assorted = true;
+    assert.match((await mlPools.activatePool(2, { choice: "web" }, "Ana", ctx())).error, /surtido/);
+  });
+});

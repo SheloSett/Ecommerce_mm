@@ -31,7 +31,10 @@ export function poolStatus(pool) {
 // ¿Coinciden los números de los dos lados? (solo tiene sentido si está vinculado y se leyó Mercado Libre)
 export function numbersMatch(pool) {
   if (!pool?.unit || pool.unit.stockUnlimited || pool.mlQty == null) return null;
-  return pool.unit.qty === pool.mlQty;
+  if (pool.assorted) return null; // un surtido no comparte stock: no hay nada que comparar
+  // Un pack: Mercado Libre cuenta packs (la página dividida por las unidades del pack, para abajo)
+  const k = Number.isInteger(pool.unitsPerSale) && pool.unitsPerSale > 1 ? pool.unitsPerSale : 1;
+  return Math.floor(pool.unit.qty / k) === pool.mlQty;
 }
 
 const CYCLE_KINDS = {
