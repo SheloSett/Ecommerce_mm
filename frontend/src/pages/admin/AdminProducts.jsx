@@ -289,6 +289,10 @@ export default function AdminProducts() {
   // El término buscado vive también en la URL (?search=): así sobrevive a un F5 y a los cambios de
   // pestaña. Antes se perdía al refrescar.
   const [search, setSearch] = useState(() => searchParams.get("search") || "");
+  // Lo último que se buscó (ya pedido al servidor), para que la búsqueda mientras se escribe no repita
+  const lastSearchRef = useRef((searchParams.get("search") || "").trim());
+  // Buscando mientras se escribe: spinner chico en la lupa en lugar del grande (ver fetchProducts)
+  const [searching, setSearching] = useState(false);
 
   // ── Filtros del listado (solo panel admin) ──────────────────────────────────
   // Van en estado local y no en la URL como el tab: los botones de tab hacen setSearchParams({}),
@@ -354,8 +358,10 @@ export default function AdminProducts() {
   // para calcular el ratio de ajuste proporcional sobre los tiers al salir del campo.
   const priceBeforeEditRef = useRef({});
 
-  const fetchProducts = (searchTerm = "") => {
-    setLoading(true);
+  // quiet: la búsqueda mientras se escribe. No reemplaza la lista por el spinner grande en cada tecla:
+  // deja la lista anterior y muestra un spinner chico en la lupa (searching) hasta que llega la nueva.
+  const fetchProducts = (searchTerm = "", { quiet = false } = {}) => {
+    if (quiet) setSearching(true); else setLoading(true);
     setListError(false);
     // Si se busca dos veces seguidas, la respuesta vieja que llega tarde no pisa a la nueva
     const seq = ++listSeq.current;
@@ -372,7 +378,7 @@ export default function AdminProducts() {
         setListError(true);
         toast.error("No se pudieron cargar los productos", { id: "productos-lista" });
       })
-      .finally(() => { if (seq === listSeq.current) setLoading(false); });
+      .finally(() => { if (seq === listSeq.current) { setLoading(false); setSearching(false); } });
   };
 
   const fetchSuppliers = () => {
@@ -436,17 +442,36 @@ export default function AdminProducts() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const handleSearch = (e) => {
-    e.preventDefault();
+  // Busca `term` y lo deja en la URL. Lo usan la lupa/Enter y la búsqueda mientras se escribe.
+  const runSearch = (term, opts) => {
+    lastSearchRef.current = term;
     setPage(1); // volver a la primera página al hacer una búsqueda nueva
-    fetchProducts(search);
+    fetchProducts(term, opts);
     // Guardar lo buscado en la URL sin pisar el tab
     setSearchParams((prev) => {
       const p = new URLSearchParams(prev);
-      if (search.trim()) p.set("search", search.trim()); else p.delete("search");
+      if (term) p.set("search", term); else p.delete("search");
       return p;
     }, { replace: true });
   };
+
+  const handleSearch = (e) => {
+    e.preventDefault();
+    runSearch(search.trim());
+  };
+
+  // Búsqueda mientras se escribe (09/12/2026). Antes había que apretar Enter o la lupa, y mientras tanto la
+  // lista seguía mostrando el resultado de la búsqueda anterior como si fuera el de lo tipeado. Espera a que
+  // se deje de tipear un momento para no pedir la lista entera en cada tecla; si en el medio se aprieta
+  // Enter, ya está buscado y no se repite (lastSearchRef).
+  useEffect(() => {
+    const term = search.trim();
+    if (term === lastSearchRef.current) return;
+    const t = setTimeout(() => {
+      if (term !== lastSearchRef.current) runSearch(term, { quiet: true });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [search]);
 
   // Cambiar de pestaña conservando la búsqueda (antes setSearchParams({ tab }) la borraba)
   const goTab = (key) => {
@@ -1477,7 +1502,11 @@ export default function AdminProducts() {
               className="input"
               placeholder="Buscar productos..."
             />
-            <button type="submit" className="btn-secondary px-4">🔍</button>
+            <button type="submit" className="btn-secondary px-4" title={searching ? "Buscando…" : "Buscar"}>
+              {searching
+                ? <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent align-middle" />
+                : "🔍"}
+            </button>
           </form>
 
           {/* Botón de filtros: abre/cierra el panel de abajo. Va acá, pegado al buscador, porque es
@@ -1718,7 +1747,10 @@ export default function AdminProducts() {
           />
         ) : products.length === 0 ? (
           <div className="card py-16 text-center text-slate-400">
-            No hay productos. ¡Crea el primero!
+            {/* Antes decía siempre "No hay productos. ¡Crea el primero!", también al buscar algo que no está */}
+            {search.trim()
+              ? <>Ningún producto coincide con «{search.trim()}». Se busca por nombre o SKU.</>
+              : "No hay productos. ¡Crea el primero!"}
           </div>
         ) : (
           <>
@@ -1744,7 +1776,9 @@ export default function AdminProducts() {
               const pCurrencyLabel = p.currency === "USD" ? "USD" : "$";
 
               return (
-                <div key={p.id} className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
+                // Con el menú ⋮ abierto no recorta (overflow-hidden): si no, el menú quedaba cortado por el borde de
+                // la tarjeta y "Publicar en Mercado Libre" y "Eliminar" no se veían (09/12/2026).
+                <div key={p.id} className={`bg-white rounded-xl border border-slate-200 shadow-sm ${openMenuId === p.id ? "" : "overflow-hidden"}`}>
                   {/* Cabecera del producto */}
                   <div className="flex items-center gap-4 px-5 py-4">
                     {/* Imagen del producto */}
@@ -1894,6 +1928,20 @@ export default function AdminProducts() {
                       })()}
                       </div>
 
+                      {/* Ver en la web: abre la ficha de la tienda en otra pestaña. Si el producto está
+                          despublicado a mano, la ficha la ve solo el admin (ver getProduct en el backend). */}
+                      <a
+                        href={`/producto/${p.slug || p.id}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={p.hiddenByAdmin
+                          ? "Está despublicado: la ficha la ves vos porque sos administrador, los clientes no"
+                          : "Abre la ficha del producto en la tienda, en otra pestaña"}
+                        className="hidden lg:inline-flex items-center px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold transition-colors whitespace-nowrap"
+                      >
+                        Ver en la web ↗
+                      </a>
+
                       {/* Botón Editar producto (abre modal completo) */}
                       <div className="hidden sm:flex flex-col gap-1">
                         <button
@@ -1947,6 +1995,16 @@ export default function AdminProducts() {
                             >
                               ✏️ Editar producto
                             </button>
+                            {/* En pantallas chicas el botón "Ver en la web" está oculto (no entra con el nombre): va acá */}
+                            <a
+                              href={`/producto/${p.slug || p.id}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={() => setOpenMenuId(null)}
+                              className="block w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 lg:hidden"
+                            >
+                              🌐 Ver en la web
+                            </a>
                             <button
                               onClick={() => { setHistoryProduct(p); setOpenMenuId(null); }}
                               className="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-50"
