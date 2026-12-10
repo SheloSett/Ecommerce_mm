@@ -282,13 +282,13 @@ function similarity(a, b) {
 async function linkableUnits() {
   const products = await prisma.product.findMany({
     // images y slug: para mostrar la foto y el link del producto al vincular (07/12/2026: "si no, no me doy cuenta")
-    select: { id: true, name: true, sku: true, slug: true, images: true, stock: true, stockUnlimited: true, variants: { select: { id: true, sku: true, image: true, stock: true, stockUnlimited: true, combination: true, active: true } } },
+    select: { id: true, name: true, sku: true, slug: true, images: true, stock: true, stockUnlimited: true, depotBuffer: true, variants: { select: { id: true, sku: true, image: true, stock: true, stockUnlimited: true, depotBuffer: true, combination: true, active: true } } },
   });
   const units = [];
   for (const p of products) {
     const image = Array.isArray(p.images) ? p.images[0] || null : null;
     if (!p.variants?.length) {
-      units.push({ productId: p.id, variantId: null, name: p.name, sku: p.sku, qty: p.stock, stockUnlimited: p.stockUnlimited, image, slug: p.slug || null });
+      units.push({ productId: p.id, variantId: null, name: p.name, sku: p.sku, qty: p.stock, stockUnlimited: p.stockUnlimited, depotBuffer: p.stockUnlimited ? p.depotBuffer ?? null : null, image, slug: p.slug || null });
       continue;
     }
     // El producto entero, para una publicación que se entrega surtida (un pack de colores variados): no es de
@@ -296,7 +296,7 @@ async function linkableUnits() {
     units.push({ productId: p.id, variantId: null, assorted: true, name: `${p.name} — surtido (cualquier variante)`, sku: p.sku, qty: p.variants.reduce((a, v) => a + (v.stockUnlimited ? 0 : v.stock || 0), 0), stockUnlimited: p.variants.some((v) => v.stockUnlimited), image, slug: p.slug || null });
     for (const v of p.variants) {
       const combo = Array.isArray(v.combination) ? v.combination.map((c) => c?.value).filter(Boolean).join(" / ") : "";
-      units.push({ productId: p.id, variantId: v.id, name: combo ? `${p.name} — ${combo}` : p.name, sku: v.sku || null, productSku: p.sku, qty: v.stock, stockUnlimited: v.stockUnlimited, image: v.image || image, slug: p.slug || null });
+      units.push({ productId: p.id, variantId: v.id, name: combo ? `${p.name} — ${combo}` : p.name, sku: v.sku || null, productSku: p.sku, qty: v.stock, stockUnlimited: v.stockUnlimited, depotBuffer: v.stockUnlimited ? v.depotBuffer ?? null : null, image: v.image || image, slug: p.slug || null });
     }
   }
   return units;

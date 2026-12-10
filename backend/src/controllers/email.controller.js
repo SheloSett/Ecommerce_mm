@@ -294,8 +294,9 @@ async function updateWhatsappPanel(req, res) {
   try {
     // abandonedCart / restock: los recordatorios automáticos también por WhatsApp (25/11/2026)
     // mlInbox: avisos de preguntas, mensajes y reclamos de Mercado Libre (09/12/2026)
-    const { adminNumbers, newOrder, customerStatus, dailyLimit, abandonedCart, restock, mlInbox } = req.body || {};
-    const out = await saveWhatsappSettings({ adminNumbers, newOrder, customerStatus, dailyLimit, abandonedCart, restock, mlInbox });
+    // depotOut: se terminó el stock del depósito de lo que se consigue del proveedor (10/12/2026)
+    const { adminNumbers, newOrder, customerStatus, dailyLimit, abandonedCart, restock, mlInbox, depotOut } = req.body || {};
+    const out = await saveWhatsappSettings({ adminNumbers, newOrder, customerStatus, dailyLimit, abandonedCart, restock, mlInbox, depotOut });
     if (out.error) return res.status(400).json({ error: out.error });
     res.json(out.data);
   } catch (err) {

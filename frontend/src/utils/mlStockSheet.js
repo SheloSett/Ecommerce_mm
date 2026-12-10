@@ -2,6 +2,7 @@
 // y, antes de activar cada una, tiene que ver cuál de los dos números es el real: se imprime la lista que está
 // en pantalla con los dos stocks y un casillero para anotar lo contado. Arma el HTML; lo abre la pantalla.
 import { escapeHtml as esc } from "./escapeHtml.js";
+import { mlUnitStockLabel } from "./depotStock.js";
 
 // Solo fotos de Mercado Libre por https (lo mismo que acepta el panel al mostrarlas).
 const photo = (url) => (/^https:\/\/[a-z0-9.-]+\.mlstatic\.com\//i.test(String(url || "")) ? url : null);
@@ -25,7 +26,8 @@ export function sheetRows(pools) {
       mlStock: mlStockOf(p),
       webName: p.unit?.name || "",
       webSku: p.unit?.sku || p.unit?.productSku || "",
-      webStock: p.unit ? (p.unit.stockUnlimited ? "∞" : p.unit.qty) : null,
+      // Antes: p.unit.stockUnlimited ? "∞" : p.unit.qty. Ahora "∞ · depósito 3" si se consigue del proveedor
+      webStock: mlUnitStockLabel(p.unit),
       state: !p.productId ? "Sin vincular" : p.active ? "Compartiendo stock" : "Vinculada, sin activar",
     };
   }).sort((a, b) => (a.webName || a.title).localeCompare(b.webName || b.title, "es"));

@@ -521,7 +521,7 @@ function WhatsappQrModal({ onClose, onConnected }) {
 function WhatsappTab() {
   const [showQr, setShowQr] = useState(false);
   const [data, setData] = useState(null);
-  const [form, setForm] = useState({ adminNumbers: "", newOrder: true, customerStatus: true, dailyLimit: 100, abandonedCart: true, restock: true, mlInbox: true });
+  const [form, setForm] = useState({ adminNumbers: "", newOrder: true, customerStatus: true, dailyLimit: 100, abandonedCart: true, restock: true, mlInbox: true, depotOut: true });
   const [saving, setSaving] = useState(false);
   const [testTo, setTestTo] = useState("");
   const [busy, setBusy] = useState("");
@@ -536,7 +536,7 @@ function WhatsappTab() {
         setData(r.data);
         setForm({
           adminNumbers: (r.data.adminNumbers || []).join(", "), newOrder: r.data.newOrder, customerStatus: r.data.customerStatus,
-          dailyLimit: r.data.dailyLimit, abandonedCart: r.data.abandonedCart, restock: r.data.restock, mlInbox: r.data.mlInbox !== false,
+          dailyLimit: r.data.dailyLimit, abandonedCart: r.data.abandonedCart, restock: r.data.restock, mlInbox: r.data.mlInbox !== false, depotOut: r.data.depotOut !== false,
         });
       })
       // Antes: .catch((e) => toast.error(e.response?.data?.error || "No se pudo leer la configuración de WhatsApp"));
@@ -674,6 +674,16 @@ function WhatsappTab() {
             <span className="block text-sm text-slate-800 font-medium">Preguntas y mensajes de Mercado Libre, a nosotros</span>
             <span className="block text-xs text-slate-500">
               Cada pregunta nueva, mensaje de un comprador o novedad en un reclamo, con el link para contestar desde el panel. A los mismos números de arriba; lo que llega junto sale en un solo mensaje (como mucho uno cada 5 minutos).
+            </span>
+          </span>
+        </label>
+        {/* Se terminó lo del depósito de un producto que se consigue del proveedor (10/12/2026) */}
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input type="checkbox" checked={form.depotOut} onChange={(e) => setForm({ ...form, depotOut: e.target.checked })} className="w-4 h-4 mt-0.5" />
+          <span>
+            <span className="block text-sm text-slate-800 font-medium">Se terminó el stock del depósito, a nosotros</span>
+            <span className="block text-xs text-slate-500">
+              De los productos que se consiguen del proveedor: cuando lo del depósito llega a 0 (se siguen vendiendo), para comprar más. A los mismos números de arriba; lo que se termina junto sale en un solo mensaje.
             </span>
           </span>
         </label>

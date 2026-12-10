@@ -30,11 +30,16 @@ export function poolStatus(pool) {
 
 // ¿Coinciden los números de los dos lados? (solo tiene sentido si está vinculado y se leyó Mercado Libre)
 export function numbersMatch(pool) {
-  if (!pool?.unit || pool.unit.stockUnlimited || pool.mlQty == null) return null;
+  if (!pool?.unit || pool.mlQty == null) return null;
   if (pool.assorted) return null; // un surtido no comparte stock: no hay nada que comparar
+  // "Se consigue del proveedor" (10/12/2026): Mercado Libre muestra lo del depósito + el colchón.
+  // Un ∞ de los de siempre no tiene número para comparar.
+  const buffer = pool.unit.stockUnlimited && Number.isInteger(pool.unit.depotBuffer) ? pool.unit.depotBuffer : null;
+  if (pool.unit.stockUnlimited && buffer == null) return null;
   // Un pack: Mercado Libre cuenta packs (la página dividida por las unidades del pack, para abajo)
   const k = Number.isInteger(pool.unitsPerSale) && pool.unitsPerSale > 1 ? pool.unitsPerSale : 1;
-  return Math.floor(pool.unit.qty / k) === pool.mlQty;
+  // Antes: Math.floor(pool.unit.qty / k) === pool.mlQty (el depósito puede quedar negativo: cuenta 0)
+  return Math.floor(Math.max(0, pool.unit.qty) / k) + (buffer ?? 0) === pool.mlQty;
 }
 
 const CYCLE_KINDS = {

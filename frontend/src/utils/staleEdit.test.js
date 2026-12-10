@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   changedFields, pickChanged, variantStockTotalOf, mergeFreshProduct,
-  productQuickValues, variantQuickValues, quickProductPayload, quickVariantPayload, afterQuickSave,
+  productQuickValues, variantQuickValues, quickProductPayload, quickVariantPayload, afterQuickSave, withCounted,
   customerEditValues, customerEditPayload,
 } from "./staleEdit.js";
 
@@ -90,6 +90,48 @@ test("afterQuickSave: lo escrito mientras se guardaba no se pisa y va en el pró
   const vSent = { ...variantQuickValues({ stock: 2, cost: 10, visibility: "AMBOS" }), stock: "4" };
   const vAfter = afterQuickSave({ ...vSent, stock: "7" }, { stock: 4, cost: 10 }, "variant", vSent);
   assert.deepEqual(quickVariantPayload(vAfter), { stock: 7, stockBase: 4 });
+});
+
+// ── "Se consigue del proveedor" (10/12/2026): ∞ que cuenta lo del depósito ──────────────────────────────
+test("depósito: guardar otra cosa no borra lo que hay (antes un ∞ mandaba siempre stock 0)", () => {
+  const vals = productQuickValues({ price: 1000, stock: 4, stockUnlimited: true, depotBuffer: 10 });
+  assert.equal(vals.counted, true);
+  assert.deepEqual(quickProductPayload({ ...vals, price: "1100" }), { price: "1100" });
+  assert.deepEqual(quickProductPayload({ ...vals, stock: "9" }), { stock: 9, stockBase: 4 });
+  // En negativo (2 vendidos sin tener) y sin tocar: no se manda
+  const neg = productQuickValues({ price: 1000, stock: -2, stockUnlimited: true, depotBuffer: 10 });
+  assert.deepEqual(quickProductPayload({ ...neg, price: "1100" }), { price: "1100" });
+  // Volvió el pedido: se cargan 6 → +8 sobre los -2
+  assert.deepEqual(quickProductPayload({ ...neg, stock: "6" }), { stock: 6, stockBase: -2 });
+});
+
+test("depósito: marcarlo en un ∞ común arranca vacío y manda el colchón de siempre", () => {
+  // El 37 quedó de antes de ponerle ∞: no es lo del depósito
+  const vals = productQuickValues({ price: 1000, stock: 37, stockUnlimited: true, depotBuffer: null });
+  assert.equal(vals.counted, false);
+  const on = withCounted(vals, true);
+  assert.equal(on.stock, "");
+  assert.deepEqual(quickProductPayload({ ...on, stock: "5" }), { depotBuffer: true, stock: 5, stockBase: 37 });
+  // Desmarcarlo vuelve al ∞ común
+  const counted = productQuickValues({ price: 1000, stock: 5, stockUnlimited: true, depotBuffer: 10 });
+  assert.deepEqual(quickProductPayload(withCounted(counted, false)), { depotBuffer: null, stock: 0, stockBase: 5 });
+  // De un stock limitado a "se consigue": lo que había es lo del depósito
+  const limited = variantQuickValues({ stock: 8, visibility: "AMBOS" });
+  const toDepot = withCounted({ ...limited, stockUnlimited: true }, true);
+  assert.equal(toDepot.stock, "8");
+  assert.deepEqual(quickVariantPayload(toDepot), { stockUnlimited: true, depotBuffer: true });
+  // Limitar uno que contaba el depósito: deja de ser ∞ y lo del depósito pasa a ser el stock
+  const v = variantQuickValues({ stock: 3, stockUnlimited: true, depotBuffer: 10, visibility: "AMBOS" });
+  assert.deepEqual(quickVariantPayload({ ...v, stockUnlimited: false }), { stockUnlimited: false, depotBuffer: null });
+});
+
+test("depósito: después de guardar, lo guardado es la nueva base", () => {
+  const vals = withCounted(productQuickValues({ price: 1000, stock: 0, stockUnlimited: true, depotBuffer: null }), true);
+  const sent = { ...vals, stock: "5" };
+  const after = afterQuickSave(sent, { price: 1000, stock: 5, stockUnlimited: true, depotBuffer: 10 }, "product", sent);
+  assert.equal(after.counted, true);
+  assert.equal(after.stock, "5");
+  assert.deepEqual(quickProductPayload(after), {});
 });
 
 test("customerEditPayload: editar el teléfono no manda tipo ni estado", () => {

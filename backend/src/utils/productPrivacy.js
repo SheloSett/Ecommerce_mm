@@ -12,7 +12,8 @@ const jwt = require("jsonwebtoken");
 
 // Solo el admin: costo y ubicación en depósito / proveedor.
 // hiddenByAdmin: por qué está despublicado (B12) — dato interno del panel.
-const ADMIN_ONLY_FIELDS = ["cost", "module", "shelf", "supplierId", "supplier", "stockBreak", "hotSellerThreshold", "hiddenByAdmin"];
+// depotBuffer: colchón de Mercado Libre de un "se consigue del proveedor" (10/12/2026) — dato interno.
+const ADMIN_ONLY_FIELDS = ["cost", "module", "shelf", "supplierId", "supplier", "stockBreak", "hotSellerThreshold", "hiddenByAdmin", "depotBuffer"];
 // Solo el admin y el mayorista aprobado.
 const WHOLESALE_FIELDS = ["wholesalePrice", "wholesaleSalePrice", "wholesalePriceTiers"];
 // Precios minoristas. Se ocultan SOLO en los productos que se venden solo a mayoristas: ahí el panel

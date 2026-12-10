@@ -13,6 +13,7 @@ import { poolStatus, numbersMatch, cycleKind, parseStockNumber, since, accountSt
 import { movementDate } from "../../utils/stockMovements";
 import { formatPrice } from "../../utils/formatPrice";
 import { stockSheetHtml } from "../../utils/mlStockSheet";
+import { isCounted, mlUnitStockLabel } from "../../utils/depotStock";
 
 // Productos → Mercado Libre: las publicaciones de la cuenta, cada una vinculada (o no) a un producto o
 // variante de la página. Las publicaciones que Mercado Libre agrupa (mismo producto, distinta
@@ -112,7 +113,7 @@ function LinkModal({ pool, onClose, onDone }) {
       <div className="flex-1 min-w-0">
         <div className="text-sm font-medium text-slate-800">{u.name}</div>
         <div className="text-xs text-slate-500">
-          {u.sku ? `SKU ${u.sku} · ` : ""}{u.stockUnlimited ? "stock ilimitado" : `stock ${u.qty}`}{hint ? ` · ${hint}` : ""}
+          {u.sku ? `SKU ${u.sku} · ` : ""}{u.stockUnlimited ? (isCounted(u) ? `stock ilimitado, depósito ${Math.max(0, u.qty)}` : "stock ilimitado") : `stock ${u.qty}`}{hint ? ` · ${hint}` : ""}
           {u.linked ? <span className="text-amber-600"> · ya vinculado a otra publicación</span> : null}
         </div>
         {u.slug && <a href={`/producto/${u.slug}`} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-600 underline">Ver en la web</a>}
@@ -180,6 +181,12 @@ function NumberModal({ pool, mode, onClose, onDone }) {
   // Si Mercado Libre vendió mientras el vínculo estaba frenado, "el de la página" ya las descuenta.
   const web = live ? live.webAfterSales : pool.unit?.qty;
   const ml = live ? live.ml : null;
+  // "Se consigue del proveedor" (10/12/2026): el número es lo del depósito y Mercado Libre muestra eso +
+  // el colchón. "El de Mercado Libre" no se ofrece (incluye el colchón: pasarlo al depósito inventaría).
+  const buffer = live ? live.buffer ?? null : (isCounted(pool.unit) ? pool.unit.depotBuffer : null);
+  const counted = buffer != null;
+  const k = live?.unitsPerSale > 1 ? live.unitsPerSale : 1;
+  const mlFor = (n) => (n == null ? "…" : Math.floor(Math.max(0, n) / k) + buffer);
 
   const submit = async () => {
     const number = choice === "number" ? parseStockNumber(typed) : null;
@@ -188,7 +195,10 @@ function NumberModal({ pool, mode, onClose, onDone }) {
     try {
       const fn = mode === "resolve" ? mlApi.resolve : mlApi.activate;
       const res = await fn(pool.id, choice, number);
-      toast.success(`Listo: quedan ${res.data.number} en los dos lados`);
+      // Antes: siempre "quedan N en los dos lados"
+      toast.success(res.data.buffer != null
+        ? `Listo: quedan ${res.data.number} en el depósito y Mercado Libre va a mostrar ${res.data.mlWill}`
+        : `Listo: quedan ${res.data.number} en los dos lados`);
       onDone();
     } catch (err) {
       toast.error(errorText(err, "No se pudo guardar"));
@@ -209,7 +219,11 @@ function NumberModal({ pool, mode, onClose, onDone }) {
       {mode === "resolve" && (pool.review?.reason || pool.lastError) && (
         <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">{pool.review?.reason || pool.lastError}</div>
       )}
-      <p className="text-sm text-slate-600">¿Qué número queda? Se carga en los dos lados.</p>
+      {counted ? (
+        <p className="text-sm text-slate-600">Se consigue del proveedor. ¿Cuánto hay en el depósito? Se carga en la página, y Mercado Libre muestra eso + {buffer} (el colchón).</p>
+      ) : (
+        <p className="text-sm text-slate-600">¿Qué número queda? Se carga en los dos lados.</p>
+      )}
       {live?.unitsPerSale > 1 && (
         <div className="rounded-xl bg-violet-50 border border-violet-200 px-3 py-2 text-xs text-violet-900">
           Es un pack de {live.unitsPerSale}. Los números de acá son en <b>unidades sueltas de la web</b>; a Mercado Libre se le carga ese número dividido {live.unitsPerSale} (para abajo). Con {web ?? "…"} en la web quedan {web != null ? Math.floor(web / live.unitsPerSale) : "…"} packs.
@@ -219,19 +233,23 @@ function NumberModal({ pool, mode, onClose, onDone }) {
       <div className="space-y-2">
         <ChoiceOption id="web" {...pick}>
           {/* Antes: {web ?? "…"}: con stock ilimitado en la página quedaba "…" como si estuviera cargando */}
-          El de la página: <b>{live?.unlimited ? "ilimitado (sacale el ilimitado para compartir stock)" : web ?? "…"}</b>
+          {/* Antes: "ilimitado (sacale el ilimitado para compartir stock)" */}
+          {counted ? "Lo del depósito de la página" : "El de la página"}: <b>{live?.unlimited ? "ilimitado (cargale lo del depósito en el producto o sacale el ilimitado)" : web ?? "…"}</b>
+          {counted && <span className="block text-xs text-slate-500">Mercado Libre va a mostrar {mlFor(web)}</span>}
           {live?.missedSales > 0 && (
             <span className="block text-xs text-slate-500">
               {live.web} menos {live.missedSales === 1 ? "1 venta" : `${live.missedSales} ventas`} en Mercado Libre mientras estaba frenado
             </span>
           )}
         </ChoiceOption>
-        <ChoiceOption id="ml" {...pick}>
-          El de Mercado Libre ahora: <b>{ml ?? "…"}</b>
-          {live?.unitsPerSale > 1 && <span className="block text-xs text-slate-500">Son {ml} packs de {live.unitsPerSale}: la página quedaría en <b>{live.mlUnits}</b> unidades.</span>}
-        </ChoiceOption>
+        {!counted && (
+          <ChoiceOption id="ml" {...pick}>
+            El de Mercado Libre ahora: <b>{ml ?? "…"}</b>
+            {live?.unitsPerSale > 1 && <span className="block text-xs text-slate-500">Son {ml} packs de {live.unitsPerSale}: la página quedaría en <b>{live.mlUnits}</b> unidades.</span>}
+          </ChoiceOption>
+        )}
         <ChoiceOption id="number" {...pick}>
-          Otro número (por ejemplo, el que contaste):
+          {counted ? "Otro número para el depósito (por ejemplo, el que contaste):" : "Otro número (por ejemplo, el que contaste):"}
           <input type="text" inputMode="numeric" value={typed} onFocus={() => setChoice("number")} onChange={(e) => setTyped(e.target.value)}
             className="mt-1 w-28 rounded-lg border border-slate-300 px-2 py-1 text-sm" />
         </ChoiceOption>
@@ -518,7 +536,9 @@ export default function AdminMercadoLibre() {
                   </div>
                   <div className={`rounded-xl px-3 py-2 ${match === false ? "bg-amber-50" : "bg-slate-50"}`}>
                     <div className="text-xs text-slate-500 truncate">{p.unit ? p.unit.name : "Página: sin vincular"}</div>
-                    <div className="font-bold text-slate-800">{p.unit ? (p.unit.stockUnlimited ? "∞" : p.unit.qty) : "—"}</div>
+                    {/* Antes: p.unit.stockUnlimited ? "∞" : p.unit.qty */}
+                    <div className="font-bold text-slate-800">{p.unit ? mlUnitStockLabel(p.unit) : "—"}</div>
+                    {isCounted(p.unit) && <div className="text-[11px] text-slate-400">se consigue: Mercado Libre muestra + {p.unit.depotBuffer}</div>}
                   </div>
                 </div>
 

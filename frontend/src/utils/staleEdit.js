@@ -6,6 +6,8 @@
 // (sin React, para poder probarlas con node --test): qué cambió respecto de lo que se mostró, y el
 // pedido al servidor con solo eso.
 
+import { isCounted, depotStartStock } from "./depotStock.js";
+
 // Valor de un campo de formulario para comparar: null/undefined/"" son lo mismo, sin espacios de más.
 // numeric: "1500" y "1500.00" son el mismo precio.
 export function normalizeFieldValue(v, numeric = false) {
@@ -87,6 +89,8 @@ export function productQuickValues(p) {
     minQuantity: p?.minQuantity?.toString() || "1",
     stock: p?.stock?.toString() || "0",
     stockUnlimited: p?.stockUnlimited || false,
+    // "Se consigue del proveedor" (10/12/2026, utils/depotStock.js): ∞ que cuenta lo del depósito en stock
+    counted: isCounted(p),
     sku: p?.sku || "",
   };
   // stockBase: el número que se mostró al abrir. Se manda junto con el stock (solo si se cambió)
@@ -99,6 +103,7 @@ export function variantQuickValues(v) {
     ...priceFieldsOf(v),
     stock: v?.stock?.toString() || "0",
     stockUnlimited: v?.stockUnlimited || false,
+    counted: isCounted(v), // ver productQuickValues
     sku: v?.sku || "",
   };
   return {
@@ -110,13 +115,32 @@ export function variantQuickValues(v) {
   };
 }
 
+// Marcar o desmarcar "se consigue del proveedor" (contar el depósito) en la edición rápida.
+export function withCounted(vals, on) {
+  if (!on) return { ...vals, counted: false };
+  return { ...vals, counted: true, stock: depotStartStock(vals?.base, vals?.stock) };
+}
+
+// ∞ que cuenta el depósito, según lo que muestra el formulario
+const countsDepot = (vals) => Boolean(vals?.stockUnlimited && vals?.counted);
+
+// Un ∞ común manda 0, como siempre. Uno que cuenta el depósito manda lo que hay (antes mandaba 0 y
+// guardar cualquier cosa lo borraba). El depósito puede estar en negativo (vendidos sin tener): si no
+// se tocó, es igual a la base y no se manda.
 function stockPart(vals) {
-  const stockToSend = vals.stockUnlimited ? 0 : (parseInt(vals.stock, 10) || 0);
+  const stockToSend = vals.stockUnlimited && !vals.counted ? 0 : (parseInt(vals.stock, 10) || 0);
   const stockBase = parseInt(vals.stockBase, 10) || 0;
   return stockToSend !== stockBase ? { stock: stockToSend, stockBase } : {};
 }
 
 // Pedido para PATCH /products/:id/quick con solo lo cambiado. {} = no hay nada que guardar.
+function depotPart(vals) {
+  const now = countsDepot(vals);
+  if (now === countsDepot(vals?.base)) return {};
+  // true = el colchón de siempre (10); null = deja de contar el depósito
+  return { depotBuffer: now ? true : null };
+}
+
 export function quickProductPayload(vals) {
   const base = vals?.base || {};
   const payload = {};
@@ -128,7 +152,7 @@ export function quickProductPayload(vals) {
     else payload[k] = vals[k] || null; // ofertas y mayorista: vacío = sin
   }
   if (Boolean(vals.stockUnlimited) !== Boolean(base.stockUnlimited)) payload.stockUnlimited = Boolean(vals.stockUnlimited);
-  return { ...payload, ...stockPart(vals) };
+  return { ...payload, ...depotPart(vals), ...stockPart(vals) };
 }
 
 // Pedido para PUT /variants/:id con solo lo cambiado. {} = no hay nada que guardar.
@@ -140,7 +164,7 @@ export function quickVariantPayload(vals) {
     payload[k] = k === "sku" ? vals.sku : (vals[k] === "" ? null : vals[k]);
   }
   if (Boolean(vals.stockUnlimited) !== Boolean(base.stockUnlimited)) payload.stockUnlimited = Boolean(vals.stockUnlimited);
-  return { ...payload, ...stockPart(vals) };
+  return { ...payload, ...depotPart(vals), ...stockPart(vals) };
 }
 
 // Después de guardar: lo que devolvió el servidor pasa a ser lo mostrado y la nueva base. Así no se

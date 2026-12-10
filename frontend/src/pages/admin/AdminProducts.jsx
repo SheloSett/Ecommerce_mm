@@ -27,8 +27,11 @@ import MultiSelectDropdown from "../../components/admin/MultiSelectDropdown";
 import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import {
   sameFieldValue, priceFieldsOf, mergeFreshProduct, productQuickValues, variantQuickValues,
-  quickProductPayload, quickVariantPayload, afterQuickSave,
+  quickProductPayload, quickVariantPayload, afterQuickSave, withCounted,
 } from "../../utils/staleEdit";
+// "Se consigue del proveedor" (10/12/2026): ∞ que cuenta lo del depósito
+import { isCounted, depotText, depotBufferError, depotStartStock, DEFAULT_DEPOT_BUFFER } from "../../utils/depotStock";
+import UnlimitedStockQuick from "../../components/admin/UnlimitedStockQuick";
 import * as XLSX from "xlsx";
 import { localDay } from "../../utils/localDate";
 
@@ -88,6 +91,9 @@ const EMPTY_FORM = {
   minQuantity: "1",
   stock: "",
   stockUnlimited: false,
+  // "Se consigue del proveedor": ∞ que cuenta lo del depósito (stock) y el colchón para Mercado Libre
+  depotCount: false,
+  depotBuffer: "",
   stockBreak: "",
   // priceTiers: array de { minQty, price } para descuentos por cantidad (minoristas)
   priceTiers: [],
@@ -555,6 +561,8 @@ export default function AdminProducts() {
       minQuantity: product.minQuantity?.toString() || "1",
       stock: product.stock.toString(),
       stockUnlimited: product.stockUnlimited || false,
+      depotCount: isCounted(product),
+      depotBuffer: product.depotBuffer != null ? String(product.depotBuffer) : "",
       stockBreak: product.stockBreak?.toString() || "",
       priceTiers: Array.isArray(product.priceTiers) ? product.priceTiers : [],
       wholesalePriceTiers: Array.isArray(product.wholesalePriceTiers) ? product.wholesalePriceTiers : [],
@@ -712,6 +720,12 @@ export default function AdminProducts() {
       return;
     }
 
+    const countsDepot = form.stockUnlimited && form.depotCount;
+    if (countsDepot && depotBufferError(form.depotBuffer)) {
+      toast.error(depotBufferError(form.depotBuffer));
+      return;
+    }
+
     // El precio oculto se rellena con el del otro tipo (price es obligatorio en la DB).
     // || → no pisa un valor ya cargado (clave en edición para no perder el precio real).
     const effPrice     = form.price || form.wholesalePrice;
@@ -748,7 +762,8 @@ export default function AdminProducts() {
       // mostraba el formulario (stockBase): el backend aplica la diferencia, así una venta que entró
       // mientras el formulario estaba abierto no se deshace al guardar.
       // Antes: formData.append("stock", ...) siempre, y guardar cualquier cosa pisaba el stock.
-      const stockToSend = form.stockUnlimited ? "0" : (form.stock || "0");
+      // Un ∞ que cuenta el depósito manda lo que hay (10/12/2026). Antes: form.stockUnlimited ? "0" : ...
+      const stockToSend = form.stockUnlimited && !countsDepot ? "0" : (form.stock || "0");
       const stockBase = String(editingProduct?.stock ?? 0);
       if (!editingProduct) {
         formData.append("stock", stockToSend);
@@ -757,6 +772,10 @@ export default function AdminProducts() {
         formData.append("stockBase", stockBase);
       }
       formData.append("stockUnlimited", form.stockUnlimited);
+      // "" = deja de contar el depósito (∞ de siempre). Sin ∞ no se manda: el servidor lo borra solo.
+      if (form.stockUnlimited) {
+        formData.append("depotBuffer", countsDepot ? (String(form.depotBuffer).trim() || String(DEFAULT_DEPOT_BUFFER)) : "");
+      }
       formData.append("stockBreak", form.stockBreak || "");
       // priceTiers/wholesalePriceTiers se envían como JSON string (FormData no admite arrays de objetos directamente)
       formData.append("priceTiers", JSON.stringify(form.priceTiers || []));
@@ -814,7 +833,8 @@ export default function AdminProducts() {
         setEditingProduct(saved);
         // El stock del formulario pasa a ser el que quedó guardado: es la base del próximo guardado
         // (si no, volver a guardar aplicaría otra vez la misma diferencia).
-        if (saved.stock !== undefined && !form.stockUnlimited) {
+        // Antes: && !form.stockUnlimited. Un ∞ que cuenta el depósito también (es lo que hay).
+        if (saved.stock !== undefined && (!form.stockUnlimited || countsDepot)) {
           setForm((f) => ({ ...f, stock: String(saved.stock) }));
         }
         // Precios y ofertas: la ficha pasa a mostrar lo que quedó guardado (01/12/2026). Si algo que no se
@@ -1815,8 +1835,9 @@ export default function AdminProducts() {
                         {(() => {
                           const es = effectiveStock(p);
                           const hasVariants = (p._count?.variants ?? 0) > 0;
+                          // Sin variantes y contando el depósito: "Ilimitado · depósito 3" (10/12/2026)
                           const stockNode = es.unlimited
-                            ? "Ilimitado"
+                            ? (!hasVariants && isCounted(p) ? <>Ilimitado · <span className={p.stock < 0 ? "text-amber-700" : undefined}>{depotText(p)}</span></> : "Ilimitado")
                             : es.stock === 0
                               ? <span className="text-red-500">Sin stock</span>
                               : es.stock <= 5
@@ -2122,10 +2143,12 @@ export default function AdminProducts() {
                                         {/* Stock variante */}
                                         <td className="px-4 py-3">
                                           {vv.stockUnlimited ? (
-                                            <div className="flex items-center gap-1">
-                                              <input type="text" value="∞" readOnly className="w-20 px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-400 text-center text-sm cursor-not-allowed" />
-                                              <button type="button" onClick={() => setVariantField(v.id, "stockUnlimited", false)} className="text-xs text-blue-600 hover:underline whitespace-nowrap">Limitar</button>
-                                            </div>
+                                            <UnlimitedStockQuick
+                                              vals={vv}
+                                              onLimit={() => setVariantField(v.id, "stockUnlimited", false)}
+                                              onCounted={(on) => setVariantEditValues((prev) => ({ ...prev, [v.id]: withCounted(prev[v.id], on) }))}
+                                              onStock={(val) => setVariantField(v.id, "stock", val)}
+                                            />
                                           ) : (
                                             <div className="flex items-center gap-1">
                                               <input type="number" min="0" value={vv.stock ?? ""} onChange={(e) => setVariantField(v.id, "stock", e.target.value)} className="w-20 px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm text-center" />
@@ -2215,10 +2238,12 @@ export default function AdminProducts() {
                               {/* Columna: Stock */}
                               <td className="px-2 xl:px-4 py-4">
                                 {qv.stockUnlimited ? (
-                                  <div className="flex items-center gap-1">
-                                    <input type="text" value="∞" readOnly className="w-20 px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-400 text-center text-sm cursor-not-allowed" />
-                                    <button type="button" onClick={() => setQuickField(p.id, "stockUnlimited", false)} className="text-xs text-blue-600 hover:underline whitespace-nowrap">Limitar</button>
-                                  </div>
+                                  <UnlimitedStockQuick
+                                    vals={qv}
+                                    onLimit={() => setQuickField(p.id, "stockUnlimited", false)}
+                                    onCounted={(on) => setQuickEditValues((all) => ({ ...all, [p.id]: withCounted(all[p.id], on) }))}
+                                    onStock={(val) => setQuickField(p.id, "stock", val)}
+                                  />
                                 ) : (
                                   <div className="flex items-center gap-1">
                                     <input type="number" min="0" value={qv.stock ?? ""} onChange={(e) => setQuickField(p.id, "stock", e.target.value)} className="w-20 px-3 py-2 border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm text-center" />
@@ -2859,6 +2884,61 @@ export default function AdminProducts() {
                   />
                 </div>
               </div>
+
+              {/* "Se consigue del proveedor" (10/12/2026, utils/depotStock.js): un ∞ que cuenta lo del depósito */}
+              {(editingProduct?._count?.variants ?? 0) === 0 && form.stockUnlimited && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-3">
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.depotCount}
+                      onChange={(e) => {
+                        const on = e.target.checked;
+                        setForm((f) => ({ ...f, depotCount: on, stock: on ? depotStartStock(editingProduct, f.stock) : f.stock }));
+                      }}
+                      className="w-4 h-4 mt-0.5 accent-blue-600"
+                    />
+                    <span className="text-sm text-slate-700">
+                      Se consigue del proveedor: contar lo que hay en el depósito
+                      <span className="block text-xs text-slate-500">
+                        La web lo sigue vendiendo igual aunque el depósito llegue a 0. Mercado Libre recibe lo del depósito + el colchón, y cuando se termina llega un WhatsApp para comprar más.
+                      </span>
+                    </span>
+                  </label>
+                  {form.depotCount && (
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">Hay en el depósito</label>
+                        <input
+                          type="number"
+                          value={form.stock}
+                          onChange={(e) => setForm({ ...form, stock: e.target.value })}
+                          placeholder="¿cuántos?"
+                          className="input"
+                        />
+                        {Number(form.stock) < 0 && (
+                          <p className="text-xs text-amber-700 mt-1">
+                            {-Number(form.stock)} vendido{Number(form.stock) === -1 ? "" : "s"} sin tener: hay que pedirlo{Number(form.stock) === -1 ? "" : "s"}. Cuando llegue el pedido, escribí lo que hay.
+                          </p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">Colchón para Mercado Libre</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="999"
+                          value={form.depotBuffer}
+                          onChange={(e) => setForm({ ...form, depotBuffer: e.target.value })}
+                          placeholder={String(DEFAULT_DEPOT_BUFFER)}
+                          className="input"
+                        />
+                        <p className="text-xs text-slate-400 mt-1">Mercado Libre muestra lo del depósito + este número (vacío = {DEFAULT_DEPOT_BUFFER}).</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Descuentos por cantidad — solo el tipo visible según "Visible para" */}
               {(form.visibility === "AMBOS" || form.visibility === "MINORISTA") && (

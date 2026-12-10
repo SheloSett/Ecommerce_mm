@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, Fragment } from "react";
 import { variantsApi, getImageUrl } from "../../services/api";
 import toast from "react-hot-toast";
 import { formatPrice } from "../../utils/formatPrice";
+// "Se consigue del proveedor" (10/12/2026): ∞ que cuenta lo del depósito
+import { isCounted, depotText, depotBufferError, depotStartStock, DEFAULT_DEPOT_BUFFER } from "../../utils/depotStock";
 
 // suppliers: lista de proveedores para el override por variante (vacío = usa el del producto)
 // baseCurrency: moneda del producto (ARS/USD). Es LA moneda de todos los precios y costos de sus
@@ -226,6 +228,9 @@ export default function ProductVariantsEditor({ productId, basePrice, baseWholes
         // cambió) para que el backend aplique la diferencia y no pise una venta del medio.
         stockBase:          String(v.stock ?? 0),
         stockUnlimited:     v.stockUnlimited ?? false,
+        // "Se consigue del proveedor": cuenta lo del depósito (stock) y el colchón para Mercado Libre
+        depotCount:         isCounted(v),
+        depotBuffer:        v.depotBuffer != null ? String(v.depotBuffer) : "",
         // Precios: 4 campos. Los minoristas usan price/salePrice, mayoristas wholesalePrice/wholesaleSalePrice
         price:              v.price              != null ? String(v.price)              : "",
         salePrice:          v.salePrice          != null ? String(v.salePrice)          : "",
@@ -294,6 +299,11 @@ export default function ProductVariantsEditor({ productId, basePrice, baseWholes
       toast.error("La oferta mayorista debe ser menor al precio mayorista");
       return;
     }
+    const countsDepot = e.stockUnlimited && e.depotCount;
+    if (countsDepot && depotBufferError(e.depotBuffer)) {
+      toast.error(depotBufferError(e.depotBuffer));
+      return;
+    }
 
     setSavingVariant(id);
     try {
@@ -306,6 +316,8 @@ export default function ProductVariantsEditor({ productId, basePrice, baseWholes
       const payload = {
         ...(typedStock !== baseStock ? { stock: typedStock, stockBase: baseStock } : {}),
         stockUnlimited:     e.stockUnlimited,
+        // Con ∞: el colchón si cuenta el depósito, null si es el ∞ de siempre (sin ∞ el servidor lo borra solo)
+        ...(e.stockUnlimited ? { depotBuffer: countsDepot ? (String(e.depotBuffer ?? "").trim() || String(DEFAULT_DEPOT_BUFFER)) : null } : {}),
         price:              isMin ? (e.price              === "" ? "" : parseFloat(e.price)) : null,
         salePrice:          isMin ? (e.salePrice          === "" ? "" : parseFloat(e.salePrice)) : null,
         wholesalePrice:     isMay ? (e.wholesalePrice     === "" ? "" : parseFloat(e.wholesalePrice)) : null,
@@ -1012,10 +1024,13 @@ export default function ProductVariantsEditor({ productId, basePrice, baseWholes
                         {/* Stock — edit */}
                         <td className="px-3 py-2">
                           <div className="flex flex-col items-center gap-1">
+                            {/* Con "Contar depósito" el cuadro es lo que hay en el depósito (puede estar en negativo) */}
                             <input
-                              type="number" min="0"
-                              value={e.stockUnlimited ? "" : e.stock}
-                              disabled={e.stockUnlimited}
+                              type="number" min={e.stockUnlimited && e.depotCount ? undefined : "0"}
+                              value={e.stockUnlimited && !e.depotCount ? "" : e.stock}
+                              disabled={e.stockUnlimited && !e.depotCount}
+                              placeholder={e.stockUnlimited && e.depotCount ? "¿cuántos?" : undefined}
+                              title={e.stockUnlimited && e.depotCount ? "Lo que hay en el depósito" : undefined}
                               onChange={(ev) => setEditing((p) => ({ ...p, [v.id]: { ...e, stock: ev.target.value } }))}
                               className="w-full px-2 py-1 bg-white border border-slate-300 text-slate-800 placeholder:text-slate-400 dark:bg-slate-900/50 dark:border-slate-600 dark:text-slate-100 dark:placeholder:text-slate-500 rounded text-sm text-center focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-400 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
                             />
@@ -1027,6 +1042,32 @@ export default function ProductVariantsEditor({ productId, basePrice, baseWholes
                               />
                               Ilimitado
                             </label>
+                            {e.stockUnlimited && (
+                              <label
+                                className="flex items-center gap-1 text-xs text-slate-500 cursor-pointer whitespace-nowrap"
+                                title="Se consigue del proveedor: la web lo sigue vendiendo igual, pero se cuenta lo que hay en el depósito. Mercado Libre recibe eso + el colchón y cuando se termina llega un WhatsApp."
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(e.depotCount)}
+                                  onChange={(ev) => {
+                                    const on = ev.target.checked;
+                                    setEditing((p) => ({ ...p, [v.id]: { ...p[v.id], depotCount: on, stock: on ? depotStartStock(v, p[v.id].stock) : p[v.id].stock } }));
+                                  }}
+                                />
+                                Contar depósito
+                              </label>
+                            )}
+                            {e.stockUnlimited && e.depotCount && (
+                              <input
+                                type="number" min="0" max="999"
+                                value={e.depotBuffer ?? ""}
+                                onChange={(ev) => setEditing((p) => ({ ...p, [v.id]: { ...p[v.id], depotBuffer: ev.target.value } }))}
+                                placeholder={`Colchón ML: ${DEFAULT_DEPOT_BUFFER}`}
+                                title="Colchón para Mercado Libre: muestra lo del depósito + este número"
+                                className="w-full px-2 py-1 bg-white border border-slate-300 text-slate-800 placeholder:text-slate-400 dark:bg-slate-900/50 dark:border-slate-600 dark:text-slate-100 dark:placeholder:text-slate-500 rounded text-xs text-center focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              />
+                            )}
                           </div>
                         </td>
                         {/* Visibilidad de la variante ya NO es editable por fila — viene heredada del atributo */}
@@ -1185,7 +1226,15 @@ export default function ProductVariantsEditor({ productId, basePrice, baseWholes
                         </td>
                         {/* Stock — view */}
                         <td className="px-4 py-3 text-center text-slate-600 dark:text-slate-300">
-                          {v.stockUnlimited ? <span className="text-green-600 font-semibold">∞</span> : v.stock}
+                          {/* Antes: {v.stockUnlimited ? <span ...>∞</span> : v.stock} — ahora con lo del depósito si lo cuenta */}
+                          {v.stockUnlimited ? (
+                            <span className="text-green-600 font-semibold">
+                              ∞
+                              {isCounted(v) && (
+                                <span className={`block text-[11px] font-normal ${v.stock < 0 ? "text-amber-700" : "text-slate-500 dark:text-slate-400"}`}>{depotText(v)}</span>
+                              )}
+                            </span>
+                          ) : v.stock}
                         </td>
                         {/* Visibilidad de la variante ya NO se muestra acá — el badge está en el atributo arriba */}
                         {/* Precios — view. Lista compacta de los precios definidos */}

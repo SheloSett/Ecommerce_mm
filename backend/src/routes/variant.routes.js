@@ -9,6 +9,7 @@ const { authMiddleware, adminMiddleware, requireAnyPermission } = require("../mi
 const stockService = require("../services/stock.service");
 const { syncProductVisibility, adjustStock, recordRemoved, actorOf, REASONS } = stockService;
 const { panelStockChange, panelStockOptions, stockNotice } = require("../utils/panelStock");
+const { parseDepotBuffer, depotBufferAfter } = require("../utils/depotStock");
 
 const prisma = require("../lib/prisma"); // cliente único (ver lib/prisma.js)
 
@@ -289,6 +290,14 @@ router.put("/:id", authMiddleware, adminMiddleware, requireAnyPermission("produc
     const stockChange = panelStockChange(stock, req.body.stockBase);
     const stockOp = panelStockOptions(stockChange);
     if (stockUnlimited !== undefined) data.stockUnlimited = stockUnlimited === "true" || stockUnlimited === true;
+    // "Se consigue del proveedor" (10/12/2026, utils/depotStock.js): ∞ que cuenta lo del depósito
+    const depotAsked = parseDepotBuffer(req.body.depotBuffer);
+    if (depotAsked.error) return res.status(400).json({ error: depotAsked.error });
+    if (stockUnlimited !== undefined || depotAsked.value !== undefined) {
+      const current = await prisma.productVariant.findUnique({ where: { id }, select: { stockUnlimited: true, depotBuffer: true } });
+      if (!current) return res.status(404).json({ error: "Variante no encontrada" });
+      data.depotBuffer = depotBufferAfter({ unlimitedAfter: data.stockUnlimited ?? current.stockUnlimited, asked: depotAsked.value, current: current.depotBuffer });
+    }
     if (price              !== undefined) data.price              = price              === "" || price              === null ? null : parseFloat(price);
     if (salePrice          !== undefined) data.salePrice          = salePrice          === "" || salePrice          === null ? null : parseFloat(salePrice);
     if (wholesalePrice     !== undefined) data.wholesalePrice     = wholesalePrice     === "" || wholesalePrice     === null ? null : parseFloat(wholesalePrice);

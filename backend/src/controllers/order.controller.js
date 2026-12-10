@@ -6,6 +6,7 @@ const { pushToClient } = require("../sse/notificationSSE");
 // Todo cambio de stock pasa por services/stock.service.js (ver ahí el porqué). La publicación
 // automática según el stock también vive ahí. Antes: require("./product.controller").
 const stockService = require("../services/stock.service");
+const { isCounted, isPlainUnlimited } = require("../utils/depotStock");
 const { syncProductVisibility, adjustStock, sortUnits, lockUnits, actorOf, REASONS } = stockService;
 const { uploadBuffer } = require("../config/cloudinary");
 const { resolvePriceViewer, sanitizeProductForViewer } = require("../utils/productPrivacy");
@@ -1036,7 +1037,15 @@ async function updateOrderStatus(req, res) {
           if (variantCount > 0) continue;
 
           const product = await tx.product.findUnique({ where: { id: item.productId } });
-          if (!product || product.stockUnlimited) continue;
+          // ∞ de siempre: no hay nada que descontar. "Se consigue del proveedor" (10/12/2026): se descuenta lo del
+          // depósito, pero no se reparte entre otros pedidos (se sigue vendiendo aunque el depósito llegue a 0).
+          // Antes: if (!product || product.stockUnlimited) continue;
+          if (!product || isPlainUnlimited(product)) continue;
+          if (isCounted(product)) {
+            const r = await adjustStock({ productId: item.productId, delta: -item.quantity, reason: REASONS.VENTA, ref: stockRef, actor: stockActor, tx, visibility: "none" });
+            if (r.ok) touched.add(item.productId);
+            continue;
+          }
 
           // Descontar (nunca baja de 0; si llega a 0 se despublica al final). newStock es el número que
           // quedó, leído con la fila bloqueada: con él se reparte lo que queda entre los otros pedidos.

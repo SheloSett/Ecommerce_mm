@@ -44,7 +44,7 @@ function ctx() {
   return { now: () => clock.now(), fetchImpl: ml.fetch, cfg, sleep: null, opts: DEFAULTS };
 }
 
-async function setup({ web = 10, mlQty = 10, sold = 5, mode = "ACTIVO", items = [ITEM], active = true, unlimited = false } = {}) {
+async function setup({ web = 10, mlQty = 10, sold = 5, mode = "ACTIVO", items = [ITEM], active = true, unlimited = false, depotBuffer = null } = {}) {
   clock = { t: T0, now() { return new Date(this.t); }, advance(secs) { this.t += secs * 1000; } };
   db = { mlAccount: [], mlPool: [], mlListing: [], mlCycle: [], product: [], productVariant: [], movements: [] };
   alerts.length = 0;
@@ -59,7 +59,7 @@ async function setup({ web = 10, mlQty = 10, sold = 5, mode = "ACTIVO", items = 
       tokenExpiresAt: new Date(T0 + 5 * 3600 * 1000),
     },
   });
-  await fake.product.create({ data: { id: 1, name: "Parlante", stock: web, stockUnlimited: unlimited } });
+  await fake.product.create({ data: { id: 1, name: "Parlante", stock: web, stockUnlimited: unlimited, depotBuffer } });
   const soldMap = Object.fromEntries(items.map((i) => [i, sold]));
   const long = new Date(T0 - 10 * 60 * 1000);
   await fake.mlPool.create({
@@ -790,5 +790,55 @@ describe("surtidos: Mercado Libre recibe la suma de las variantes de la página"
     pool(9).active = true; pool(9).dirty = true;
     const r = await mlWorker.runPass(ctx());
     assert.equal(r.units, 0);
+  });
+});
+
+// "Se consigue del proveedor" (10/12/2026, utils/depotStock.js): ∞ en la web que cuenta lo del depósito. Mercado
+// Libre muestra el depósito (nunca menos de 0) + el colchón, así la publicación no se pausa cuando se termina.
+describe("se consigue del proveedor: Mercado Libre muestra el depósito + el colchón", () => {
+  test("se le escribe lo del depósito más 10", async () => {
+    await setup({ web: 3, mlQty: 3, unlimited: true, depotBuffer: 10 });
+    await settle();
+    assert.equal(webQty(), 3);
+    assert.equal(ml.qty(UP), 13);
+  });
+
+  test("una venta en la web baja el depósito y Mercado Libre baja igual", async () => {
+    await setup({ web: 3, mlQty: 13, unlimited: true, depotBuffer: 10 });
+    await webSale(1);
+    await settle();
+    assert.equal(webQty(), 2);
+    assert.equal(ml.qty(UP), 12);
+  });
+
+  test("con el depósito en 0 una venta en Mercado Libre lo deja negativo y se le vuelve a escribir el colchón", async () => {
+    await setup({ web: 0, mlQty: 10, unlimited: true, depotBuffer: 10 });
+    ml.sell(ITEM, 1);
+    await sync();
+    assert.equal(webQty(), -1, "vendido sin tenerlo: hay que comprarlo");
+    assert.deepEqual(reasons(), ["VENTA_ML:-1"]);
+    await settle();
+    assert.equal(ml.qty(UP), 10, "la publicación sigue vendiendo");
+    assert.ok(!alerts.some((a) => /Sobreventa/.test(a.message)), "no es una sobreventa");
+  });
+
+  test("activar: queda lo del depósito; 'lo de Mercado Libre' no (trae el colchón adentro)", async () => {
+    await setup({ web: 4, mlQty: 20, unlimited: true, depotBuffer: 10, active: false });
+    const no = await mlPools.activatePool(1, { choice: "ml" }, "Dueño", ctx());
+    assert.equal(no.ok, false);
+    assert.match(no.error, /se consigue del proveedor/);
+    assert.equal(webQty(), 4);
+    const r = await mlPools.activatePool(1, { choice: "web" }, "Dueño", ctx());
+    assert.equal(r.ok, true);
+    await settle();
+    assert.equal(webQty(), 4);
+    assert.equal(ml.qty(UP), 14);
+  });
+
+  test("el ∞ de siempre sigue sin poder activarse, y el mensaje dice cómo hacerlo", async () => {
+    await setup({ web: 4, mlQty: 20, unlimited: true, active: false });
+    const r = await mlPools.activatePool(1, { choice: "web" }, "Dueño", ctx());
+    assert.equal(r.ok, false);
+    assert.match(r.error, /depósito/);
   });
 });

@@ -82,6 +82,10 @@ model Product {
   minQuantity     Int         @default(1) // Cantidad mínima para compra mayorista
   stock           Int         @default(0)
   stockUnlimited  Boolean     @default(false) // Si true, el stock es ilimitado (∞)
+  // "Se consigue del proveedor" (10/12/2026, utils/depotStock.js): solo con stockUnlimited. null = ∞ sin contar.
+  // Un número = se cuenta lo que hay en el depósito (stock, que puede quedar negativo: vendido sin tenerlo, a
+  // comprar), la web sigue vendiendo como ∞ y Mercado Libre muestra el depósito + este colchón.
+  depotBuffer     Int?
   stockBreak      Int?        // Umbral de quiebre de stock: si stock <= stockBreak, aparece en la pestaña de alertas
   // Descuentos por cantidad minorista: [{ minQty: number, price: number }] ordenado por minQty asc.
   // Se aplica el tier con mayor minQty que no supere la cantidad pedida.
@@ -865,6 +869,7 @@ model ProductVariant {
   sku                String?
   stock              Int                @default(0)
   stockUnlimited     Boolean            @default(false)
+  depotBuffer        Int?               // "Se consigue del proveedor": ver Product.depotBuffer
   // Precios por variante. Si null → fallback al precio del producto padre.
   // visibility controla qué tipo de cliente la ve y por lo tanto qué precio aplica:
   //   MINORISTA → usa price / salePrice

@@ -309,6 +309,11 @@ function startCronJobs() {
     // Preguntas, mensajes y reclamos: cada 2 minutos o apenas llega un aviso (services/ml/mlInbox.js)
     require("./ml/mlInbox").tick().catch((err) => console.error("[CRON] Error en las preguntas y mensajes de Mercado Libre:", err.message));
   });
+  // Se terminó lo del depósito de un producto que se consigue del proveedor: WhatsApp a la tienda
+  // (services/depotAlert.service.js). No depende de Mercado Libre.
+  cron.schedule("* * * * *", () => {
+    require("./depotAlert.service").tick().catch((err) => console.error("[CRON] Error en el aviso del stock del depósito:", err.message));
+  });
   cron.schedule("30 7 * * *", async () => {
     try {
       await mlWorker.cleanup();

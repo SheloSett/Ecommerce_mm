@@ -12,13 +12,15 @@
 //   1. corre dentro de una transacción y toma el candado de la fila antes de leer el número, así dos
 //      cambios simultáneos sobre la misma unidad se hacen uno después del otro y ninguno pisa al otro;
 //   2. mantiene las reglas que ya tenía cada lugar (piso en 0, los ilimitados no se tocan, publicar o
-//      despublicar el producto según le quede stock);
+//      despublicar el producto según le quede stock). Los que "se consiguen del proveedor" (∞ que cuenta lo
+//      del depósito, utils/depotStock.js) sí se tocan y pueden quedar negativos;
 //   3. deja una fila en stock_movements con el antes, el después, el motivo y el pedido/compra/gasto.
 //
 // Se hace con operaciones de Prisma y no con SQL a mano a propósito: los tests usan una base simulada
 // (cada archivo de test arma la suya) que no ejecuta SQL. Ver test/helpers/fakeStock.js.
 
 const prisma = require("../lib/prisma"); // cliente único (ver lib/prisma.js)
+const { isCounted } = require("../utils/depotStock");
 
 // Motivos de un movimiento. El panel los muestra con un texto en castellano (StockHistoryModal.jsx).
 const REASONS = Object.freeze({
@@ -215,8 +217,10 @@ async function adjustInTx(tx, o) {
     return { ok: false, skipped: "not_found", ...unit };
   }
   // Los ilimitados no se cuentan: venderlos o devolverlos no cambia nada (antes tampoco). Las compras
-  // pasan respectUnlimited: false porque siempre sumaron igual.
-  if (o.respectUnlimited !== false && row.stockUnlimited) {
+  // pasan respectUnlimited: false porque siempre sumaron igual. Los que "se consiguen del proveedor" sí:
+  // su stock es lo que hay en el depósito (10/12/2026).
+  const counted = isCounted(row);
+  if (o.respectUnlimited !== false && row.stockUnlimited && !counted) {
     return { ok: false, skipped: "unlimited", ...unit };
   }
 
@@ -235,7 +239,10 @@ async function adjustInTx(tx, o) {
   const before = locked.stock;
   let after = o.delta !== undefined && o.delta !== null ? before + o.delta : o.setTo;
   let shortfall = 0;
-  if (o.clampAtZero !== false && after < 0) {
+  // "Se consigue del proveedor": sin piso. Negativo = vendido sin tenerlo en el depósito (hay que comprarlo), y
+  // si esa venta se cancela, la devolución lo deja como estaba (con piso, el depósito quedaba con unidades que no
+  // existen).
+  if (o.clampAtZero !== false && !counted && after < 0) {
     // Mismo piso en 0 que tenía cada lugar. Lo que no alcanzó queda anotado en el movimiento.
     shortfall = -after;
     after = 0;
@@ -268,7 +275,7 @@ async function adjustInTx(tx, o) {
     await syncProductVisibility(productId, tx);
   }
 
-  return { ok: true, productId, variantId: variantId ?? null, before, after, applied: after - before, shortfall, movementId };
+  return { ok: true, productId, variantId: variantId ?? null, before, after, applied: after - before, shortfall, movementId, counted };
 }
 
 /**
@@ -290,6 +297,7 @@ async function adjustInTx(tx, o) {
  * @param {boolean} [o.clampAtZero]      true (por defecto): nunca queda negativo
  * @param {string}  [o.visibility]       "sync" (por defecto) publica/despublica según el stock; "none" no
  * @returns {Promise<Object>} { ok: true, productId, variantId, before, after, applied, shortfall, movementId }
+ *                            (counted: es "se consigue del proveedor", ver utils/depotStock.js)
  *                            o { ok: false, skipped: "not_found" | "unlimited", productId, variantId }
  */
 async function adjustStock(o) {

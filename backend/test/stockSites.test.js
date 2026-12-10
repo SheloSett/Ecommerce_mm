@@ -570,6 +570,34 @@ describe("panel de productos y editor de variantes", () => {
     assert.equal(db.movements.length, 0);
   });
 
+  // "Se consigue del proveedor" (10/12/2026): ∞ que cuenta lo del depósito
+  test("edición rápida: marcar 'contar depósito' en un ∞ guarda lo que hay y el colchón de 10", async () => {
+    const res = await call(quickUpdateProduct, { params: { id: "4" }, body: { depotBuffer: true, stock: 5, stockBase: 0 } });
+    assert.equal(res.code, 200);
+    assert.deepEqual([db.products[4].stockUnlimited, db.products[4].depotBuffer, stockOf(4)], [true, 10, 5]);
+    // Cambiar solo el precio no toca ni el depósito ni el colchón
+    await call(quickUpdateProduct, { params: { id: "4" }, body: { price: 1200 } });
+    assert.deepEqual([db.products[4].depotBuffer, stockOf(4)], [10, 5]);
+    // Desmarcarlo vuelve al ∞ de siempre
+    await call(quickUpdateProduct, { params: { id: "4" }, body: { depotBuffer: null, stock: 0, stockBase: 5 } });
+    assert.deepEqual([db.products[4].stockUnlimited, db.products[4].depotBuffer], [true, null]);
+  });
+
+  test("colchón inválido: no guarda nada y lo dice", async () => {
+    const res = await call(quickUpdateProduct, { params: { id: "4" }, body: { depotBuffer: -3, price: 999 } });
+    assert.equal(res.code, 400);
+    assert.match(res.body.error, /colchón/);
+    assert.equal(db.products[4].depotBuffer ?? null, null);
+  });
+
+  test("editor de variantes: un ∞ que cuenta el depósito; limitarlo borra el colchón", async () => {
+    let res = await call(putVariant, { params: { id: "31" }, body: { stockUnlimited: true, depotBuffer: 7 } });
+    assert.equal(res.code, 200);
+    assert.deepEqual([db.variants[31].stockUnlimited, db.variants[31].depotBuffer, variantStock(31)], [true, 7, 30]);
+    res = await call(putVariant, { params: { id: "31" }, body: { stockUnlimited: false } });
+    assert.deepEqual([db.variants[31].stockUnlimited, db.variants[31].depotBuffer], [false, null]);
+  });
+
   test("borrar todas las variantes anota el stock que tenían", async () => {
     assert.equal((await call(deleteAllVariants, { params: { productId: "3" } })).code, 200);
     assert.equal(Object.values(db.variants).filter((v) => v.productId === 3).length, 0);

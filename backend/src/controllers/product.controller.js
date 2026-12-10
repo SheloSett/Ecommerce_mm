@@ -14,6 +14,7 @@ const { sortBySearchRelevance } = require("../utils/searchRelevance");
 // Todo cambio de stock pasa por acá (y la publicación automática según el stock vive ahí).
 const stockService = require("../services/stock.service");
 const { syncProductVisibility, listMovements, adjustStock, recordInitial, actorOf, REASONS } = stockService;
+const { parseDepotBuffer, depotBufferAfter, isCounted } = require("../utils/depotStock");
 // El número que escribe el admin se aplica como diferencia con lo que veía (ver utils/panelStock.js).
 const { panelStockChange, panelStockOptions, stockNotice } = require("../utils/panelStock");
 
@@ -915,6 +916,8 @@ async function uploadMediaFiles({ imageFiles, videoFiles }) {
 async function createProduct(req, res) {
   try {
     const { name, description, price, cost, currency, ivaRate, salePrice, wholesalePrice, wholesaleSalePrice, minQuantity, stock, stockUnlimited, stockBreak, priceTiers: priceTiersRaw, wholesalePriceTiers: wholesalePriceTiersRaw, sku, youtubeUrl, featured, onSale, hotSeller, hotSellerThreshold, uniqueDeal, weight, length, width, height, visibility, module, shelf, supplierId, active } = req.body;
+    const newDepot = parseDepotBuffer(req.body.depotBuffer); // "se consigue del proveedor" (utils/depotStock.js)
+    if (newDepot.error) return res.status(400).json({ error: newDepot.error });
     const priceTiers = parseTiers(priceTiersRaw);
     const wholesalePriceTiers = parseTiers(wholesalePriceTiersRaw);
     // categoryIds puede venir como string (1 sola) o array (varias) desde FormData
@@ -965,6 +968,8 @@ async function createProduct(req, res) {
         minQuantity: minQuantity ? parseInt(minQuantity) : 1,
         stock: parseInt(stock) || 0,
         stockUnlimited: stockUnlimited === "true" || stockUnlimited === true,
+        // "Se consigue del proveedor" (10/12/2026, utils/depotStock.js): stock = lo del depósito
+        depotBuffer: depotBufferAfter({ unlimitedAfter: stockUnlimited === "true" || stockUnlimited === true, asked: newDepot.value, current: null }),
         stockBreak: stockBreak ? parseInt(stockBreak) : null,
         sku: sku || null,
         youtubeUrl: youtubeUrl || null,
@@ -1000,7 +1005,8 @@ async function createProduct(req, res) {
     });
 
     // Stock con el que nace: queda en el historial. Si el historial falla, el producto igual se creó.
-    if (!product.stockUnlimited && product.stock > 0) {
+    // Antes: if (!product.stockUnlimited && product.stock > 0) — "se consigue" también cuenta (lo del depósito).
+    if ((!product.stockUnlimited || isCounted(product)) && product.stock > 0) {
       await recordInitial({ productId: product.id, stock: product.stock, actor: actorOf(req.user) })
         .catch((err) => console.error("createProduct: no se pudo anotar el stock inicial:", err.message));
     }
@@ -1120,6 +1126,10 @@ async function updateProduct(req, res) {
     // Si tiene variantes activas, el stock es la suma de las variantes — se ignora el del body.
     const stockChange = productHasActiveVariants ? null : panelStockChange(stock, req.body.stockBase);
     const stockOp = panelStockOptions(stockChange);
+    // "Se consigue del proveedor" (10/12/2026, utils/depotStock.js). Con variantes va en cada variante.
+    const depotAsked = parseDepotBuffer(req.body.depotBuffer);
+    if (depotAsked.error) return res.status(400).json({ error: depotAsked.error });
+    const unlimitedAfter = (!productHasActiveVariants && stockUnlimited !== undefined) ? (stockUnlimited === "true" || stockUnlimited === true) : existing.stockUnlimited;
 
     const productUpdate = {
       where: { id: parseInt(id) },
@@ -1137,6 +1147,7 @@ async function updateProduct(req, res) {
         minQuantity: minQuantity !== undefined ? parseInt(minQuantity) : existing.minQuantity,
         // Antes: stock: (!productHasActiveVariants && stock !== undefined) ? parseInt(stock) : existing.stock,
         stockUnlimited: (!productHasActiveVariants && stockUnlimited !== undefined) ? (stockUnlimited === "true" || stockUnlimited === true) : existing.stockUnlimited,
+        depotBuffer: depotBufferAfter({ unlimitedAfter, asked: productHasActiveVariants ? undefined : depotAsked.value, current: existing.depotBuffer }),
         stockBreak: stockBreak !== undefined ? (stockBreak ? parseInt(stockBreak) : null) : existing.stockBreak,
         sku: sku !== undefined ? (sku || null) : existing.sku,
         youtubeUrl: youtubeUrl !== undefined ? (youtubeUrl || null) : existing.youtubeUrl,
@@ -1272,6 +1283,14 @@ async function quickUpdateProduct(req, res) {
     const stockChange = !qHasActiveVariants ? panelStockChange(stock, req.body.stockBase) : null;
     const stockOp = panelStockOptions(stockChange);
     if (stockUnlimited !== undefined && !qHasActiveVariants) updateData.stockUnlimited = Boolean(stockUnlimited);
+    // "Se consigue del proveedor" (10/12/2026, utils/depotStock.js)
+    const depotAsked = parseDepotBuffer(req.body.depotBuffer);
+    if (depotAsked.error) return res.status(400).json({ error: depotAsked.error });
+    if (!qHasActiveVariants && (stockUnlimited !== undefined || depotAsked.value !== undefined)) {
+      updateData.depotBuffer = depotBufferAfter({
+        unlimitedAfter: updateData.stockUnlimited ?? existing.stockUnlimited, asked: depotAsked.value, current: existing.depotBuffer,
+      });
+    }
     if (active !== undefined) updateData.active = Boolean(active);
     Object.assign(updateData, hiddenByAdminData(existing, active));
     // cost y sku faltaban — el frontend los manda en la edición rápida pero antes se ignoraban

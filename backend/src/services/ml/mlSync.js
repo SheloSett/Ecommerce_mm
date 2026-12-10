@@ -25,6 +25,7 @@ const adapter = require("./mlAdapter");
 const { getAccessToken, ACCOUNT_ID } = require("./mlAuth");
 const { mlConfig } = require("./mlConfig");
 const { DbNull } = require("./mlJson");
+const { isCounted } = require("../../utils/depotStock");
 
 const ACTOR = "Mercado Libre";
 const FROZEN = new Set(["REVISAR", "ROTO", "CERRADO"]);
@@ -140,20 +141,28 @@ async function readOne(pool, account, tokenBox, ctx, saveStatuses = false) {
 // Varias publicaciones (el cable suelto y su pack) pueden compartir el stock del mismo producto: cada una
 // es un pozo de esa unidad y todas se escriben con su propio número.
 const per = (pool) => Math.max(1, Number.isInteger(pool?.unitsPerSale) ? pool.unitsPerSale : 1);
-const mlTarget = (webQty, pool) => Math.floor(webQty / per(pool));
+// buffer: el colchón de los que "se consiguen del proveedor" (10/12/2026, utils/depotStock.js). Mercado Libre
+// muestra lo del depósito (nunca menos de 0) + el colchón: cuando el depósito llega a 0 sigue mostrando el
+// colchón y sigue vendiendo; cada venta baja el depósito (negativo = a comprar) y se le vuelve a escribir el
+// colchón. Con buffer 0 (todos los demás) es lo de siempre.
+const mlTarget = (webQty, pool, buffer = 0) => Math.floor(Math.max(0, webQty) / per(pool)) + (Number.isInteger(buffer) && buffer > 0 ? buffer : 0);
 
-// Stock actual de la unidad: { qty, unlimited }, o { missing } si no existe o el producto tiene variantes.
+// Stock actual de la unidad: { qty, unlimited, buffer }, o { missing } si no existe o el producto tiene variantes.
+// "Se consigue del proveedor" no cuenta como ilimitado acá: qty es lo del depósito y buffer el colchón.
+const stockOf = (row) => (isCounted(row)
+  ? { qty: row.stock, unlimited: false, buffer: row.depotBuffer, counted: true }
+  : { qty: row.stock, unlimited: !!row.stockUnlimited, buffer: 0, counted: false });
 async function webStock(unit, db = prisma) {
   if (unit.variantId) {
     const v = await db.productVariant.findUnique({ where: { id: unit.variantId } });
     if (!v || v.productId !== unit.productId) return { missing: true };
-    return { qty: v.stock, unlimited: !!v.stockUnlimited };
+    return stockOf(v);
   }
   const p = await db.product.findUnique({ where: { id: unit.productId } });
   if (!p) return { missing: true };
   const variants = await db.productVariant.count({ where: { productId: unit.productId } });
   if (variants > 0) return { missing: true, reason: "El producto ahora tiene variantes: hay que vincular cada variante" };
-  return { qty: p.stock, unlimited: !!p.stockUnlimited };
+  return stockOf(p);
 }
 
 /**
@@ -213,7 +222,7 @@ async function syncUnitLocked(unit, ctx) {
       const webBefore = Number.isInteger(web.qty) ? web.qty : null;
       await log(prisma, pool.id, "OBSERVA", {
         readQty: rd.snap.qty, delta: o.dq, webBefore,
-        webAfter: webBefore !== null && !web.unlimited ? Math.max(0, webBefore + o.dq * per(pool)) : null,
+        webAfter: webBefore !== null && !web.unlimited ? (web.counted ? webBefore + o.dq * per(pool) : Math.max(0, webBefore + o.dq * per(pool))) : null,
         detail: `Mercado Libre: ${pool.agreed} → ${rd.snap.qty}` + (o.ds ? ` (vendidos +${o.ds})` : "") + ". Sin escribir: el vínculo no está activo.",
       });
       summary.observed++;
@@ -271,7 +280,7 @@ async function syncUnitLocked(unit, ctx) {
       // resuelva: si la relectura o la escritura se cortan, el pozo no queda olvidado.
       // Solo un pozo OK se escribe (writeIfNeeded saltea los demás). Antes no se miraba el estado y un pozo
       // en ERROR que difería quedaba con una revisión reservada cada 2 minutos para siempre (revisión 30/11).
-      const willWrite = pool.status === "OK" && !web.unlimited && mlTarget(current, pool) !== snap.qty && ["apply", "same", "baseline"].includes(d.kind);
+      const willWrite = pool.status === "OK" && !web.unlimited && mlTarget(current, pool, web.buffer) !== snap.qty && ["apply", "same", "baseline"].includes(d.kind);
       const data = {
         ...book, attempts: 0, lastError: web.unlimited ? "Stock ilimitado en la página: no se sincroniza" : null,
         nextAttemptAt: willWrite ? new Date(now.getTime() + LEASE_MS) : null, lastSyncAt: now,
@@ -343,7 +352,7 @@ async function writeIfNeeded(unit, plan, account, tokenBox, ctx) {
   const pool = await prisma.mlPool.findUnique({ where: { id: plan.pool.id } });
   if (!pool || !pool.active || pool.status !== "OK" || pool.writeTarget !== null) return { result: "skip" };
   const web = await webStock(unit);
-  if (web.missing || web.unlimited || mlTarget(web.qty, pool) === plan.snap.qty) {
+  if (web.missing || web.unlimited || mlTarget(web.qty, pool, web.buffer) === plan.snap.qty) {
     if (pool.writeWantedAt) await prisma.mlPool.update({ where: { id: pool.id }, data: { writeWantedAt: null } });
     return { result: "skip" };
   }
@@ -388,8 +397,9 @@ async function writeIfNeeded(unit, plan, account, tokenBox, ctx) {
 
   // El número de la página justo ahora (pudo cambiar desde la transacción).
   const latest = await webStock(unit);
-  if (latest.missing || latest.unlimited || mlTarget(latest.qty, pool) === snap.qty) return { result: "skip" };
-  const W = mlTarget(latest.qty, pool); // packs: la página dividida por las unidades del pack
+  if (latest.missing || latest.unlimited || mlTarget(latest.qty, pool, latest.buffer) === snap.qty) return { result: "skip" };
+  // packs: la página dividida por las unidades del pack; "se consigue del proveedor": + el colchón
+  const W = mlTarget(latest.qty, pool, latest.buffer);
 
   // Anotar ANTES de llamar: si se corta en el medio, la próxima pasada cierra las cuentas igual (y se
   // reserva la revisión por si el proceso se reinicia justo acá).

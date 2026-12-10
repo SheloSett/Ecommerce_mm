@@ -21,6 +21,9 @@ const CLEAR_SYNC = {
 
 // Pozo vacío o publicación que pasó a otro grupo en Mercado Libre (revisión del 30/11/2026). Todavía no hay
 // un "traspasar el vínculo" que lleve las cuentas al pozo nuevo: se hace a mano con estos pasos.
+// Antes: "El producto tiene stock ilimitado en la página: sacale el ilimitado para compartir stock". Desde el
+// 10/12/2026 un ∞ puede contar lo del depósito ("se consigue del proveedor", utils/depotStock.js).
+const UNLIMITED = "El producto tiene stock ilimitado en la página: cargale lo que hay en el depósito (queda «se consigue del proveedor») o sacale el ilimitado para compartir stock";
 const EMPTY_POOL =
   "Mercado Libre pasó esta publicación a otro grupo y ahora está en otro pozo de la lista. Para seguir: " +
   "desactivá y desvinculá este pozo, y vinculá y activá el nuevo. Al activarlo fijate bien qué número " +
@@ -58,11 +61,11 @@ async function unitInfo(productId, variantId) {
     if (!v || v.productId !== productId) return null;
     const p = await prisma.product.findUnique({ where: { id: productId } });
     const combo = Array.isArray(v.combination) ? v.combination.map((c) => c?.value).filter(Boolean).join(" / ") : "";
-    return { productId, variantId, name: `${p?.name || `Producto #${productId}`}${combo ? ` — ${combo}` : ""}`, qty: v.stock, stockUnlimited: !!v.stockUnlimited };
+    return { productId, variantId, name: `${p?.name || `Producto #${productId}`}${combo ? ` — ${combo}` : ""}`, qty: v.stock, stockUnlimited: !!v.stockUnlimited, depotBuffer: v.stockUnlimited ? v.depotBuffer ?? null : null };
   }
   const p = await prisma.product.findUnique({ where: { id: productId } });
   if (!p) return null;
-  return { productId, variantId: null, name: p.name, qty: p.stock, stockUnlimited: !!p.stockUnlimited };
+  return { productId, variantId: null, name: p.name, qty: p.stock, stockUnlimited: !!p.stockUnlimited, depotBuffer: p.stockUnlimited ? p.depotBuffer ?? null : null };
 }
 
 // ─── Listado ────────────────────────────────────────────────────────────────
@@ -92,7 +95,8 @@ async function listPools() {
         id: p.id, key: p.key, userProductId: p.userProductId,
         productId: p.productId, variantId: p.variantId, active: p.active, status: p.status,
         unitsPerSale: p.unitsPerSale || 1, assorted: !!p.assorted,
-        unit: unit ? { name: unit.name, sku: unit.sku, productSku: unit.productSku, qty: unit.qty, stockUnlimited: unit.stockUnlimited } : null,
+        // depotBuffer: "se consigue del proveedor" (qty = lo del depósito; ver utils/depotStock.js)
+        unit: unit ? { name: unit.name, sku: unit.sku, productSku: unit.productSku, qty: unit.qty, stockUnlimited: unit.stockUnlimited, depotBuffer: unit.depotBuffer ?? null } : null,
         mlQty: p.lastRead?.qty ?? null, lastReadAt: p.lastReadAt, lastSyncAt: p.lastSyncAt,
         lastError: p.lastError, review: p.review, pendingWrite: p.writeTarget,
         listings: ls.map((l) => ({
@@ -102,6 +106,8 @@ async function listPools() {
         })),
         suggestions: p.productId ? [] : suggestionsFor(ls, units).map((s) => ({
           productId: s.productId, variantId: s.variantId, name: s.name, sku: s.sku, qty: s.qty, by: s.by, image: s.image, slug: s.slug,
+          // 10/12/2026: para que la sugerencia diga "stock ilimitado" (antes decía "stock 0") y lo del depósito
+          stockUnlimited: !!s.stockUnlimited, depotBuffer: s.depotBuffer ?? null,
           linked: linkedKeys.has(`${s.productId}:${s.variantId ?? ""}`),
         })),
       };
@@ -226,15 +232,18 @@ async function activatePoolLocked(id, { choice, number, onlyIfMatch = false } = 
   const unit = { productId: pool.productId, variantId: pool.variantId ?? null };
   const before = await webStock(unit);
   if (before.missing) return fail(before.reason || "El producto vinculado ya no existe");
-  if (before.unlimited) return fail("El producto tiene stock ilimitado en la página: sacale el ilimitado para compartir stock");
+  if (before.unlimited) return fail(UNLIMITED);
+  // "Se consigue del proveedor" (10/12/2026): el número que vale es lo del depósito, que se carga en la web.
+  // "Lo de Mercado Libre" incluye el colchón: pasarlo al depósito inventaría unidades.
+  if (before.counted && choice === "ml") return fail(`Este producto se consigue del proveedor: queda lo del depósito de la web (${before.qty}) y Mercado Libre va a mostrar eso más el colchón de ${before.buffer}. Elegí «la web» u otro número para el depósito.`);
 
   const t = await getAccessToken({ now: ctx.now, cfg: ctx.cfg, fetchImpl: ctx.fetchImpl });
   if (!t.ok) return fail(t.message);
   const r = await readOne(pool, account, { token: t.token }, ctx);
   if (!r.ok) return fail(readError(r));
   const snap = { qty: r.qty, sold: r.sold };
-  if (onlyIfMatch && snap.qty !== mlTarget(before.qty, pool)) {
-    return fail(`Ya no coinciden: Mercado Libre tiene ${snap.qty} y la web ${before.qty}${k > 1 ? ` (${mlTarget(before.qty, pool)} packs de ${k})` : ""}. Activala con su botón, eligiendo el número.`, 409);
+  if (onlyIfMatch && snap.qty !== mlTarget(before.qty, pool, before.buffer)) {
+    return fail(`Ya no coinciden: Mercado Libre tiene ${snap.qty} y la web ${before.qty}${k > 1 ? ` (${mlTarget(before.qty, pool, before.buffer)} packs de ${k})` : ""}. Activala con su botón, eligiendo el número.`, 409);
   }
   // Siempre en unidades de la página: lo de Mercado Libre, por las unidades del pack.
   const N = choice === "web" ? before.qty : choice === "ml" ? snap.qty * k : typed;
@@ -279,7 +288,8 @@ async function activatePoolLocked(id, { choice, number, onlyIfMatch = false } = 
 
   // El motor escribe el número en Mercado Libre en la próxima pasada (si hace falta).
   require("./mlWorker").kick(rawCtx);
-  return { ok: true, number: result.number, ml: snap.qty };
+  // buffer: "se consigue del proveedor" — number es lo del depósito y Mercado Libre va a mostrar eso + buffer
+  return { ok: true, number: result.number, ml: snap.qty, ...(before.counted ? { buffer: before.buffer, mlWill: mlTarget(result.number, pool, before.buffer) } : {}) };
 }
 
 async function activateAssorted(pool, actor, rawCtx) {
@@ -333,7 +343,9 @@ async function peekPool(id, rawCtx = {}) {
   const missedSales = (resolving ? missedSalesFor(pool, r.sold) : 0) * k; // en unidades de la página
   return {
     // ml: lo que muestra Mercado Libre (packs). mlUnits: eso en unidades de la página. unitsPerSale: del pack.
+    // buffer: "se consigue del proveedor" (web = lo del depósito; Mercado Libre va a mostrar eso + buffer).
     ok: true, ml: r.qty, mlUnits: r.qty * k, unitsPerSale: k, web: web.unlimited ? null : web.qty, unlimited: !!web.unlimited, missedSales,
+    buffer: web.counted ? web.buffer : null,
     webAfterSales: web.unlimited ? null : Math.max(0, web.qty - missedSales),
   };
 }

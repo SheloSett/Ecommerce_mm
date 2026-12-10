@@ -26,6 +26,8 @@ function resetDb() {
       4: { id: 4, name: "Tablet", stock: 0, stockUnlimited: false, active: false, hiddenByAdmin: true },
       // Pendrive que se ocultó solo por quedarse sin stock
       5: { id: 5, name: "Pendrive", stock: 0, stockUnlimited: false, active: false, hiddenByAdmin: false },
+      // Cable que se consigue del proveedor: ∞ en la web, 2 en el depósito (10/12/2026, utils/depotStock.js)
+      6: { id: 6, name: "Cable", stock: 2, stockUnlimited: true, depotBuffer: 10, active: true, hiddenByAdmin: false },
     },
     variants: {
       21: { id: 21, productId: 2, active: true, stock: 1, stockUnlimited: false },
@@ -291,4 +293,35 @@ describe("historial", () => {
 // El cliente de Prisma que usa el servicio es el mismo de toda la app (lib/prisma.js).
 test("usa el cliente compartido", () => {
   assert.ok(prisma instanceof FakePrismaClient);
+});
+
+describe("se consigue del proveedor: ∞ que cuenta lo del depósito (10/12/2026)", () => {
+  beforeEach(resetDb);
+
+  test("una venta descuenta del depósito y puede quedar negativo (vendido sin tenerlo); el producto sigue publicado", async () => {
+    const r = await stock.adjustStock({ productId: 6, delta: -3, reason: REASONS.VENTA, ref: { type: "order", id: 70 } });
+    assert.deepEqual([r.ok, r.before, r.after, r.shortfall, r.counted], [true, 2, -1, 0, true]);
+    assert.equal(db.products[6].stock, -1);
+    assert.equal(db.products[6].active, true);
+    assert.equal(db.movements.at(-1).after, -1);
+  });
+
+  test("si esa venta se cancela, el depósito vuelve a lo que había (sin inventar unidades)", async () => {
+    await stock.adjustStock({ productId: 6, delta: -3, reason: REASONS.VENTA });
+    await stock.adjustStock({ productId: 6, delta: 3, reason: REASONS.CANCELACION });
+    assert.equal(db.products[6].stock, 2);
+  });
+
+  test("el ∞ de siempre (sin contar el depósito) sigue sin tocarse", async () => {
+    const r = await stock.adjustStock({ productId: 3, delta: -3, reason: REASONS.VENTA });
+    assert.equal(r.skipped, "unlimited");
+    assert.equal(db.products[3].stock, 0);
+  });
+
+  test("una compra y el número cargado a mano van al depósito", async () => {
+    await stock.adjustStock({ productId: 6, delta: 5, reason: REASONS.COMPRA, respectUnlimited: false });
+    assert.equal(db.products[6].stock, 7);
+    await stock.adjustStock({ productId: 6, setTo: 12, reason: REASONS.AJUSTE, respectUnlimited: false });
+    assert.equal(db.products[6].stock, 12);
+  });
 });

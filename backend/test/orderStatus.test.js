@@ -24,6 +24,8 @@ function resetDb() {
       3: { id: 3, name: "Funda", stock: 0, stockUnlimited: false, active: true }, // con variantes
       4: { id: 4, name: "Cargador", stock: 0, stockUnlimited: false, active: true }, // con variantes
       5: { id: 5, name: "Mouse", stock: 0, stockUnlimited: false, active: true }, // sin variantes, agotado
+      // Cable que se consigue del proveedor: ∞ en la web, 1 en el depósito (10/12/2026, utils/depotStock.js)
+      6: { id: 6, name: "Cable", stock: 1, stockUnlimited: true, depotBuffer: 10, active: true },
     },
     variants: {
       31: { id: 31, productId: 3, active: true, stock: 30, stockUnlimited: false, sku: "FUN-N", combination: [{ name: "Color", value: "Negro" }] },
@@ -243,6 +245,21 @@ describe("aprobar y cancelar pedidos con ítems libres", () => {
     assert.equal(res.code, 200);
     assert.equal(db.products[1].stock, 7);
     assert.equal(db.orders[51].stockDeducted, true);
+  });
+});
+
+describe("se consigue del proveedor (10/12/2026)", () => {
+  beforeEach(resetDb);
+
+  test("aprobar descuenta lo del depósito aunque no alcance, y no le saca el producto a otros pedidos", async () => {
+    addOrder(60, {}, [{ productId: 6, quantity: 3 }]);
+    addOrder(61, {}, [{ productId: 6, quantity: 2 }]); // otro pedido pendiente con el mismo cable
+    const res = await setStatus(60, "APPROVED");
+    assert.equal(res.code, 200);
+    assert.equal(db.products[6].stock, -2, "vendidos sin tener: hay que comprarlos");
+    assert.deepEqual(db.orders[61].items.map((i) => i.quantity), [2], "se sigue vendiendo: el otro pedido queda igual");
+    await setStatus(60, "CANCELLED");
+    assert.equal(db.products[6].stock, 1);
   });
 });
 

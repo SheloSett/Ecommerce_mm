@@ -43,7 +43,9 @@ async function plan() {
     if (ls.some((l) => l.variationId)) { skip("Variaciones del formato viejo de Mercado Libre: todavía no se puede"); continue; }
     const web = await webStock({ productId: p.productId, variantId: p.variantId ?? null });
     if (web.missing) { skip(web.reason || "El producto de la web ya no existe"); continue; }
-    if (web.unlimited) { skip("Stock ilimitado en la web: sacale el ilimitado para compartir stock"); continue; }
+    if (web.unlimited) { skip("Stock ilimitado en la web: cargale lo que hay en el depósito (se consigue del proveedor) o sacale el ilimitado"); continue; }
+    // "Se consigue del proveedor": Mercado Libre va a mostrar el depósito + el colchón, casi nunca coincide. Uno por uno.
+    if (web.counted) { skip(`Se consigue del proveedor (depósito ${web.qty} + colchón ${web.buffer}): se activa con su botón`); continue; }
     if (!Number.isInteger(p.lastRead?.qty)) { skip("Todavía no se leyó en Mercado Libre: probá en unos minutos"); continue; }
     const row = { ...base, web: web.qty, ml: p.lastRead.qty, target: mlTarget(web.qty, p), readAt: p.lastReadAt };
     (row.ml === row.target ? match : differ).push(row);
