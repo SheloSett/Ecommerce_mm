@@ -8,6 +8,7 @@ const { getAccessToken, ACCOUNT_ID } = require("./mlAuth");
 const { makeCtx, readOne, webStock, withLock, per, mlTarget } = require("./mlSync");
 const { linkableUnits, suggestionsFor } = require("./mlListings");
 const { DbNull } = require("./mlJson");
+const { DEFAULT_DEPOT_BUFFER } = require("../../utils/depotStock");
 
 const toId = (v) => {
   const n = typeof v === "number" ? v : parseInt(v, 10);
@@ -198,7 +199,10 @@ function activatePool(id, body, actor, rawCtx = {}) {
 // ese momento el stock se manejaba a mano en los dos lados y el número de la página ya es el que vale.
 // onlyIfMatch ("Activar las que coinciden", mlBulkActivate.js): se activa solo si Mercado Libre muestra, en
 // esta lectura, lo mismo que la página (en los packs: la página dividida por las unidades del pack).
-async function activatePoolLocked(id, { choice, number, onlyIfMatch = false } = {}, actor, rawCtx = {}, resolving = false) {
+// countDepot (10/12/2026): un ∞ de los de siempre pasa a "se consigue del proveedor" desde esta misma ventana,
+// con el número escrito como lo del depósito y el colchón de siempre (el dueño: "no me hagas tener que irme a
+// la publicación"). Solo con choice "number".
+async function activatePoolLocked(id, { choice, number, onlyIfMatch = false, countDepot = false } = {}, actor, rawCtx = {}, resolving = false) {
   const ctx = makeCtx(rawCtx);
   const pool = await getPool(id);
   if (!pool) return fail("No existe ese pozo", 404);
@@ -232,7 +236,9 @@ async function activatePoolLocked(id, { choice, number, onlyIfMatch = false } = 
   const unit = { productId: pool.productId, variantId: pool.variantId ?? null };
   const before = await webStock(unit);
   if (before.missing) return fail(before.reason || "El producto vinculado ya no existe");
-  if (before.unlimited) return fail(UNLIMITED);
+  const convert = countDepot === true && before.unlimited;
+  if (convert && choice !== "number") return fail("Escribí cuánto hay en el depósito");
+  if (before.unlimited && !convert) return fail(UNLIMITED);
   // "Se consigue del proveedor" (10/12/2026): el número que vale es lo del depósito, que se carga en la web.
   // "Lo de Mercado Libre" incluye el colchón: pasarlo al depósito inventaría unidades.
   if (before.counted && choice === "ml") return fail(`Este producto se consigue del proveedor: queda lo del depósito de la web (${before.qty}) y Mercado Libre va a mostrar eso más el colchón de ${before.buffer}. Elegí «la web» u otro número para el depósito.`);
@@ -253,6 +259,15 @@ async function activatePoolLocked(id, { choice, number, onlyIfMatch = false } = 
 
   const result = await stock.transaction(async (tx) => {
     await stock.lockUnits(tx, [unit]);
+    if (convert) {
+      // Pasa a contar lo del depósito (si mientras tanto alguien ya lo hizo, se deja su colchón)
+      const fresh = await webStock(unit, tx);
+      if (fresh.unlimited) {
+        const data = { depotBuffer: DEFAULT_DEPOT_BUFFER };
+        if (unit.variantId) await tx.productVariant.update({ where: { id: unit.variantId }, data });
+        else await tx.product.update({ where: { id: unit.productId }, data });
+      }
+    }
     const web = await webStock(unit, tx);
     if (web.missing || web.unlimited) return { error: "El producto cambió mientras tanto: probá de nuevo" };
     // Si se eligió "la página", vale el número de AHORA (pudo entrar una venta en el medio), menos las
@@ -280,16 +295,16 @@ async function activatePoolLocked(id, { choice, number, onlyIfMatch = false } = 
       },
     });
     await tx.mlCycle.create({
-      data: { poolId: pool.id, kind: "VINCULO", readQty: snap.qty, webBefore: web.qty, webAfter: adj.ok ? adj.after : web.qty, result: choice, detail: `Activado por ${actor || "el panel"}: queda ${target}` },
+      data: { poolId: pool.id, kind: "VINCULO", readQty: snap.qty, webBefore: web.qty, webAfter: adj.ok ? adj.after : web.qty, result: choice, detail: `Activado por ${actor || "el panel"}: queda ${target}${convert ? " en el depósito (pasó a «se consigue del proveedor»)" : ""}` },
     });
-    return { number: target };
+    return { number: target, buffer: web.counted ? web.buffer : null };
   });
   if (result.error) return fail(result.error, 409);
 
   // El motor escribe el número en Mercado Libre en la próxima pasada (si hace falta).
   require("./mlWorker").kick(rawCtx);
   // buffer: "se consigue del proveedor" — number es lo del depósito y Mercado Libre va a mostrar eso + buffer
-  return { ok: true, number: result.number, ml: snap.qty, ...(before.counted ? { buffer: before.buffer, mlWill: mlTarget(result.number, pool, before.buffer) } : {}) };
+  return { ok: true, number: result.number, ml: snap.qty, ...(result.buffer != null ? { buffer: result.buffer, mlWill: mlTarget(result.number, pool, result.buffer) } : {}) };
 }
 
 async function activateAssorted(pool, actor, rawCtx) {

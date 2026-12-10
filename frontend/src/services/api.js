@@ -144,8 +144,9 @@ export const mlApi = {
   link:        (id, productId, variantId, extra = {}) => api.post(`/ml/pools/${id}/link`, { productId, variantId, ...extra }),
   unlink:      (id) => api.post(`/ml/pools/${id}/unlink`),
   // activar y resolver leen Mercado Libre en el momento: pueden tardar más de lo normal
-  activate:    (id, choice, number) => api.post(`/ml/pools/${id}/activate`, { choice, number }, { timeout: 30000 }),
-  resolve:     (id, choice, number) => api.post(`/ml/pools/${id}/resolve`, { choice, number }, { timeout: 30000 }),
+  // extra: { countDepot: true } = un ∞ pasa a "se consigue del proveedor" con el número como lo del depósito
+  activate:    (id, choice, number, extra) => api.post(`/ml/pools/${id}/activate`, { choice, number, ...(extra || {}) }, { timeout: 30000 }),
+  resolve:     (id, choice, number, extra) => api.post(`/ml/pools/${id}/resolve`, { choice, number, ...(extra || {}) }, { timeout: 30000 }),
   deactivate:  (id) => api.post(`/ml/pools/${id}/deactivate`),
   check:       (id) => api.post(`/ml/pools/${id}/check`),
   // En la página y no en Mercado Libre

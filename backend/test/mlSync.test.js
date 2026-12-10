@@ -841,4 +841,23 @@ describe("se consigue del proveedor: Mercado Libre muestra el depósito + el col
     assert.equal(r.ok, false);
     assert.match(r.error, /depósito/);
   });
+
+  test("desde la ventana de activar: un ∞ de siempre pasa a contar el depósito con lo escrito", async () => {
+    await setup({ web: 37, mlQty: 14, unlimited: true, active: false });
+    // Sin escribir el número no se puede
+    const no = await mlPools.activatePool(1, { choice: "web", countDepot: true }, "Dueño", ctx());
+    assert.equal(no.ok, false);
+    assert.match(no.error, /cuánto hay en el depósito/);
+    assert.equal(db.product[0].depotBuffer, null);
+    const r = await mlPools.activatePool(1, { choice: "number", number: "4", countDepot: true }, "Dueño", ctx());
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual([r.number, r.buffer, r.mlWill], [4, 10, 14]);
+    assert.deepEqual([db.product[0].stockUnlimited, db.product[0].depotBuffer, webQty()], [true, 10, 4]);
+    await settle();
+    assert.equal(ml.qty(UP), 14, "4 del depósito + 10");
+    // Una venta en la web baja los dos
+    await webSale(1);
+    await settle();
+    assert.deepEqual([webQty(), ml.qty(UP)], [3, 13]);
+  });
 });

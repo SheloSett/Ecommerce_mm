@@ -13,7 +13,7 @@ import { poolStatus, numbersMatch, cycleKind, parseStockNumber, since, accountSt
 import { movementDate } from "../../utils/stockMovements";
 import { formatPrice } from "../../utils/formatPrice";
 import { stockSheetHtml } from "../../utils/mlStockSheet";
-import { isCounted, mlUnitStockLabel } from "../../utils/depotStock";
+import { isCounted, mlUnitStockLabel, DEFAULT_DEPOT_BUFFER } from "../../utils/depotStock";
 
 // Productos → Mercado Libre: las publicaciones de la cuenta, cada una vinculada (o no) a un producto o
 // variante de la página. Las publicaciones que Mercado Libre agrupa (mismo producto, distinta
@@ -185,16 +185,25 @@ function NumberModal({ pool, mode, onClose, onDone }) {
   // el colchón. "El de Mercado Libre" no se ofrece (incluye el colchón: pasarlo al depósito inventaría).
   const buffer = live ? live.buffer ?? null : (isCounted(pool.unit) ? pool.unit.depotBuffer : null);
   const counted = buffer != null;
+  // Un ∞ de los de siempre: acá mismo se escribe lo del depósito y pasa a "se consigue del proveedor" con el
+  // colchón de siempre (pedido del dueño: "no me hagas tener que irme a la publicación"). Antes solo decía
+  // "cargale lo del depósito en el producto o sacale el ilimitado" y la opción no se podía usar.
+  const plainUnlimited = live ? Boolean(live.unlimited) : Boolean(pool.unit?.stockUnlimited && !isCounted(pool.unit));
   const k = live?.unitsPerSale > 1 ? live.unitsPerSale : 1;
-  const mlFor = (n) => (n == null ? "…" : Math.floor(Math.max(0, n) / k) + buffer);
+  const mlFor = (n, b = buffer) => (n == null ? "…" : Math.floor(Math.max(0, n) / k) + b);
+  const typedNumber = parseStockNumber(typed);
 
   const submit = async () => {
-    const number = choice === "number" ? parseStockNumber(typed) : null;
-    if (choice === "number" && number === null) { toast.error("Escribí un número entero, de 0 a 99999"); return; }
+    const usesTyped = choice === "number" || choice === "depot";
+    const number = usesTyped ? parseStockNumber(typed) : null;
+    if (usesTyped && number === null) { toast.error("Escribí un número entero, de 0 a 99999"); return; }
     setBusy(true);
     try {
       const fn = mode === "resolve" ? mlApi.resolve : mlApi.activate;
-      const res = await fn(pool.id, choice, number);
+      // Antes: fn(pool.id, choice, number)
+      const res = choice === "depot"
+        ? await fn(pool.id, "number", number, { countDepot: true })
+        : await fn(pool.id, choice, number);
       // Antes: siempre "quedan N en los dos lados"
       toast.success(res.data.buffer != null
         ? `Listo: quedan ${res.data.number} en el depósito y Mercado Libre va a mostrar ${res.data.mlWill}`
@@ -219,7 +228,9 @@ function NumberModal({ pool, mode, onClose, onDone }) {
       {mode === "resolve" && (pool.review?.reason || pool.lastError) && (
         <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">{pool.review?.reason || pool.lastError}</div>
       )}
-      {counted ? (
+      {plainUnlimited ? (
+        <p className="text-sm text-slate-600">En la página está en ilimitado (∞). Si se consigue del proveedor, escribí cuánto hay en el depósito: la web lo sigue vendiendo igual, Mercado Libre muestra eso + {DEFAULT_DEPOT_BUFFER} (el colchón) y cuando se termina llega el WhatsApp.</p>
+      ) : counted ? (
         <p className="text-sm text-slate-600">Se consigue del proveedor. ¿Cuánto hay en el depósito? Se carga en la página, y Mercado Libre muestra eso + {buffer} (el colchón).</p>
       ) : (
         <p className="text-sm text-slate-600">¿Qué número queda? Se carga en los dos lados.</p>
@@ -230,11 +241,25 @@ function NumberModal({ pool, mode, onClose, onDone }) {
         </div>
       )}
       {liveError && <div className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">{liveError}</div>}
+      {plainUnlimited ? (
+        <div className="space-y-2">
+          <ChoiceOption id="depot" {...pick}>
+            Hay en el depósito:
+            <input type="text" inputMode="numeric" value={typed} autoFocus aria-label="Hay en el depósito"
+              onFocus={() => setChoice("depot")} onChange={(e) => { setChoice("depot"); setTyped(e.target.value); }}
+              className="mt-1 ml-1 w-28 rounded-lg border border-slate-300 px-2 py-1 text-sm" />
+            <span className="block text-xs text-slate-500">
+              Mercado Libre va a mostrar {typedNumber == null ? "…" : mlFor(typedNumber, DEFAULT_DEPOT_BUFFER)}. El colchón se cambia en la ficha del producto.
+            </span>
+          </ChoiceOption>
+          <p className="text-xs text-slate-500">Si no se consigue del proveedor, sacale el ilimitado en el producto y activalo con su número.</p>
+        </div>
+      ) : (
       <div className="space-y-2">
         <ChoiceOption id="web" {...pick}>
           {/* Antes: {web ?? "…"}: con stock ilimitado en la página quedaba "…" como si estuviera cargando */}
-          {/* Antes: "ilimitado (sacale el ilimitado para compartir stock)" */}
-          {counted ? "Lo del depósito de la página" : "El de la página"}: <b>{live?.unlimited ? "ilimitado (cargale lo del depósito en el producto o sacale el ilimitado)" : web ?? "…"}</b>
+          {/* Antes: "ilimitado (sacale el ilimitado para compartir stock)". Un ∞ ahora tiene su propia ventana (plainUnlimited). */}
+          {counted ? "Lo del depósito de la página" : "El de la página"}: <b>{web ?? "…"}</b>
           {counted && <span className="block text-xs text-slate-500">Mercado Libre va a mostrar {mlFor(web)}</span>}
           {live?.missedSales > 0 && (
             <span className="block text-xs text-slate-500">
@@ -254,8 +279,9 @@ function NumberModal({ pool, mode, onClose, onDone }) {
             className="mt-1 w-28 rounded-lg border border-slate-300 px-2 py-1 text-sm" />
         </ChoiceOption>
       </div>
+      )}
       <p className="text-xs text-slate-500">Ojo: de acá en adelante cada cambio se carga en un solo lado. Si entran 5 unidades y se suman en la página y también en Mercado Libre, el stock sube 10.</p>
-      <button type="button" disabled={!choice || busy || (!live && !liveError)} onClick={submit}
+      <button type="button" disabled={!choice || busy || (!live && !liveError) || (choice === "depot" && typedNumber == null)} onClick={submit}
         className="w-full px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50">
         {busy ? "Guardando…" : "Confirmar"}
       </button>
