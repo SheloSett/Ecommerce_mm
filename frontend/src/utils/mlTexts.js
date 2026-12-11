@@ -50,6 +50,7 @@ const CYCLE_KINDS = {
   ERROR:    "Error",
   VINCULO:  "Vínculo activado",
   LECTURA:  "Lectura",
+  REPUBLICADA: "Publicada de nuevo",
 };
 export function cycleKind(kind) {
   return CYCLE_KINDS[kind] || kind || "";
@@ -179,4 +180,21 @@ export function feeText(fees) {
   const money = (n) => `$${Number(n).toLocaleString("es-AR", { maximumFractionDigits: 2 })}`;
   const parts = [fees.percent != null ? `${fees.percent} %` : null, fees.fixed ? `${money(fees.fixed)} fijo` : null].filter(Boolean).join(" + ");
   return `Mercado Libre se queda con ${money(fees.fee)}${parts ? ` (${parts})` : ""}: te quedan ${money(fees.net)} por venta, antes del envío.`;
+}
+
+// «Publicar de nuevo» (11/12/2026): una publicación que Mercado Libre cerró (por ejemplo por propiedad intelectual)
+// no se reactiva: se crea otra. El botón aparece si ninguna publicación del pozo está activa, pausada o en revisión.
+// Las de colores adentro (modelo viejo) no: esas se publican a mano. El servidor vuelve a mirar en Mercado Libre.
+const LIVE_LISTING = new Set(["active", "paused", "under_review"]);
+export function canRelist(pool) {
+  const listings = pool?.listings || [];
+  if (!listings.length || listings.some((l) => l.variationId)) return false;
+  return !listings.some((l) => LIVE_LISTING.has(l.status));
+}
+
+// El estado de una publicación, en palabras (antes se veía «sin_ver» o «closed» tal cual).
+const LISTING_STATE = { paused: "pausada", closed: "cerrada", under_review: "en revisión", inactive: "inactiva", sin_ver: "ya no aparece (cerrada o borrada)" };
+export function listingStateText(status) {
+  if (!status || status === "active") return "";
+  return LISTING_STATE[status] || status;
 }

@@ -8,8 +8,9 @@ import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import MlBulkLinkModal from "../../components/admin/MlBulkLinkModal";
 import MlBulkActivateModal from "../../components/admin/MlBulkActivateModal";
 import MlTitleLinkModal from "../../components/admin/MlTitleLinkModal";
+import MlRelistModal from "../../components/admin/MlRelistModal";
 import { mlApi, getImageUrl } from "../../services/api";
-import { poolStatus, numbersMatch, cycleKind, parseStockNumber, since, accountStatus } from "../../utils/mlTexts";
+import { poolStatus, numbersMatch, cycleKind, parseStockNumber, since, accountStatus, canRelist, listingStateText } from "../../utils/mlTexts";
 import { movementDate } from "../../utils/stockMovements";
 import { formatPrice } from "../../utils/formatPrice";
 import { stockSheetHtml } from "../../utils/mlStockSheet";
@@ -37,7 +38,8 @@ const FILTERS = [
 
 // De a cuántas publicaciones se muestran (con "Ver más")
 const PAGE = 50;
-// Estado de un pozo en Mercado Libre: activo si alguna de sus publicaciones lo está.
+// Estado de un pozo en Mercado Libre: activo si alguna de sus publicaciones lo está. "other": cerradas, en revisión
+// o que ya no aparecen (el chip «Cerradas», 11/12/2026: antes solo se veían en «Todas»).
 function mlStateOf(p) {
   if (p.listings.some((l) => l.status === "active")) return "active";
   if (p.listings.some((l) => l.status === "paused")) return "paused";
@@ -420,7 +422,7 @@ export default function AdminMercadoLibre() {
     return mlState === "all" || mlStateOf(p) === mlState || needsLook;
   }), [matches, mlState]);
   const stateCounts = useMemo(() => {
-    const c = { active: 0, paused: 0, all: matches.length };
+    const c = { active: 0, paused: 0, other: 0, all: matches.length };
     for (const p of matches) { const s = mlStateOf(p); if (s in c) c[s]++; }
     return c;
   }, [matches]);
@@ -428,7 +430,7 @@ export default function AdminMercadoLibre() {
   // Hoja para contar stock: la lista que está en pantalla (con sus filtros), completa, con los dos números.
   const printSheet = () => {
     const names = { todos: "Todas", sin: "Sin vincular", vinculado: "Vinculadas", activo: "Compartiendo stock", problema: "Con problemas" };
-    const states = { active: "activas", paused: "pausadas", all: "activas y pausadas" };
+    const states = { active: "activas", paused: "pausadas", other: "cerradas", all: "todas" };
     const html = stockSheetHtml(shown, { title: `${names[filter] || "Todas"} · ${states[mlState] || ""}${q.trim() ? ` · búsqueda "${q.trim()}"` : ""}` });
     const w = window.open("", "_blank");
     if (!w) { toast.error("El navegador bloqueó la ventana: permití las ventanas emergentes para imprimir."); return; }
@@ -492,10 +494,10 @@ export default function AdminMercadoLibre() {
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar…"
             className="ml-auto w-full sm:w-64 rounded-xl border border-slate-300 px-3 py-1.5 text-sm" />
         </div>
-        {/* En Mercado Libre: activas (de entrada), pausadas o todas */}
+        {/* En Mercado Libre: activas (de entrada), pausadas, cerradas o todas */}
         <div className="flex flex-wrap gap-2 items-center text-xs">
           <span className="text-slate-500">En Mercado Libre:</span>
-          {[["active", "Activas"], ["paused", "Pausadas"], ["all", "Todas"]].map(([id, label]) => (
+          {[["active", "Activas"], ["paused", "Pausadas"], ["other", "Cerradas"], ["all", "Todas"]].map(([id, label]) => (
             <button key={id} type="button" onClick={() => setMlState(id)}
               className={`px-3 py-1 rounded-full font-semibold border ${mlState === id ? "bg-yellow-100 text-yellow-900 border-yellow-300" : "bg-white text-slate-600 border-slate-200"}`}>
               {label} ({stateCounts[id]})
@@ -534,7 +536,7 @@ export default function AdminMercadoLibre() {
                       <div key={`${l.itemId}:${l.variationId || ""}`} className="text-sm">
                         <span className="font-medium text-slate-800">{l.title}</span>
                         <span className="text-xs text-slate-400"> · {l.permalink ? <a href={l.permalink} target="_blank" rel="noopener noreferrer" className="hover:underline">{l.itemId}</a> : l.itemId}
-                          {l.sku ? ` · SKU ${l.sku}` : ""}{l.status && l.status !== "active" ? ` · ${l.status === "paused" ? "pausada" : l.status}` : ""}</span>
+                          {l.sku ? ` · SKU ${l.sku}` : ""}{listingStateText(l.status) ? ` · ${listingStateText(l.status)}` : ""}</span>
                         {/* Precio en Mercado Libre (30/11/2026: "no veo foto ni precio ni stock") */}
                         {l.price != null && <span className="ml-1 text-xs font-semibold text-slate-600">· {formatPrice(l.price, l.currency || "ARS")}</span>}
                       </div>
@@ -605,6 +607,12 @@ export default function AdminMercadoLibre() {
                     <button type="button" onClick={() => setModal({ type: "resolve", pool: p })}
                       className="px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-semibold hover:bg-amber-600">Resolver</button>
                   )}
+                  {/* Una que Mercado Libre cerró (por ejemplo por propiedad intelectual) no se reactiva: se publica otra (11/12/2026) */}
+                  {canRelist(p) && (
+                    <button type="button" onClick={() => setModal({ type: "relist", pool: p })}
+                      title="Crear otra publicación igual, corrigiendo título, descripción, marca y fotos"
+                      className="px-3 py-1.5 rounded-lg bg-yellow-400 text-slate-900 text-xs font-semibold hover:bg-yellow-500">🔁 Publicar de nuevo</button>
+                  )}
                   {["ERROR", "CERRADO", "ROTO"].includes(p.status) && (
                     <button type="button" disabled={busy} onClick={() => act(p, mlApi.check, "Se vuelve a revisar en un momento")}
                       className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Reintentar</button>
@@ -641,6 +649,7 @@ export default function AdminMercadoLibre() {
       </div>
 
       {modal?.type === "link" && <LinkModal pool={modal.pool} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />}
+      {modal?.type === "relist" && <MlRelistModal pool={modal.pool} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />}
       {modal?.type === "createWeb" && <MlCreateWebModal pool={modal.pool} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />}
       {(modal?.type === "activate" || modal?.type === "resolve") && (
         <NumberModal pool={modal.pool} mode={modal.type} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />

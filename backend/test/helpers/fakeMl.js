@@ -130,7 +130,8 @@ class FakeMl {
       if (!item.user_product_id) json.available_quantity = item.variations.reduce((n, v) => n + (v.available_quantity || 0), 0);
     }
     // Opcionales (01/12/2026, "Crear en la web" desde Mercado Libre)
-    for (const k of ["price", "currency_id", "pictures", "condition"]) if (item[k] !== undefined) json[k] = item[k];
+    // y (11/12/2026, «Publicar de nuevo») lo que se copia de una publicación cerrada
+    for (const k of ["price", "currency_id", "pictures", "condition", "attributes", "category_id", "listing_type_id", "sale_terms", "shipping", "sub_status", "buying_mode"]) if (item[k] !== undefined) json[k] = item[k];
     return json;
   }
 

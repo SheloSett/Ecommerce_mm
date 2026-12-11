@@ -154,6 +154,9 @@ export const mlApi = {
   missingOne:   (productId) => api.get(`/ml/missing/${productId}`, { timeout: 30000 }),
   // En Mercado Libre y no en la página (01/12/2026)
   webDraft:     (poolId) => api.get(`/ml/pools/${poolId}/web-draft`, { timeout: 30000 }),
+  // Publicar de nuevo una que Mercado Libre cerró (11/12/2026). relist la prueba con Mercado Libre y la crea: tarda.
+  relistDraft:  (poolId) => api.get(`/ml/pools/${poolId}/relist`, { timeout: 30000 }),
+  relist:       (poolId, payload) => api.post(`/ml/pools/${poolId}/relist`, payload, { timeout: 120000 }),
   imageBlob:    (url) => api.get("/ml/image", { params: { url }, responseType: "blob", timeout: 30000 }),
   missingAi:    () => api.post("/ml/missing/ai"),
   linkByTitlePlan:  (state) => api.get("/ml/link-by-title", { params: { state }, timeout: 60000 }),

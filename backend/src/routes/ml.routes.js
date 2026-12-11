@@ -21,6 +21,9 @@ router.get("/units",             authMiddleware, adminMiddleware, requireAnyPerm
 router.get("/pools/:id/cycles",  authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.poolCycles);
 router.get("/pools/:id/peek",    authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.peekPool);
 router.get("/pools/:id/web-draft",  authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.webDraft);
+// Publicar de nuevo una publicación que Mercado Libre cerró (11/12/2026)
+router.get("/pools/:id/relist",     authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.relistDraft);
+router.post("/pools/:id/relist",    authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.relistItem);
 router.get("/image",                authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.mlImage);
 router.post("/pools/:id/link",       authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.linkPool);
 router.post("/pools/:id/unlink",     authMiddleware, adminMiddleware, requireAnyPermission("productos"), ml.unlinkPool);

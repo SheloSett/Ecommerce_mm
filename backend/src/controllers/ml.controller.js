@@ -15,6 +15,7 @@ const mlWorker = require("../services/ml/mlWorker");
 const { withLock } = require("../services/ml/mlSync");
 const mlMissing = require("../services/ml/mlMissing");
 const mlToWeb = require("../services/ml/mlToWeb"); // En Mercado Libre y no en la página (01/12/2026)
+const mlRelist = require("../services/ml/mlRelist"); // Publicar de nuevo una cerrada (11/12/2026)
 const mlMatchAi = require("../services/ml/mlMatchAi");
 const mlPublish = require("../services/ml/mlPublish");
 const mlSales = require("../services/ml/mlSales");
@@ -192,6 +193,8 @@ const publishDraft  = wrap((req) => mlPublish.draft(req.params.productId, { cate
 const publishFees   = wrap((req) => mlPublish.fees(req.query.price, req.query.category));
 const publishCats   = wrap((req) => mlPublish.categoriesFor(req.query.q));
 const publishItem   = wrap((req) => mlPublish.publish(req.params.productId, req.body || {}, actorOf(req.user)));
+const relistDraft   = wrap((req) => mlRelist.relistDraft(req.params.id));
+const relistItem    = wrap((req) => mlRelist.relist(req.params.id, req.body || {}, actorOf(req.user)));
 
 // ─── Avisos de Mercado Libre (público) ──────────────────────────────────────
 // Mercado Libre no firma sus avisos: la dirección lleva una clave (ML_WEBHOOK_TOKEN). Sin la clave
@@ -412,6 +415,6 @@ module.exports = {
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,
   listMissing, missingOne, webDraft, mlImage, skipProduct, dismissMatch, startAiSearch,
-  publishDraft, publishFees, publishCats, publishItem,
+  publishDraft, publishFees, publishCats, publishItem, relistDraft, relistItem,
   webhook, webhookGate, handleNotification, tokenMatches,
 };

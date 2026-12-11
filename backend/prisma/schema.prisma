@@ -1102,7 +1102,7 @@ model MlSale {
 model MlCycle {
   id        Int      @id @default(autoincrement())
   poolId    Int
-  kind      String   // OBSERVA | APLICA | ESCRIBE | REVISAR | ERROR | VINCULO
+  kind      String   // OBSERVA | APLICA | ESCRIBE | REVISAR | ERROR | VINCULO | REPUBLICADA (publicar de nuevo, 11/12/2026)
   readQty   Int?
   readSold  Int?
   webBefore Int?

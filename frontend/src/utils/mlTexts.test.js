@@ -1,7 +1,7 @@
 // Tests de los textos del panel de Mercado Libre. Correr con: npm test (desde frontend/)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accountStatus, poolStatus, numbersMatch, cycleKind, parseStockNumber, since, matchSource, filterMissing, aiSearchText, parsePrice, measureNumber, measureText, packageRoundingHint, publishPayload, feeText } from "./mlTexts.js";
+import { accountStatus, poolStatus, numbersMatch, cycleKind, parseStockNumber, since, matchSource, filterMissing, aiSearchText, parsePrice, measureNumber, measureText, packageRoundingHint, publishPayload, feeText, canRelist, listingStateText } from "./mlTexts.js";
 
 test("estado de la cuenta", () => {
   assert.equal(accountStatus("CONECTADA").tone, "ok");
@@ -134,4 +134,17 @@ test("filterMissing: keep deja a la vista un producto que se quedó sin sugerenc
   ];
   assert.deepEqual(filterMissing(products, { filter: "parecido" }).map((p) => p.productId), [2]);
   assert.deepEqual(filterMissing(products, { filter: "parecido", keep: new Set([1]) }).map((p) => p.productId), [1, 2]);
+});
+
+test("publicar de nuevo: solo si no queda ninguna viva", () => {
+  const pool = (...listings) => ({ listings });
+  assert.equal(canRelist(pool({ itemId: "MLA1", status: "closed" })), true);
+  assert.equal(canRelist(pool({ itemId: "MLA1", status: "sin_ver" })), true);
+  assert.equal(canRelist(pool({ itemId: "MLA1", status: "closed" }, { itemId: "MLA2", status: "paused" })), false);
+  assert.equal(canRelist(pool({ itemId: "MLA1", status: "under_review" })), false);
+  assert.equal(canRelist(pool({ itemId: "MLA1", status: "closed", variationId: "123" })), false, "colores adentro: a mano");
+  assert.equal(canRelist(pool()), false);
+  assert.equal(listingStateText("active"), "");
+  assert.equal(listingStateText("sin_ver"), "ya no aparece (cerrada o borrada)");
+  assert.equal(listingStateText("closed"), "cerrada");
 });
