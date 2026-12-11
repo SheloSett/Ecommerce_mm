@@ -126,6 +126,12 @@ async function preview(id, rawCtx = {}) {
   };
 }
 
+// Las categorías de la web de la ficha (varias desde el 11/12/2026). Una ficha guardada antes trae una sola, categoryId.
+function webCategoryIds(w) {
+  const list = Array.isArray(w?.categoryIds) ? w.categoryIds : w?.categoryId ? [w.categoryId] : [];
+  return [...new Set(list.filter((id) => Number.isInteger(id) && id > 0))];
+}
+
 // Crea el producto de la web desde la ficha (con sus variantes). Devuelve { productId, units: Map(value → variantId|null) }.
 async function createWebProduct(f, photos, actor) {
   const { generateUniqueProductSlug } = require("../../controllers/product.controller");
@@ -134,6 +140,7 @@ async function createWebProduct(f, photos, actor) {
   const visible = rules.shown(d, photos);
   const name = d.title.trim().toUpperCase().slice(0, 200);
   const weightG = mlRules.packageMeasure(d.attributes?.SELLER_PACKAGE_WEIGHT, "g");
+  const categoryIds = webCategoryIds(w);
   const product = await prisma.product.create({
     data: {
       name,
@@ -155,7 +162,8 @@ async function createWebProduct(f, photos, actor) {
       visibility: ["AMBOS", "MINORISTA", "MAYORISTA"].includes(w.visibility) ? w.visibility : "AMBOS",
       // Oculto en la web = despublicado a mano (que lo agotado no lo vuelva a publicar solo)
       ...(w.active === false ? { active: false, hiddenByAdmin: true } : {}),
-      categories: w.categoryId ? { connect: [{ id: w.categoryId }] } : undefined,
+      // Antes: w.categoryId ? { connect: [{ id: w.categoryId }] } (una sola)
+      categories: categoryIds.length ? { connect: categoryIds.map((id) => ({ id })) } : undefined,
       images: visible.map((p) => squareUrl(p.url)),
     },
   });

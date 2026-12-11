@@ -4,7 +4,7 @@ import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
 import { pubApi, mlApi, categoriesApi, suppliersApi, aiApi } from "../../services/api";
 import { STEPS, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, several, mlSearchLink, parseDecimal, showDecimal, attributeError, attributeWithUnit } from "../../utils/publicador";
-import { flattenTree, indentedLabel } from "../../utils/categoryTree";
+import { flattenTree } from "../../utils/categoryTree";
 import { parsePackageNumber, packageRoundingHint } from "../../utils/mlTexts";
 import { formatPrice } from "../../utils/formatPrice";
 import { shrink } from "./AdminPublicador";
@@ -459,12 +459,14 @@ function StepDatos({ ficha, form, set, setAttr, cat, ai, similar, busy, onTitles
 }
 
 // ── Paso 3: Precio y paquete ─────────────────────────────────────────────────
-function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories, suppliers, suppliersStatus, onRetrySuppliers }) {
+function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories, webCategoriesStatus, onRetryWebCategories, suppliers, suppliersStatus, onRetrySuppliers }) {
   const attrs = form.attributes || {};
   const variants = form.variants || [];
   const w = form.web || {};
   const ch = form.channels || { ml: true, web: true };
   const setWeb = (patch) => set({ web: { ...w, ...patch } });
+  // Las categorías de la web elegidas (antes una sola: categoryId)
+  const webCats = Array.isArray(w.categoryIds) ? w.categoryIds : w.categoryId ? [w.categoryId] : [];
   const setVariant = (i, patch) => set({ variants: variants.map((v, k) => (k === i ? { ...v, ...patch } : v)) });
   const pkg = ai.package || {};
   const sourceText = { paper: "anotado en el papel", margin: "medida del producto más 2/1 cm", estimate: "estimado por Claude con la foto" };
@@ -572,12 +574,31 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories, suppli
             </label>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-start">
-            <label className="text-xs font-semibold text-slate-600">Categoría de la web
-              <select value={w.categoryId || ""} onChange={(e) => setWeb({ categoryId: e.target.value ? Number(e.target.value) : null })} className={`${input} mt-1 font-normal bg-white`}>
-                <option value="">Sin categoría</option>
-                {flattenTree(webCategories).map((c) => <option key={c.id} value={c.id}>{indentedLabel(c)}</option>)}
-              </select>
-            </label>
+            {/* Varias categorías, como en la ficha del producto (11/12/2026). Antes: un <select> con una sola
+                (categoryId); una ficha guardada así se muestra con esa tildada. */}
+            <div>
+              <div className="text-xs font-semibold text-slate-600">
+                Categorías de la web
+                {webCats.length > 0 && <span className="ml-1 font-normal text-blue-600">{webCats.length} elegida{webCats.length > 1 ? "s" : ""}</span>}
+              </div>
+              <div className="mt-1 rounded-xl border border-slate-300 bg-white max-h-44 overflow-y-auto divide-y divide-slate-100">
+                {flattenTree(webCategories).map((c) => {
+                  const on = webCats.includes(c.id);
+                  return (
+                    <label key={c.id} className="flex items-center gap-2 px-3 py-1.5 text-sm font-normal text-slate-700 cursor-pointer hover:bg-slate-50" style={{ paddingLeft: `${12 + c.depth * 16}px` }}>
+                      <input type="checkbox" checked={on} className="rounded border-slate-300"
+                        onChange={() => setWeb({ categoryIds: on ? webCats.filter((id) => id !== c.id) : [...webCats, c.id], categoryId: undefined })} />
+                      {c.depth > 0 && <span className="text-blue-400">↳</span>}{c.name}
+                    </label>
+                  );
+                })}
+                {webCategoriesStatus === "loading" && <p className="px-3 py-2 text-xs text-slate-500">Cargando categorías…</p>}
+                {webCategoriesStatus === "error" && (
+                  <p className="px-3 py-2 text-xs text-red-600">No se pudieron cargar las categorías · <button type="button" onClick={onRetryWebCategories} className="font-semibold underline">Reintentar</button></p>
+                )}
+                {webCategoriesStatus === "ready" && webCategories.length === 0 && <p className="px-3 py-2 text-xs text-slate-500">Todavía no hay categorías en la web.</p>}
+              </div>
+            </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600">Proveedor
                 <select value={w.supplierId || ""} disabled={suppliersStatus !== "ready"} onChange={(e) => setWeb({ supplierId: e.target.value ? Number(e.target.value) : null })} className={`${input} mt-1 font-normal bg-white disabled:bg-slate-100`}>
@@ -881,6 +902,13 @@ export default function AdminPublicadorFicha() {
   const [catOpen, setCatOpen] = useState(false);
   const [preview, setPreview] = useState(null);
   const [webCategories, setWebCategories] = useState([]);
+  const [webCategoriesStatus, setWebCategoriesStatus] = useState("loading");
+  const loadWebCategories = useCallback(() => {
+    setWebCategoriesStatus("loading");
+    categoriesApi.getAll()
+      .then((r) => { setWebCategories(r.data || []); setWebCategoriesStatus("ready"); })
+      .catch(() => setWebCategoriesStatus("error"));
+  }, []);
   const [suppliers, setSuppliers] = useState([]);
   const [suppliersStatus, setSuppliersStatus] = useState("loading");
   const loadSuppliers = useCallback(async () => {
@@ -925,7 +953,8 @@ export default function AdminPublicadorFicha() {
   }, [id, apply, navigate, params]);
   useEffect(() => {
     load();
-    categoriesApi.getAll().then((r) => setWebCategories(r.data || [])).catch(() => toast.error("No se pudieron traer las categorías de la web: recargá la página."));
+    // Antes: si fallaba, solo un aviso y la lista vacía. Ahora la lista dice que no se pudo y tiene Reintentar.
+    loadWebCategories();
     loadSuppliers();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1243,7 +1272,7 @@ export default function AdminPublicadorFicha() {
         <fieldset disabled={locked} className="min-w-0">
           {step === "fotos" && <StepFotos ficha={ficha} form={form} set={set} busy={busy} reading={reading} onOrder={onOrder} onRemove={onRemove} onAdd={onAdd} onSplit={onSplit} onManual={onManual} onRead={() => onRead()} onZoom={onZoom} onAi={setAiPhoto} notes={notes} setNotes={setNotes} aiAvailable={aiAvailable} />}
           {step === "datos" && <StepDatos errors={errors} ficha={ficha} form={form} set={set} setAttr={setAttr} cat={cat} ai={ai} similar={similar} busy={busy} onTitles={onTitles} titles={titles} onCategory={() => setCatOpen(true)} />}
-          {step === "precio" && <StepPrecio ficha={ficha} form={form} set={set} setAttr={setAttr} ai={ai} fees={fees} webCategories={webCategories} suppliers={suppliers} suppliersStatus={suppliersStatus} onRetrySuppliers={loadSuppliers} />}
+          {step === "precio" && <StepPrecio ficha={ficha} form={form} set={set} setAttr={setAttr} ai={ai} fees={fees} webCategories={webCategories} webCategoriesStatus={webCategoriesStatus} onRetryWebCategories={loadWebCategories} suppliers={suppliers} suppliersStatus={suppliersStatus} onRetrySuppliers={loadSuppliers} />}
         </fieldset>
         {step === "revisar" && <StepRevisar invalidFields={invalid > 0} ficha={ficha} form={form} cat={cat} onCheck={onCheck} onGo={go} onPublish={onPublish} onZoom={onZoom} busy={busy} />}
 

@@ -47,7 +47,7 @@ function defaultData(sku) {
     package_verified: false,
     stock_verified: false,
     channels: { ml: true, web: true },
-    web: { cost: 0, price: 0, wholesalePrice: 0, visibility: "AMBOS", categoryId: null, supplierId: null, active: true },
+    web: { cost: 0, price: 0, wholesalePrice: 0, visibility: "AMBOS", categoryIds: [], supplierId: null, active: true },
   };
 }
 
@@ -162,11 +162,15 @@ function productData(raw, photoIds = []) {
   out.channels = { ml: ch.ml !== false, web: ch.web !== false };
   const w = raw.web && typeof raw.web === "object" ? raw.web : {};
   const visibility = VISIBILITIES.includes(w.visibility) ? w.visibility : "AMBOS";
-  const categoryId = w.categoryId == null || w.categoryId === "" ? null : integer(w.categoryId, "Categoría de la web", 1, 1e9);
+  // Varias categorías, como en la ficha del producto (11/12/2026: antes era una sola, categoryId). Una ficha vieja
+  // con categoryId sigue andando: pasa a ser la lista con esa.
+  const rawCats = Array.isArray(w.categoryIds) ? w.categoryIds : w.categoryId == null || w.categoryId === "" ? [] : [w.categoryId];
+  if (rawCats.length > 50) throw new Problem("Demasiadas categorías de la web.");
+  const categoryIds = [...new Set(rawCats.map((c) => integer(c, "Categoría de la web", 1, 1e9)))];
   const supplierId = w.supplierId == null || w.supplierId === "" ? null : integer(w.supplierId, "Proveedor", 1, 1e9);
   out.web = {
     cost: money(w.cost, "Costo"), price: money(w.price, "Precio minorista"), wholesalePrice: money(w.wholesalePrice, "Precio mayorista"),
-    visibility, categoryId, supplierId, active: w.active !== false,
+    visibility, categoryIds, supplierId, active: w.active !== false,
   };
   return out;
 }

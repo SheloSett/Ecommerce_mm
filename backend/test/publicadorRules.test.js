@@ -106,6 +106,16 @@ describe("datos de la ficha", () => {
       assert.throws(() => r.productData(listo({ web: { ...listo().web, supplierId } })), /Proveedor/);
     }
   });
+  test("la web admite varias categorías; una ficha vieja con una sola sigue andando", () => {
+    const web = (extra) => r.productData(listo({ web: { ...listo().web, ...extra } })).web;
+    assert.deepEqual(web({ categoryIds: [3, "7", 3] }).categoryIds, [3, 7]);
+    assert.deepEqual(web({ categoryIds: [] }).categoryIds, []);
+    assert.deepEqual(web({ categoryIds: undefined, categoryId: 5 }).categoryIds, [5], "la de antes");
+    assert.deepEqual(web({ categoryIds: undefined, categoryId: null }).categoryIds, []);
+    assert.equal("categoryId" in web({ categoryId: 5, categoryIds: [6] }), false);
+    for (const bad of [[0], [-1], ["abc"], [1.5]]) assert.throws(() => web({ categoryIds: bad }), /Categoría de la web/);
+    assert.throws(() => web({ categoryIds: Array.from({ length: 51 }, (_, i) => i + 1) }), /Demasiadas categorías/);
+  });
   test("lista blanca: un campo de más no pasa", () => {
     assert.throws(() => r.productData({ ...listo(), hack: 1 }), /campos no permitidos/);
   });

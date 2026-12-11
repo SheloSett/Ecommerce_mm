@@ -84,6 +84,23 @@ describe("publicar una ficha", () => {
     assert.doesNotMatch(JSON.stringify(ml.created[0].body), /supplier|proveedor|Importador de cámaras/i);
   });
 
+  test("el producto de la web queda en todas las categorías elegidas (y una ficha vieja, en la suya)", async () => {
+    ficha();
+    await fichas.save(FICHA, { data: { ...row().data, web: { ...row().data.web, categoryIds: [4, 9] } }, version: row().version }, "Ana");
+    assert.deepEqual((await fichas.get(FICHA)).data.web.categoryIds, [4, 9]);
+    const result = await publish();
+    assert.equal(result.ok, true, result.message);
+    assert.deepEqual(db.product[0].categories, { connect: [{ id: 4 }, { id: 9 }] });
+
+    reset();
+    ficha();
+    row().data.web.categoryId = 6; // guardada antes del cambio, sin pasar por save
+    delete row().data.web.categoryIds;
+    const old = await publish();
+    assert.equal(old.ok, true, old.message);
+    assert.deepEqual(db.product[0].categories, { connect: [{ id: 6 }] });
+  });
+
   test("puede quitar el proveedor del borrador y publicar sin proveedor", async () => {
     ficha();
     row().data.web.supplierId = 12;
