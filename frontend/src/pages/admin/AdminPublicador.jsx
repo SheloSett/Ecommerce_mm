@@ -5,6 +5,7 @@ import AdminLayout from "../../components/AdminLayout";
 import { pubApi } from "../../services/api";
 import { estadoText } from "../../utils/publicador";
 import { formatPrice } from "../../utils/formatPrice";
+import { upperKeepingCursor } from "../../utils/upperInput";
 
 // Productos → 🚀 Publicar producto (01/12/2026): el publicador de trastienda adentro de la tienda. Las fichas
 // (productos en preparación) y "Publicar producto nuevo": código, fotos y nota; Claude lee las fotos y deja la
@@ -107,7 +108,8 @@ function NewProductModal({ onClose }) {
           <p className="text-sm text-slate-500">Elegí las fotos. Claude las mira y deja armada la ficha para que la revises.</p>
         </div>
         <label className="block text-sm font-semibold text-slate-700">Código del producto (el de la bolsa o etiqueta)
-          <input value={sku} onChange={(e) => setSku(e.target.value.toUpperCase())} placeholder="Por ejemplo GP178" maxLength={60}
+          {/* Antes: setSku(e.target.value.toUpperCase()): al escribir en el medio el cursor saltaba al final */}
+          <input value={sku} onChange={(e) => setSku(upperKeepingCursor(e.target))} placeholder="Por ejemplo GP178" maxLength={60}
             className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm uppercase" autoFocus />
         </label>
         <label className="block text-sm font-semibold text-slate-700">Fotos del producto (si viene en varios colores, subilos todos)

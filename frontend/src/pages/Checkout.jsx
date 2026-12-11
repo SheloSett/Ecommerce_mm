@@ -19,6 +19,7 @@ import { useCartPromosState } from "../hooks/useCartPromos";
 import { cartPromoSummary, promoLinesFromCart } from "../utils/cartPromo";
 import CartPromoNotice from "../components/CartPromoNotice";
 import { PROVINCES, formatDeliveryDate, motoDeliveryText, shippingAddressLines } from "../utils/shipping";
+import { upperKeepingCursor } from "../utils/upperInput";
 
 // Íconos de métodos de pago como SVG inline para no depender de librerías externas
 function IconMP() {
@@ -1304,7 +1305,7 @@ export default function Checkout() {
                       <input
                         type="text"
                         value={couponCode}
-                        onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                        onChange={(e) => setCouponCode(upperKeepingCursor(e.target))}
                         onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), handleApplyCoupon())}
                         placeholder="Código de cupón"
                         className="flex-1 bg-white border border-[#bdcaba]/50 rounded-lg px-3 py-2 text-sm font-mono tracking-widest text-[#0b1c30] placeholder:text-[#565e74]/50 focus:outline-none focus:border-[#0051d5] transition-colors"

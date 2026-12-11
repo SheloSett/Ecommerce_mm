@@ -4,6 +4,7 @@ import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 import { couponsApi, customersApi } from "../../services/api";
 import toast from "react-hot-toast";
 import { localDay, localTime } from "../../utils/localDate";
+import { upperKeepingCursor } from "../../utils/upperInput";
 
 const EMPTY_FORM = {
   code: "",
@@ -350,7 +351,7 @@ export default function AdminCoupons() {
                 <input
                   type="text"
                   value={form.code}
-                  onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
+                  onChange={(e) => setForm({ ...form, code: upperKeepingCursor(e.target) })}
                   placeholder="ej: VERANO20"
                   className="input font-mono tracking-widest"
                   required
