@@ -1,12 +1,15 @@
 // Diagnóstico de SOLO LECTURA (11/12/2026): qué devuelven Mercado Libre y Mercado Pago del cobro de una venta, para
 // armar «lo que te deja» igual que el «Detalle de cobro» de Mercado Libre (impuestos, retenciones, lo que entra por
-// el envío en Flex). No escribe nada. Usa el acceso guardado SIN renovarlo, para no pisarse con el backend.
+// el envío en Flex). No escribe nada. El acceso: con ML_TOKEN_SOURCE=publicador se lo pide al publicador (como el
+// backend); si no, usa el guardado SIN renovarlo, para no pisarse con el backend.
 // No muestra datos del comprador.
 //
 // En el VPS (números de venta o de paquete, como aparecen en la dirección del detalle de la venta):
 //   cd ~/Ecommerce_mm && docker exec -i igwtstore_backend node - 2000016589953321 < backend/scripts/diagnostico-cobro-ml.js
 const prisma = require("./src/lib/prisma");
 const { open } = require("./src/utils/secretBox");
+const { getAccessToken } = require("./src/services/ml/mlAuth");
+const { mlConfig } = require("./src/services/ml/mlConfig");
 
 const ML = "https://api.mercadolibre.com";
 const MP = "https://api.mercadopago.com";
@@ -70,13 +73,19 @@ async function order(id, seenShipments) {
 (async () => {
   const ids = process.argv.slice(2).filter((x) => /^\d{6,20}$/.test(x));
   if (!ids.length) { console.log("Pasá uno o más números de venta o de paquete"); process.exit(1); }
-  const account = await prisma.mlAccount.findUnique({ where: { id: 1 } });
-  if (!account?.accessToken) { console.log("Mercado Libre no está conectado"); process.exit(1); }
-  if (!account.tokenExpiresAt || account.tokenExpiresAt.getTime() < Date.now() + 2 * 60 * 1000) {
-    console.log("El acceso a Mercado Libre se está renovando: probá de nuevo en 5 minutos");
-    process.exit(1);
+  if (mlConfig().tokenSource === "publicador") {
+    const t = await getAccessToken();
+    if (!t.ok) { console.log(`Sin acceso a Mercado Libre: ${t.message}`); process.exit(1); }
+    token = t.token;
+  } else {
+    const account = await prisma.mlAccount.findUnique({ where: { id: 1 } });
+    if (!account?.accessToken) { console.log("Mercado Libre no está conectado"); process.exit(1); }
+    if (!account.tokenExpiresAt || account.tokenExpiresAt.getTime() < Date.now() + 2 * 60 * 1000) {
+      console.log("El acceso a Mercado Libre se está renovando: probá de nuevo en 5 minutos");
+      process.exit(1);
+    }
+    token = open("ml.access_token", account.accessToken);
   }
-  token = open("ml.access_token", account.accessToken);
   const seen = new Set();
   for (const id of ids) {
     const r = await get(`${ML}/orders/${id}`);
