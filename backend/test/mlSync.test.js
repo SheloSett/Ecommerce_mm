@@ -46,7 +46,7 @@ function ctx() {
 
 async function setup({ web = 10, mlQty = 10, sold = 5, mode = "ACTIVO", items = [ITEM], active = true, unlimited = false, depotBuffer = null } = {}) {
   clock = { t: T0, now() { return new Date(this.t); }, advance(secs) { this.t += secs * 1000; } };
-  db = { mlAccount: [], mlPool: [], mlListing: [], mlCycle: [], product: [], productVariant: [], movements: [] };
+  db = { mlAccount: [], mlPool: [], mlListing: [], mlCycle: [], product: [], productVariant: [], movements: [], siteConfig: [] };
   alerts.length = 0;
   ml = new FakeMl();
   ml.addUp(UP, mlQty);
@@ -614,18 +614,6 @@ describe("revisión: resolver y desactivar no pierden ventas", () => {
 });
 
 describe("revisión: otros", () => {
-  test("una publicación con variaciones del modelo viejo no se puede activar ni se le escribe", async () => {
-    await setup({ active: false });
-    db.mlListing[0].variationId = "111";
-    const r = await mlPools.activatePool(1, { choice: "web" }, "Dueño", ctx());
-    assert.equal(r.ok, false);
-    assert.match(r.error, /variaciones del modelo viejo/);
-    const api = require("../src/services/ml/mlApi");
-    const put = await api.putItemQuantity("t", ITEM, "111", 5, { fetchImpl: ml.fetch });
-    assert.equal(put.ok, false);
-    assert.equal(ml.puts.length, 0);
-  });
-
   test("producto que se vende muy seguido: igual se escribe pasado el tiempo máximo", async () => {
     await setup({ web: 100, mlQty: 100, sold: 0 });
     await webSale(1);                                   // página 99: hay que escribir
@@ -639,6 +627,108 @@ describe("revisión: otros", () => {
     await settle(16);                                   // después se calma
     assert.equal(webQty(), 100 - 1 - mlSales);
     assert.equal(ml.qty(UP), 100 - 1 - mlSales);
+  });
+});
+
+// Variaciones del modelo viejo (11/12/2026): los colores adentro de una publicación. Cada color es su pozo
+// (IV:publicación:variación). Para escribir uno, Mercado Libre pide la lista de TODOS y borra el que no va.
+describe("colores adentro de la publicación (variaciones del modelo viejo)", () => {
+  const VITEM = "MLA2000001";
+  const VKEY = `${VITEM}:111`;
+  async function setupVar({ web = 5, active = true } = {}) {
+    await setup({ web, mlQty: 5, active });
+    ml.addItem(VITEM, { sold: 7, variations: [
+      { id: 111, available_quantity: 5, sold_quantity: 3 },
+      { id: 222, available_quantity: 8, sold_quantity: 4 },
+    ] });
+    Object.assign(db.mlPool[0], { key: `IV:${VITEM}:111`, userProductId: null, agreed: 5, agreedSold: { [VKEY]: 3 }, lastRead: { qty: 5, sold: { [VKEY]: 3 } } });
+    Object.assign(db.mlListing[0], { itemId: VITEM, variationId: "111", userProductId: null });
+  }
+  const color = (id) => ml.variation(VITEM, id);
+  const stopped = () => db.siteConfig.find((r) => r.key === "mlVariationWritesStopped");
+
+  test("se activa, y una venta en la página escribe solo ese color mandando todos", async () => {
+    await setupVar({ active: false });
+    const r = await mlPools.activatePool(1, { choice: "web" }, "Dueño", ctx());
+    assert.equal(r.ok, true, r.error);
+    await settle(2);
+    await webSale(1);                                   // página 4
+    await settle();
+    assert.equal(webQty(), 4);
+    assert.equal(color(111).available_quantity, 4);
+    assert.equal(color(222).available_quantity, 8, "el otro color no se tocó");
+    assert.equal(ml.puts.length, 1);
+    assert.deepEqual(ml.puts[0].sentIds.sort(), ["111", "222"], "se mandaron todos los colores");
+    assert.equal(stopped(), undefined);
+    assert.equal(alerts.length, 0);
+    assert.equal(pool().writeTarget, null, "la escritura quedó cerrada");
+  });
+
+  test("una venta de ese color en Mercado Libre baja la página; la de otro color no", async () => {
+    await setupVar();
+    ml.sellVariation(VITEM, 222, 2);
+    await sync();
+    assert.equal(webQty(), 5);
+    ml.sellVariation(VITEM, 111, 1);
+    await sync();
+    assert.equal(webQty(), 4);
+    assert.deepEqual(reasons(), ["VENTA_ML:-1"]);
+    assert.equal(ml.puts.length, 0);
+  });
+
+  test("si Mercado Libre pierde un color al escribir: se frenan todas, se avisa y no se puede activar otra", async () => {
+    await setupVar();
+    ml.dropVariationOnPut = 222;
+    await webSale(1);
+    await settle();
+    assert.equal(color(222), null, "Mercado Libre perdió el color 222");
+    assert.ok(stopped(), "quedó frenado");
+    assert.match(JSON.parse(stopped().value).reason, /222/);
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0].message, /MLA2000001.*222/);
+    assert.equal(ml.puts.length, 1);
+
+    await webSale(1);                                   // otra venta en la página: ya no se escribe
+    await settle();
+    assert.equal(ml.puts.length, 1);
+    assert.match(pool().lastError, /^Frenado: /);
+    assert.equal(color(111).available_quantity, 4);
+
+    assert.equal((await mlPools.deactivatePool(1)).ok, true);
+    const r = await mlPools.activatePool(1, { choice: "web" }, "Dueño", ctx());
+    assert.equal(r.ok, false);
+    assert.match(r.error, /frenadas/);
+  });
+
+  test("escritura directa: color que ya no está no se escribe, y sin poder releer no se da por buena", async () => {
+    await setupVar();
+    const api = require("../src/services/ml/mlApi");
+    const { access } = ml.issueTokens();
+    const gone = await api.putItemQuantity(access, VITEM, "999", 2, { fetchImpl: ml.fetch });
+    assert.equal(gone.ok, false);
+    assert.match(gone.message, /999/);
+    assert.equal(ml.puts.length, 0);
+
+    ml.afterPut(() => ml.failReads(500, 2));
+    const blind = await api.putItemQuantity(access, VITEM, "111", 2, { fetchImpl: ml.fetch });
+    assert.equal(blind.ok, false);
+    assert.equal(blind.kind, "transient");
+    assert.equal(color(111).available_quantity, 2, "Mercado Libre sí lo guardó");
+
+    const ok = await api.putItemQuantity(access, VITEM, "111", 3, { fetchImpl: ml.fetch });
+    assert.deepEqual([ok.ok, ok.stored, ok.lost], [true, 3, []]);
+  });
+
+  test("si al escribir un color Mercado Libre no contesta, se avisa para revisarlo", async () => {
+    await setupVar();
+    ml.failNextPut("timeout-after");
+    await webSale(1);
+    await settle();
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0].message, /todos sus colores/);
+    assert.equal(stopped(), undefined, "no se frena por una respuesta que no llegó");
+    assert.equal(color(111).available_quantity, 4);
+    assert.equal(webQty(), 4);
   });
 });
 

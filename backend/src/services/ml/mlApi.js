@@ -175,17 +175,54 @@ function searchItemIds(token, userId, { status, offset = 0, scrollId = null } = 
 // copia el número a todas las publicaciones del mismo user_product_id. Devuelve además lo que dice la
 // respuesta (stored), para compararlo con lo que se mandó.
 //
-// Las variaciones del modelo viejo NO se escriben: según la documentación de Mercado Libre, un PUT con
-// "variations" borra de la publicación las variaciones que no van en la lista (y con ellas su historial
-// de ventas). Hasta probarlo con una publicación de prueba, se rechaza acá.
+// Las variaciones del modelo viejo van por putVariationQuantity (abajo).
 async function putItemQuantity(token, itemId, variationId, quantity, opts = {}) {
   if (!isId("item", itemId)) return bad("Publicación inválida");
-  if (variationId) return bad("Las publicaciones con variaciones del modelo viejo no se escriben");
+  // Antes: if (variationId) return bad("Las publicaciones con variaciones del modelo viejo no se escriben")
+  if (variationId) return putVariationQuantity(token, itemId, variationId, quantity, opts);
   if (!Number.isInteger(quantity) || quantity < 0 || quantity > 99999) return bad("Cantidad inválida");
   const r = await call({ method: "PUT", path: `/items/${itemId}`, token, json: { available_quantity: quantity }, ...opts });
   if (!r.ok) return r;
   const stored = Number.isInteger(r.data?.available_quantity) ? r.data.available_quantity : null;
   return { ...r, stored };
+}
+
+// El stock de UNA variación de una publicación del modelo viejo (los colores adentro de la publicación).
+// 11/12/2026, pedido del dueño ("y qué hago" con las publicaciones viejas que no se podían activar).
+//
+// Mercado Libre no tiene un llamado para una sola variación: se manda PUT /items/{id} con la lista
+// "variations", y según su documentación la variación que NO va en la lista se BORRA de la publicación
+// (con sus ventas). Por eso: se lee la publicación justo antes, se mandan TODAS sus variaciones (las demás
+// solo con su id, que las deja como están) y después se vuelve a leer para controlar que sigan todas.
+// lost: las que ya no están después de escribir (el que llama frena todo y avisa: ver mlSync).
+// stored: lo que quedó en la variación según la relectura (null si no se pudo saber).
+async function putVariationQuantity(token, itemId, variationId, quantity, opts = {}) {
+  const vid = String(variationId);
+  if (!isId("item", itemId) || !isId("variation", vid)) return bad("Publicación inválida");
+  if (!Number.isInteger(quantity) || quantity < 0 || quantity > 99999) return bad("Cantidad inválida");
+  const before = await getItem(token, itemId, opts);
+  if (!before.ok) return before;
+  const vars = Array.isArray(before.data?.variations) ? before.data.variations : [];
+  const ids = vars.map((v) => String(v?.id ?? ""));
+  if (!vars.length || ids.some((id) => !isId("variation", id))) {
+    return { ok: false, kind: "bad_response", status: 0, message: `La publicación ${itemId} no trae bien sus variaciones: no se escribe` };
+  }
+  if (!ids.includes(vid)) return bad(`La variación ${vid} ya no está en la publicación ${itemId}`);
+  const json = { variations: vars.map((v) => (String(v.id) === vid ? { id: v.id, available_quantity: quantity } : { id: v.id })) };
+  const r = await call({ method: "PUT", path: `/items/${itemId}`, token, json, ...opts });
+  if (!r.ok) return r;
+  // Control (dos intentos: la primera lectura puede fallar justo después de escribir)
+  let after = await getItem(token, itemId, opts);
+  if (!after.ok) after = await getItem(token, itemId, opts);
+  if (!after.ok) {
+    return { ok: false, kind: "transient", status: 0, message: `Se mandó el stock a ${itemId} pero no se pudo volver a leer para controlar sus variaciones` };
+  }
+  const now = Array.isArray(after.data?.variations) ? after.data.variations : [];
+  const nowIds = new Set(now.map((v) => String(v?.id ?? "")));
+  const lost = ids.filter((id) => !nowIds.has(id));
+  const mine = now.find((v) => String(v?.id) === vid);
+  const stored = Number.isInteger(mine?.available_quantity) ? mine.available_quantity : null;
+  return { ok: true, status: r.status, data: r.data, stored, lost };
 }
 
 // ─── Publicar (ver mlPublish.js) ────────────────────────────────────────────
@@ -413,7 +450,7 @@ function authorizationUrl({ appId, redirectUri, state, codeChallenge }) {
 
 module.exports = {
   API_BASE, AUTH_URL, PATTERNS, isId, classify, reasonOf,
-  call, getMe, getItem, searchItemIds, putItemQuantity, oauthToken, authorizationUrl,
+  call, getMe, getItem, searchItemIds, putItemQuantity, putVariationQuantity, oauthToken, authorizationUrl,
   domainDiscovery, getCategory, getCategoryAttributes, listingPrices, searchBySku, validateItem, createItem, setDescription, getDescription, getTrends,
   searchOrders, getOrder, getBillingInfo, getBillingInfoById, getShipment, getShipmentCosts, getShipmentLabel, getShipmentLabels,
   searchQuestions, getQuestion, itemAnsweredQuestions, answerQuestion, unreadMessages, getConversation, sendMessage, getPack,

@@ -8,7 +8,8 @@
 //
 // Escribir: alcanza con una publicación del pozo (Mercado Libre copia el número a las demás).
 //
-// Las publicaciones que traen "variations" (el modelo viejo) se leen por variación.
+// Las publicaciones que traen "variations" (el modelo viejo) se leen por variación, y desde el 11/12/2026
+// también se escriben por variación (mlApi.putVariationQuantity: manda todas y controla que sigan todas).
 const api = require("./mlApi");
 
 const COUNTED = new Set(["active", "paused"]);
@@ -91,18 +92,22 @@ async function readPool({ token, pool, members, expectedUserId, fetchImpl, sleep
 
   const sold = {};
   for (const c of counted) if (Number.isInteger(c.sold) && c.sold >= 0) sold[memberKey(c.member)] = c.sold;
-  const target = (counted.find((c) => c.status === "active") || counted[0]).member;
+  // Si el pozo tiene una publicación común además de la variación, se escribe por la común (más simple).
+  // Antes: (counted.find((c) => c.status === "active") || counted[0]).member
+  const target = (counted.find((c) => c.status === "active" && !c.member.variationId)
+    || counted.find((c) => c.status === "active") || counted[0]).member;
   return { ok: true, qty: counted[0].qty, sold, target, statuses };
 }
 
 /**
  * Escribe el stock del pozo en una de sus publicaciones.
- * @returns {Promise<{ok:true, stored:number|null}|{ok:false,kind:string,message:string}>}
+ * lost: variaciones de la publicación que ya no están después de escribir (solo en las del modelo viejo).
+ * @returns {Promise<{ok:true, stored:number|null, lost:string[]}|{ok:false,kind:string,message:string}>}
  */
 async function writePool({ token, target, quantity, fetchImpl }) {
   const r = await api.putItemQuantity(token, target.itemId, target.variationId || null, quantity, { fetchImpl });
   if (!r.ok) return r;
-  return { ok: true, stored: r.stored };
+  return { ok: true, stored: r.stored, lost: Array.isArray(r.lost) ? r.lost : [] };
 }
 
 module.exports = { readPool, writePool, memberKey, COUNTED };

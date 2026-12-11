@@ -9,6 +9,7 @@ const { makeCtx, readOne, webStock, withLock, per, mlTarget } = require("./mlSyn
 const { linkableUnits, suggestionsFor } = require("./mlListings");
 const { DbNull } = require("./mlJson");
 const { DEFAULT_DEPOT_BUFFER } = require("../../utils/depotStock");
+const { variationWritesStopped } = require("./mlVariationGuard");
 
 const toId = (v) => {
   const n = typeof v === "number" ? v : parseInt(v, 10);
@@ -220,8 +221,12 @@ async function activatePoolLocked(id, { choice, number, onlyIfMatch = false, cou
   // Mercado Libre pasó la publicación a otro grupo y "Traer publicaciones" la movió a un pozo nuevo:
   // este quedó vacío. Antes la ventana fallaba con "El pozo no tiene publicaciones" sin decir qué hacer.
   if (!members.length) return fail(EMPTY_POOL);
+  // Variaciones del modelo viejo (los colores adentro de la publicación): desde el 11/12/2026 se pueden
+  // activar, salvo que estén frenadas porque una escritura perdió un color (mlVariationGuard).
+  // Antes: fail("Esta publicación tiene variaciones del modelo viejo de Mercado Libre: todavía no se puede compartir su stock. ...")
   if (members.some((m) => m.variationId)) {
-    return fail("Esta publicación tiene variaciones del modelo viejo de Mercado Libre: todavía no se puede compartir su stock. Se puede pasar al modelo nuevo desde Mercado Libre.");
+    const stopped = await variationWritesStopped();
+    if (stopped) return fail(`Las publicaciones con colores adentro están frenadas: ${stopped.reason}`, 409);
   }
   if (!["web", "ml", "number"].includes(choice)) return fail("Elegí qué número queda");
   const typed = choice === "number" ? parseInt(number, 10) : null;

@@ -73,7 +73,7 @@ describe("activar las que coinciden", () => {
     assert.deepEqual(r.differ.map((m) => [m.poolId, m.web, m.ml]), [[2, 7, 4]]);
     const reasons = Object.fromEntries(r.skipped.map((s) => [s.poolId, s.reason]));
     assert.match(reasons[5], /Surtido/);
-    assert.match(reasons[6], /formato viejo/);
+    assert.match(reasons[6], /colores adentro/);
     assert.match(reasons[7], /ilimitado/);
     assert.match(reasons[8], /problema/);
     assert.match(reasons[9], /Todavía no se leyó/);

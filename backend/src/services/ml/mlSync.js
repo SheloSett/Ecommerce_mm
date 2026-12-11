@@ -20,6 +20,7 @@
 const prisma = require("../../lib/prisma");
 const stock = require("../stock.service");
 const { reportError } = require("../errorAlerts.service");
+const { variationWritesStopped, stopVariationWrites } = require("./mlVariationGuard");
 const rules = require("./mlRules");
 const adapter = require("./mlAdapter");
 const { getAccessToken, ACCOUNT_ID } = require("./mlAuth");
@@ -387,12 +388,15 @@ async function writeIfNeeded(unit, plan, account, tokenBox, ctx) {
     return { result: "waiting" };
   }
 
-  // Las variaciones del modelo viejo de Mercado Libre no se escriben: un PUT con la lista de variaciones
-  // borra las que no van en la lista, y la documentación no es clara. Se habilitan recién probándolo con
-  // una publicación de prueba (mlPools.activatePool tampoco deja activarlas).
+  // Variaciones del modelo viejo (11/12/2026): se escriben mandando todas las de la publicación y
+  // controlando después que sigan todas (mlApi.putVariationQuantity). Si alguna vez se perdió una, quedan
+  // todas frenadas hasta revisarlo (mlVariationGuard). Antes no se escribían nunca.
   if (fresh.target.variationId) {
-    await prisma.mlPool.update({ where: { id: pool.id }, data: { lastError: "Publicación con variaciones del modelo viejo: no se le escribe el stock" } });
-    return { result: "skip" };
+    const stopped = await variationWritesStopped();
+    if (stopped) {
+      await prisma.mlPool.update({ where: { id: pool.id }, data: { lastError: clip(`Frenado: ${stopped.reason}`) } });
+      return { result: "skip" };
+    }
   }
 
   // El número de la página justo ahora (pudo cambiar desde la transacción).
@@ -415,6 +419,17 @@ async function writeIfNeeded(unit, plan, account, tokenBox, ctx) {
   const after = ctx.now();
   const settleAt = new Date(after.getTime() + ctx.opts.settleMs + 1000);
 
+  if (w.ok && w.lost?.length) {
+    // Mercado Libre borró variaciones de la publicación: se frena todo lo que tiene variaciones y se avisa.
+    // Este pozo cierra sus cuentas como siempre (su escritura se hizo); los colores perdidos quedan sin
+    // publicación en su pozo y lo dicen solos en la próxima lectura.
+    const reason = `Al escribir el stock de ${fresh.target.itemId} (variación ${fresh.target.variationId}) la publicación quedó sin ${w.lost.length === 1 ? "la variación" : "las variaciones"} ${w.lost.join(", ")}. Se frenaron todas las publicaciones con variaciones: revisala en Mercado Libre.`;
+    await stopVariationWrites(reason, ctx.now());
+    await prisma.mlPool.update({ where: { id: pool.id }, data: { writeOutcome: "APLICADA", agreed: W, nextAttemptAt: settleAt, lastError: clip(reason) } });
+    await log(prisma, pool.id, "ESCRIBE", { readQty: snap.qty, writeQty: W, storedQty: w.stored, result: "variaciones perdidas", detail: reason });
+    reportError("mercadolibre", reason);
+    return { stop: "variations_lost" };
+  }
   if (w.ok) {
     if (w.stored === null || w.stored === W) {
       await prisma.mlPool.update({ where: { id: pool.id }, data: { writeOutcome: "APLICADA", agreed: W, nextAttemptAt: settleAt } });
@@ -437,6 +452,8 @@ async function writeIfNeeded(unit, plan, account, tokenBox, ctx) {
     const attempts = (pool.attempts || 0) + 1;
     await prisma.mlPool.update({ where: { id: pool.id }, data: { attempts, lastError: clip(w.message), nextAttemptAt: settleAt } });
     await log(prisma, pool.id, "ESCRIBE", { readQty: snap.qty, writeQty: W, result: "sin respuesta", detail: w.message });
+    // Con colores adentro no se pudo controlar que sigan todos: se avisa para mirarlo en Mercado Libre.
+    if (fresh.target.variationId) reportError("mercadolibre", `${w.message} (publicación ${fresh.target.itemId}, variación ${fresh.target.variationId}): revisá en Mercado Libre que tenga todos sus colores`);
     return { result: "written" };
   }
 

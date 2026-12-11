@@ -40,7 +40,8 @@ async function plan() {
     if (p.assorted) { skip("Surtido: se activa con su propio botón"); continue; }
     if (p.status !== "OK") { skip("Tiene un problema: resolvelo primero desde la lista"); continue; }
     if (!ls.length) { skip("Mercado Libre la pasó a otro grupo: hay que volver a vincularla"); continue; }
-    if (ls.some((l) => l.variationId)) { skip("Variaciones del formato viejo de Mercado Libre: todavía no se puede"); continue; }
+    // Las de colores adentro (modelo viejo) se activan de a una mientras se prueban (11/12/2026)
+    if (ls.some((l) => l.variationId)) { skip("Tiene los colores adentro (modelo viejo de Mercado Libre): se activa con su botón"); continue; }
     const web = await webStock({ productId: p.productId, variantId: p.variantId ?? null });
     if (web.missing) { skip(web.reason || "El producto de la web ya no existe"); continue; }
     if (web.unlimited) { skip("Stock ilimitado en la web: cargale lo que hay en el depósito (se consigue del proveedor) o sacale el ilimitado"); continue; }

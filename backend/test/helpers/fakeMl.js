@@ -14,6 +14,11 @@
 //   ml.storeOnPut(n)        la próxima escritura guarda n en vez de lo pedido (tope de la publicación)
 //   ml.staleReads(itemId,k) las próximas k lecturas de esa publicación devuelven lo de antes del último cambio
 //   ml.failReads(kind, k)   las próximas k lecturas fallan (429, 500, "timeout")
+//
+// Variaciones del modelo viejo (11/12/2026): addItem(id, { variations: [{ id, available_quantity, sold_quantity }] }).
+// Un PUT con "variations" hace lo que dice Mercado Libre: cambia las que van en la lista y BORRA las que no.
+//   ml.sellVariation(itemId, variationId, n)   una venta de ese color
+//   ml.dropVariationOnPut = id                 la próxima escritura con variaciones pierde esa variación igual
 
 function timeoutError() {
   const e = new Error("The operation was aborted due to timeout");
@@ -83,6 +88,17 @@ class FakeMl {
     for (const [id, item] of this.items) if (item.user_product_id === upId) this.snapshot(id);
     this.ups.get(upId).qty = n;
   }
+  sellVariation(itemId, variationId, n = 1) {
+    const item = this.items.get(itemId);
+    const v = item.variations.find((x) => String(x.id) === String(variationId));
+    this.snapshot(itemId);
+    v.available_quantity -= n;
+    v.sold_quantity = (v.sold_quantity || 0) + n;
+    item.sold_quantity += n;
+  }
+  variation(itemId, variationId) {
+    return (this.items.get(itemId)?.variations || []).find((x) => String(x.id) === String(variationId)) || null;
+  }
   snapshot(itemId) {
     const s = this.stale.get(itemId);
     if (s && s.left > 0 && !s.snapshot) s.snapshot = this.itemJson(itemId);
@@ -108,7 +124,11 @@ class FakeMl {
       secure_thumbnail: `https://http2.mlstatic.com/D_${item.id}.jpg`,
       seller_custom_field: item.sku,
     };
-    if (item.variations) json.variations = item.variations.map((v) => ({ ...v }));
+    if (item.variations) {
+      json.variations = item.variations.map((v) => ({ ...v }));
+      // sin user product, el stock de la publicación es la suma de sus variaciones (como en Mercado Libre)
+      if (!item.user_product_id) json.available_quantity = item.variations.reduce((n, v) => n + (v.available_quantity || 0), 0);
+    }
     // Opcionales (01/12/2026, "Crear en la web" desde Mercado Libre)
     for (const k of ["price", "currency_id", "pictures", "condition"]) if (item[k] !== undefined) json[k] = item[k];
     return json;
@@ -433,6 +453,25 @@ class FakeMl {
     if (failure === "timeout-before") throw timeoutError();
 
     for (const fn of this.hooks.onPut.splice(0)) fn();
+    if (Array.isArray(payload.variations)) {
+      // Modelo viejo: la variación que no va en la lista se BORRA (así lo dice Mercado Libre).
+      this.snapshot(itemId);
+      const sent = new Map(payload.variations.map((v) => [String(v.id), v]));
+      const drop = this.dropVariationOnPut != null ? String(this.dropVariationOnPut) : null;
+      this.dropVariationOnPut = null;
+      item.variations = (item.variations || []).filter((v) => sent.has(String(v.id)) && String(v.id) !== drop);
+      for (const v of item.variations) {
+        const asked = sent.get(String(v.id)).available_quantity;
+        if (asked === undefined) continue;
+        const stored = this.putStore ?? asked;
+        this.putStore = null;
+        v.available_quantity = stored;
+        this.puts.push({ itemId, variationId: String(v.id), wanted: asked, stored, sentIds: [...sent.keys()] });
+      }
+      for (const fn of this.hooks.afterPut.splice(0)) fn();
+      if (failure === "timeout-after") throw timeoutError();
+      return response(200, this.itemJson(itemId));
+    }
     const wanted = payload.available_quantity;
     const sku = payload.attributes?.find((a) => a.id === "SELLER_SKU")?.value_name;
     if (sku) item.sku = sku;
