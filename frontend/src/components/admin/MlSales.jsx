@@ -222,6 +222,7 @@ export function MlSaleModal({ orderId, onClose, onChanged }) {
 
   const st = sale ? saleStatus(sale.status) : null;
   const money = sale ? saleMoney(sale) : null;
+  const mv = sale?.moneyView || {}; // el detalle de lo que queda (impuestos, envío Flex), lo arma el backend
   const ship = sale?.shipping;
   const bill = sale?.billing;
   return (
@@ -299,9 +300,32 @@ export function MlSaleModal({ orderId, onClose, onChanged }) {
                   <Row label="Pagó el comprador">{formatPrice(sale.paid || sale.total)}</Row>
                   <Row label="Productos">{formatPrice(sale.total)}</Row>
                   <Row label="Comisión de Mercado Libre">− {formatPrice(sale.saleFee)}</Row>
-                  <Row label="Envío a tu cargo">{sale.shippingCost == null ? "calculando…" : `− ${formatPrice(sale.shippingCost)}`}</Row>
+                  {/* El envío (11/12/2026): en Flex entra plata (lo que pagó el comprador o la bonificación de Mercado Libre).
+                      En un paquete el envío es uno para varias ventas y va en una sola (moneyView.shipHere). */}
+                  {sale.shippingId && mv.shipHere === false ? (
+                    <Row label="Envío">va en la venta …{String(mv.shipLead).slice(-6)} del mismo paquete</Row>
+                  ) : (
+                    <>
+                      {mv.buyerPaid > 0 && <Row label="Envío Flex que pagó el comprador">+ {formatPrice(mv.buyerPaid)}</Row>}
+                      {mv.bonus > 0 && <Row label="Bonificación por envío (Flex)">+ {formatPrice(mv.bonus)}</Row>}
+                      {mv.flexCharge > 0 && <Row label="Cargo de Flex">− {formatPrice(mv.flexCharge)}</Row>}
+                      <Row label="Envío a tu cargo">{sale.shippingCost == null ? "calculando…" : `− ${formatPrice(sale.shippingCost)}`}</Row>
+                    </>
+                  )}
+                  {sale.status !== "cancelled" && (
+                    <Row label="Impuestos y retenciones">{sale.taxes == null ? (mv.taxesError ? "no se pudieron leer" : "calculando…") : `− ${formatPrice(Math.round((sale.taxes + (mv.shipHere !== false ? mv.bonusTax || 0 : 0)) * 100) / 100)}`}</Row>
+                  )}
+                  {sale.taxes != null && (mv.taxLines?.length > 0 || (mv.shipHere !== false && mv.bonusTax > 0)) && (
+                    <div className="pl-3 space-y-0.5">
+                      {mv.taxLines.map((l) => <div key={l.label} className="flex justify-between gap-4 text-[11px] text-slate-500"><span>{l.label}</span><span>− {formatPrice(l.amount)}</span></div>)}
+                      {mv.shipHere !== false && mv.bonusTax > 0 && <div className="flex justify-between gap-4 text-[11px] text-slate-500"><span>Créditos y débitos por la bonificación de envío</span><span>− {formatPrice(mv.bonusTax)}</span></div>}
+                    </div>
+                  )}
+                  {mv.taxesError && sale.taxes == null && <p className="text-[11px] text-amber-700">No se pudieron leer los impuestos en Mercado Pago ({mv.taxesError}). Se vuelve a probar solo cada 15 minutos.</p>}
                   <div className="border-t border-slate-200 pt-1"><Row label="Te deja Mercado Libre" strong>{money.net == null ? "calculando…" : formatPrice(money.net)}</Row></div>
-                  <p className="text-[11px] text-slate-400">Es el precio de los productos menos la comisión y el envío a tu cargo. Todavía NO resta las retenciones de impuestos de Mercado Libre ni el costo del producto (el costo va abajo).</p>
+                  <p className="text-[11px] text-slate-400">
+                    Es lo mismo que el «Total» del detalle de cobro de Mercado Libre{mv.together > 1 ? ` (en un paquete, Mercado Libre muestra el total de las ${mv.together} ventas juntas)` : ""}. Todavía no resta el costo del producto (va abajo).
+                  </p>
                   {money.cost != null && <Row label="Costo (guardado en la venta)">− {formatPrice(money.cost)}</Row>}
                   {money.profit != null && <Row label="Ganancia estimada" strong><span className={money.profit < 0 ? "text-red-600" : "text-emerald-700"}>{formatPrice(money.profit)}</span></Row>}
                   {money.missing && sale.status !== "cancelled" && <p className="text-[11px] text-amber-700">{money.missing}</p>}

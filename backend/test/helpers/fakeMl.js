@@ -138,6 +138,7 @@ class FakeMl {
   async fetch(url, init = {}) {
     const u = new URL(url);
     if (u.hostname === "res.cloudinary.com" && !init.headers?.Authorization) return new Response(new Blob(["foto"], { type: "image/jpeg" }));
+    if (u.origin === "https://api.mercadopago.com") return this.mercadopago(init.method || "GET", u, init.headers?.Authorization || "");
     if (u.origin !== "https://api.mercadolibre.com") throw new Error(`fetch a un host inesperado: ${u.origin}`);
     const method = init.method || "GET";
     const body = init.body;
@@ -440,6 +441,19 @@ class FakeMl {
       return response(201, { text: "", plain_text: JSON.parse(body).plain_text });
     }
     return null;
+  }
+
+  // Mercado Pago (11/12/2026): el pago de una venta, con sus impuestos (charges_details).
+  // ml.mpPayments: id -> pago; si no está, un pago aprobado sin impuestos. ml.mpFail: status o "timeout".
+  mercadopago(method, u, auth) {
+    this.calls.push({ method, path: `mp:${u.pathname}` });
+    if (!this.validAccess.has(auth.replace(/^Bearer /, ""))) return response(401, { message: "invalid_token", status: 401 });
+    const m = u.pathname.match(/^\/v1\/payments\/(\d+)$/);
+    if (method !== "GET" || !m) return response(404, { message: `ruta simulada desconocida ${method} ${u.pathname}` });
+    if (this.mpFail === "timeout") throw timeoutError();
+    if (this.mpFail) return response(this.mpFail, { message: `falla ${this.mpFail}` });
+    const p = this.mpPayments?.get(m[1]);
+    return response(200, p || { id: Number(m[1]), status: "approved", transaction_amount: 0, charges_details: [] });
   }
 
   async put(itemId, payload) {

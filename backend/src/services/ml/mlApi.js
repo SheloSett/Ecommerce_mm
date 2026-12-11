@@ -15,6 +15,8 @@
 // Los mensajes nunca incluyen el token.
 
 const API_BASE = "https://api.mercadolibre.com";
+// Mercado Pago (11/12/2026): el cobro de cada venta (impuestos y retenciones). El acceso de Mercado Libre sirve.
+const MP_BASE = "https://api.mercadopago.com";
 const AUTH_URL = "https://auth.mercadolibre.com.ar/authorization";
 const TIMEOUT_MS = 12000;
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -25,6 +27,7 @@ const PATTERNS = {
   variation:   /^\d{1,20}$/,
   user:        /^\d{3,15}$/,
   order:       /^\d{6,20}$/,
+  payment:     /^\d{1,20}$/,
   category:    /^MLA\d{1,12}$/,
 };
 function isId(kind, value) {
@@ -84,7 +87,7 @@ async function readCapped(res) {
  * Una llamada. path empieza con "/" y ya viene armado con identificadores validados.
  * @returns {Promise<{ok:true,status:number,data:any,headers:any}|{ok:false,kind:string,status:number,message:string,retryAfterMs?:number|null,data?:any}>}
  */
-async function call({ method = "GET", path, token, json, form, multipart, extraHeaders, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS }) {
+async function call({ method = "GET", path, token, json, form, multipart, extraHeaders, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS, mp = false }) {
   if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) {
     return { ok: false, kind: "rejected", status: 0, message: "Dirección inválida" };
   }
@@ -102,7 +105,7 @@ async function call({ method = "GET", path, token, json, form, multipart, extraH
 
   let res;
   try {
-    res = await fetchImpl(API_BASE + path, { method, headers, body, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+    res = await fetchImpl((mp ? MP_BASE : API_BASE) + path, { method, headers, body, redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
     return { ok: false, kind: "transient", status: 0, message: timedOut ? "Mercado Libre no respondió a tiempo" : "No se pudo conectar con Mercado Libre" };
@@ -299,6 +302,12 @@ function getOrder(token, orderId, opts = {}) {
   if (!isId("order", String(orderId))) return Promise.resolve(bad("Venta inválida"));
   return call({ path: `/orders/${orderId}`, token, ...opts });
 }
+// El pago de una venta en Mercado Pago: charges_details trae la comisión y los impuestos y retenciones que se
+// descuentan (créditos y débitos, IIBB), y transaction_details.net_received_amount lo que queda (11/12/2026).
+function getMpPayment(token, paymentId, opts = {}) {
+  if (!isId("payment", String(paymentId))) return Promise.resolve(bad("Pago inválido"));
+  return call({ path: `/v1/payments/${paymentId}`, token, mp: true, ...opts });
+}
 // Datos de facturación del comprador (documento, condición frente al IVA, domicilio).
 function getBillingInfo(token, orderId, opts = {}) {
   if (!isId("order", String(orderId))) return Promise.resolve(bad("Venta inválida"));
@@ -452,7 +461,7 @@ module.exports = {
   API_BASE, AUTH_URL, PATTERNS, isId, classify, reasonOf,
   call, getMe, getItem, searchItemIds, putItemQuantity, putVariationQuantity, oauthToken, authorizationUrl,
   domainDiscovery, getCategory, getCategoryAttributes, listingPrices, searchBySku, validateItem, createItem, setDescription, getDescription, getTrends,
-  searchOrders, getOrder, getBillingInfo, getBillingInfoById, getShipment, getShipmentCosts, getShipmentLabel, getShipmentLabels,
+  searchOrders, getOrder, getMpPayment, getBillingInfo, getBillingInfoById, getShipment, getShipmentCosts, getShipmentLabel, getShipmentLabels,
   searchQuestions, getQuestion, itemAnsweredQuestions, answerQuestion, unreadMessages, getConversation, sendMessage, getPack,
   searchClaims, getClaim, getClaimDetail, getClaimMessages, sendClaimMessage,
 };

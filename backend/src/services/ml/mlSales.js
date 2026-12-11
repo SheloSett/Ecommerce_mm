@@ -31,6 +31,8 @@ const SHIP_FINAL = new Set(["delivered", "cancelled", "not_delivered"]);
 const RECHECK_MS = 30 * 60 * 1000;
 const RECHECK_ON_OPEN_MS = 2 * 60 * 1000;
 const RECHECK_DAYS = 30;
+// Impuestos que no se pudieron traer de Mercado Pago (o ventas de antes del 11/12/2026): se reintentan cada 15 minutos.
+const TAXES_RETRY_MS = 15 * 60 * 1000;
 const moving = (row) => !!row.shippingId && row.status !== "cancelled" && !SHIP_FINAL.has(row.shipping?.status);
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -137,10 +139,120 @@ function billingFromInfo(raw) {
   return Object.values(out).some(Boolean) ? out : null;
 }
 
-/** Lo que queda de una venta, antes de las retenciones de impuestos (que Mercado Libre informa aparte). */
-function netOf(sale) {
+// ── Lo que descuenta Mercado Pago y lo que entra por el envío (11/12/2026) ──
+// El dueño comparó «te deja ML» con el «Detalle de cobro» de Mercado Libre: faltaban los impuestos y retenciones
+// (créditos y débitos, IIBB) y, en Flex, la plata que entra por el envío (lo que pagó el comprador, o la
+// «Bonificación por envío» de Mercado Libre, que además paga créditos y débitos). Con eso da igual que el Total
+// de Mercado Libre: probado con 3 ventas reales (13.579,64; 211,09 y un paquete de 3 ventas por 15.969,58).
+const DC_LABEL = "Impuesto a los créditos y débitos";
+const DC_RATE = 0.006; // ley 25.413: si el pago no deja calcularlo, para la bonificación por envío
+const cap = (s) => s.replace(/_/g, " ").replace(/(^|\s)(\p{L})/gu, (_, sp, c) => sp + c.toUpperCase());
+function taxLabel(c) {
+  const entity = String(c?.metadata?.mov_financial_entity || "");
+  const name = String(c?.name || "");
+  if (entity === "debitos_creditos" || name.includes("debitos_creditos")) return DC_LABEL;
+  if (name.includes("sirtac") || String(c?.metadata?.mov_detail || "").includes("sirtac")) return "Retención IIBB (SIRTAC)";
+  const m = `${entity} ${name}`.match(/iibb_([a-z_]+)/);
+  if (m) return `Retención IIBB ${cap(m[1])}`;
+  return str(name, 80) || "Impuesto";
+}
+
+/** Los impuestos y retenciones de un pago de Mercado Pago (charges_details de tipo "tax" a cargo del vendedor). */
+function taxesFromPayment(p) {
+  const lines = [];
+  let dc = 0;
+  for (const c of Array.isArray(p?.charges_details) ? p.charges_details : []) {
+    if (c?.type !== "tax" || (c.accounts?.from && c.accounts.from !== "collector")) continue;
+    const amount = round(num(c.amounts?.original) - num(c.amounts?.refunded));
+    if (!amount) continue;
+    const label = taxLabel(c);
+    lines.push({ label, amount });
+    if (label === DC_LABEL) dc += amount;
+  }
+  return { lines, dc: round(dc), base: num(p?.transaction_amount) };
+}
+
+/** Los de todos los pagos de una venta, sumados por renglón. dcRate: créditos y débitos sobre lo cobrado. */
+function mergeTaxes(parts) {
+  const by = new Map();
+  for (const p of parts) for (const l of p.lines) by.set(l.label, round((by.get(l.label) || 0) + l.amount));
+  const lines = [...by].map(([label, amount]) => ({ label, amount }));
+  const base = parts.reduce((s, p) => s + p.base, 0);
+  const dc = parts.reduce((s, p) => s + p.dc, 0);
+  return { total: round(lines.reduce((s, l) => s + l.amount, 0)), lines, // redondeado a 0,01 %: cada pago redondea sus centavos (66,23 sobre 11.038,16 es 0,6 %, no 0,60001 %)
+    dcRate: base > 0 && dc > 0 ? Math.round((dc / base) * 1e4) / 1e4 : null };
+}
+
+/**
+ * Envío Flex (logística self_service: lo lleva la tienda), de GET /shipments/:id/costs: lo que pagó el comprador
+ * por el envío va para la tienda, y si el envío le salió gratis al comprador, Mercado Libre lo bonifica
+ * (receiver.discounts[].promoted_amount). En los otros envíos no entra nada (lo que paga el comprador es de ML).
+ */
+function flexFromCosts(costs, logisticType) {
+  if (logisticType !== "self_service") return { buyerPaid: 0, bonus: 0, flexCharge: 0 };
+  const r = costs?.receiver || {};
+  return {
+    buyerPaid: round(num(r.cost)),
+    bonus: round((Array.isArray(r.discounts) ? r.discounts : []).reduce((s, d) => s + num(d?.promoted_amount), 0)),
+    flexCharge: round((Array.isArray(costs?.senders) ? costs.senders : []).reduce((s, x) => s + num(x?.charges?.charge_flex), 0)),
+  };
+}
+
+/** Lo del envío de una venta: lo que entra (Flex) menos lo que paga la tienda. */
+function shipMoney(sale) {
+  const ship = sale.money?.ship || {};
+  const bonus = num(ship.bonus);
+  const bonusTax = round(bonus * (sale.money?.taxes?.dcRate ?? DC_RATE));
+  const cost = num(sale.shippingCost);
+  return { buyerPaid: num(ship.buyerPaid), bonus, bonusTax, flexCharge: num(ship.flexCharge), cost,
+    total: round(num(ship.buyerPaid) + bonus - bonusTax - num(ship.flexCharge) - cost) };
+}
+
+/**
+ * Lo que queda de una venta, igual que el Total del detalle de cobro de Mercado Libre (sin el costo del producto).
+ * shipHere: en un paquete el envío es uno solo para varias ventas, y va en una sola (ver shipLeads).
+ * Antes (hasta el 11/12/2026): total − comisión − envío a cargo del vendedor, sin impuestos ni lo de Flex.
+ */
+function netOf(sale, { shipHere = true } = {}) {
   if (sale.status === "cancelled") return 0;
-  return round(num(sale.total) - num(sale.saleFee) - num(sale.shippingCost));
+  return round(num(sale.total) - num(sale.saleFee) - num(sale.taxes) + (shipHere ? shipMoney(sale).total : 0));
+}
+/** Todavía falta algo para saber lo que queda: el envío, lo de Flex o los impuestos. */
+function netPendingOf(sale) {
+  if (sale.status === "cancelled") return false;
+  return sale.shippingCost == null || (!!sale.shippingId && !sale.money?.ship) || sale.taxes == null;
+}
+
+// En un paquete, varias ventas comparten un envío: lo del envío va en UNA (la de número más bajo, sin cancelar).
+// Antes se contaba en cada venta del paquete.
+const cmpId = (a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+async function shipLeads(rows) {
+  const ids = [...new Set(rows.map((r) => r.shippingId).filter(Boolean))];
+  const out = new Map();
+  if (!ids.length) return out;
+  const all = await prisma.mlSale.findMany({ where: { shippingId: { in: ids } }, select: { orderId: true, shippingId: true, status: true } });
+  const by = new Map();
+  for (const r of all) by.set(r.shippingId, [...(by.get(r.shippingId) || []), r]);
+  for (const [sid, list] of by) {
+    const live = list.filter((r) => r.status !== "cancelled");
+    const lead = [...(live.length ? live : list)].sort((a, b) => cmpId(String(a.orderId), String(b.orderId)))[0];
+    out.set(sid, { lead: lead.orderId, together: list.length });
+  }
+  return out;
+}
+const isShipHere = (s, leads) => !s.shippingId || !leads.has(s.shippingId) || leads.get(s.shippingId).lead === s.orderId;
+
+/** Los impuestos de los pagos aprobados de la venta, de Mercado Pago. */
+async function paymentTaxes(token, sale, ctx) {
+  const ids = (Array.isArray(sale.payments) ? sale.payments : []).filter((p) => p?.status === "approved" && p.id).map((p) => String(p.id));
+  if (!ids.length) return { ok: false, error: "La venta no tiene un pago aprobado" };
+  const parts = [];
+  for (const id of ids) {
+    const r = await api.getMpPayment(token, id, { fetchImpl: ctx.fetchImpl });
+    if (!r.ok) return { ok: false, error: `Mercado Pago, pago ${id}: ${r.message}`.slice(0, 200), limited: r.kind === "rate_limit" ? r : null };
+    parts.push(taxesFromPayment(r.data));
+  }
+  return { ok: true, ...mergeTaxes(parts) };
 }
 
 // ── El costo de cada venta ──
@@ -193,16 +305,42 @@ async function details(token, sale, ctx, billingId = null) {
   const problems = [];
   let limited = null;
   const note = (r, what) => { problems.push(`${what}: ${r.message}`); if (r.kind === "rate_limit") limited = r; };
+  const money = { ...(sale.money && typeof sale.money === "object" ? sale.money : {}) };
   if (sale.shippingId) {
     const s = await api.getShipment(token, sale.shippingId, opts);
     if (s.ok) out.shipping = shippingFromShipment(s.data);
     else if (s.kind !== "not_found") note(s, "envío");
     const c = await api.getShipmentCosts(token, sale.shippingId, opts);
-    if (c.ok) out.shippingCost = sellerShippingCost(c.data);
-    else if (c.kind !== "not_found") note(c, "costo del envío");
+    if (c.ok) {
+      out.shippingCost = sellerShippingCost(c.data);
+      // Flex: lo que entra por el envío (hace falta saber la logística: si el envío no se pudo leer, queda para después)
+      const known = out.shipping || sale.shipping;
+      if (known) money.ship = flexFromCosts(c.data, known.logisticType);
+    } else if (c.kind !== "not_found") note(c, "costo del envío");
   } else {
     out.shippingCost = 0; // se entrega en mano: no hay envío que pagar
+    money.ship = { buyerPaid: 0, bonus: 0, flexCharge: 0 };
   }
+  // Impuestos y retenciones (Mercado Pago), si todavía no se saben. Van por su cuenta: si fallan no frenan lo demás,
+  // quedan sin saber (nunca 0) y se reintentan (TAXES_RETRY_MS).
+  if (sale.status === "paid" && sale.taxes == null) {
+    const t = await paymentTaxes(token, sale, ctx);
+    out.taxesAt = ctx.now();
+    if (t.ok) {
+      out.taxes = t.total;
+      money.taxes = { lines: t.lines, dcRate: t.dcRate };
+      money.taxesError = null;
+    } else if (sale.prevTaxes != null) {
+      // Ya se sabían (la venta cambió por otra cosa, por ejemplo el envío): se conservan
+      out.taxes = sale.prevTaxes;
+      if (t.limited) limited = t.limited;
+    } else {
+      out.taxes = null;
+      money.taxesError = t.error;
+      if (t.limited) limited = t.limited;
+    }
+  }
+  out.money = money;
   // Facturación: primero por su número (forma nueva); si no hay o falla, por la venta. Si Mercado Libre NO DEJA
   // verla con este acceso (403), no es una falla que se arregle reintentando: queda anotado y no se insiste.
   let b = billingId ? await api.getBillingInfoById(token, billingId, opts) : null;
@@ -215,6 +353,14 @@ async function details(token, sale, ctx, billingId = null) {
   else if (b.kind !== "not_found") note(b, "facturación");
   if (problems.length) { out.detailsAt = null; out.detailsError = problems.join(" | ").slice(0, 300); }
   return { data: out, limited };
+}
+
+// Guarda el detalle que se volvió a pedir de una venta que ya lo tenía: si el envío o la facturación fallaron, no se
+// pisa lo que ya se sabía de eso; los impuestos y lo de Flex (money) se guardan igual, que van por su cuenta.
+async function keepDetails(sale, d) {
+  const { taxes, taxesAt, money } = d.data;
+  const data = d.data.detailsAt ? d.data : { money, ...(taxesAt ? { taxes, taxesAt } : {}) };
+  await prisma.mlSale.update({ where: { orderId: sale.orderId }, data });
 }
 
 /** Trae las ventas nuevas o cambiadas. Devuelve { ok, saved } o { ok: false, error }. No lanza. */
@@ -251,7 +397,8 @@ async function sync(rawCtx = {}, { days = null } = {}) {
         saved++;
         // El envío y la facturación: si nunca se trajeron bien, o si la venta cambió desde entonces.
         const changed = !before || !before.detailsAt || (sale.lastUpdated && before.lastUpdated && sale.lastUpdated > before.lastUpdated) || before.status !== sale.status;
-        if (changed) pending.push(sale);
+        // Con lo que ya se sabía (envío, impuestos): si Mercado Pago falla esta vez, no se pierde
+        if (changed) pending.push({ ...sale, shipping: before?.shipping ?? null, money: before?.money ?? null, prevTaxes: before?.taxes ?? null });
         if (!before || before.status !== sale.status) for (const it of sale.items) if (it.itemId) sold.add(it.itemId);
         const bid = billingIdOf(o);
         if (bid) billingIds.set(sale.orderId, bid);
@@ -273,6 +420,8 @@ async function sync(rawCtx = {}, { days = null } = {}) {
     if (pending.length + stale.length > MAX_DETAILS) wanted = true; // quedó detalle por traer
     // Envíos en movimiento que hace más de media hora que no se miran (con lo que sobre del cupo de esta pasada)
     const room = MAX_DETAILS - Math.min(MAX_DETAILS, pending.length + stale.length);
+    let used = MAX_DETAILS - room;
+    let braked = false;
     if (room > 0) {
       const old = await prisma.mlSale.findMany({
         where: { shippingId: { not: null }, detailsAt: { lt: new Date(ctx.now().getTime() - RECHECK_MS) }, dateCreated: { gte: new Date(ctx.now().getTime() - RECHECK_DAYS * 86400000) } },
@@ -280,9 +429,24 @@ async function sync(rawCtx = {}, { days = null } = {}) {
       });
       for (const sale of old.filter(moving).slice(0, room)) {
         const d = await details(s.token, sale, ctx);
+        used++;
         // Si ahora falló, se conserva lo que ya se sabía (no se borra el envío por una falla pasajera)
-        if (d.data.detailsAt) await prisma.mlSale.update({ where: { orderId: sale.orderId }, data: d.data });
-        if (d.limited) { await brake(ctx, d.limited.retryAfterMs); break; }
+        await keepDetails(sale, d);
+        if (d.limited) { await brake(ctx, d.limited.retryAfterMs); braked = true; break; }
+        await ctx.sleep?.(150);
+      }
+    }
+    // Ventas pagadas sin los impuestos (las de antes del 11/12/2026, o Mercado Pago falló): de a poco, con lo que
+    // sobre del cupo de esta pasada.
+    if (used < MAX_DETAILS && !braked) {
+      const noTaxes = await prisma.mlSale.findMany({
+        where: { status: "paid", taxes: null, OR: [{ taxesAt: null }, { taxesAt: { lt: new Date(ctx.now().getTime() - TAXES_RETRY_MS) } }] },
+        orderBy: { dateCreated: "desc" }, take: MAX_DETAILS - used,
+      });
+      for (const sale of noTaxes) {
+        const d = await details(s.token, sale, ctx);
+        await keepDetails(sale, d);
+        if (d.limited) { await brake(ctx, d.limited.retryAfterMs); wanted = true; break; }
         await ctx.sleep?.(150);
       }
     }
@@ -380,8 +544,14 @@ async function attachProducts(sales) {
 }
 
 // assortedPending: una venta pagada con algún producto surtido al que todavía no se le descontó el stock.
-const withNet = (s) => ({
-  ...s, net: netOf(s), netPending: s.shippingCost == null && s.status !== "cancelled",
+// moneyView: el detalle de lo que queda, para el panel (ver MlSales.jsx). Antes: netPending = shippingCost == null.
+const withNet = (s, leads = new Map()) => ({
+  ...s, net: netOf(s, { shipHere: isShipHere(s, leads) }), netPending: netPendingOf(s),
+  moneyView: {
+    ...shipMoney(s), shipHere: isShipHere(s, leads), together: s.shippingId ? leads.get(s.shippingId)?.together || 1 : 1,
+    shipLead: isShipHere(s, leads) ? null : leads.get(s.shippingId).lead,
+    taxLines: Array.isArray(s.money?.taxes?.lines) ? s.money.taxes.lines : [], taxesError: s.money?.taxesError || null,
+  },
   assortedPending: s.status === "paid" && (Array.isArray(s.items) ? s.items : []).some((it) => it.product?.assorted && !Array.isArray(it.picked)
     && (!it.product.assortedSince || new Date(s.dateCreated) >= new Date(it.product.assortedSince))),
 });
@@ -503,7 +673,7 @@ async function list({ from, to, search, limit, page, status: saleStatus, sort } 
     prisma.mlSale.count({ where }),
   ]);
   return {
-    sales: (await attachProducts(rows)).map(withNet), total, sync: status(),
+    sales: await (async () => { const leads = await shipLeads(rows); return (await attachProducts(rows)).map((s) => withNet(s, leads)); })(), total, sync: status(),
     pagination: { page: pageNum, limit: take, total: matching, totalPages: Math.max(1, Math.ceil(matching / take)) },
   };
 }
@@ -520,14 +690,15 @@ async function get(orderId, { refresh = false, ctx: rawCtx = {} } = {}) {
         if (s.ok) {
           const d = await details(s.token, row, ctx);
           if (d.limited) await brake(ctx, d.limited.retryAfterMs);
-          if (d.data.detailsAt) row = await prisma.mlSale.update({ where: { orderId: row.orderId }, data: d.data });
+          await keepDetails(row, d);
+          row = await prisma.mlSale.findUnique({ where: { orderId: row.orderId } });
         }
       } catch (err) {
         console.error("[mercadolibre] no se pudo refrescar el envío de la venta:", err.message); // se muestra lo guardado
       }
     }
   }
-  return row ? withNet((await attachProducts([row]))[0]) : null;
+  return row ? withNet((await attachProducts([row]))[0], await shipLeads([row])) : null;
 }
 
 /**
@@ -540,14 +711,16 @@ async function summary({ from, to } = {}) {
   const where = { status: { not: "cancelled" } };
   if (from || to) where.dateCreated = { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) };
   const rows = await attachProducts(await prisma.mlSale.findMany({ where }));
+  const leads = await shipLeads(rows);
   const out = { counted: 0, revenue: 0, net: 0, cost: 0, profit: 0, skipped: 0, skippedNet: 0 };
   for (const s of rows) {
     if (s.status !== "paid") continue; // sin cobrar todavía
     const items = Array.isArray(s.items) ? s.items : [];
     // El costo guardado en la venta; si todavía no se guardó (se vinculó recién), el del producto hoy.
     const costOf = (it) => (it.cost != null ? it.cost : it.product && it.product.cost != null && (it.product.currency || "ARS") === "ARS" ? it.product.cost : null);
-    const ready = s.shippingCost != null && items.length > 0 && items.every((it) => costOf(it) != null);
-    const net = round(num(s.total) - num(s.saleFee) - num(s.shippingCost));
+    // Antes: ready = shippingCost != null && …; net = total − comisión − envío (sin impuestos ni Flex)
+    const ready = !netPendingOf(s) && items.length > 0 && items.every((it) => costOf(it) != null);
+    const net = netOf(s, { shipHere: isShipHere(s, leads) });
     if (!ready) { out.skipped++; out.skippedNet += net; continue; }
     const cost = items.reduce((a, it) => a + costOf(it) * it.quantity, 0);
     out.counted++; out.revenue += num(s.total); out.net += net; out.cost += cost; out.profit += net - cost;
@@ -640,4 +813,4 @@ function label(orderId, rawCtx = {}) {
   return labels([orderId], { format: "pdf" }, rawCtx);
 }
 
-module.exports = { saleFromOrder, shippingFromShipment, sellerShippingCost, billingFromInfo, netOf, sync, tick, noteOrder, list, get, label, labels, status, summary, freezeCosts, deductAssorted, undoAssorted };
+module.exports = { saleFromOrder, shippingFromShipment, sellerShippingCost, billingFromInfo, netOf, taxesFromPayment, mergeTaxes, flexFromCosts, sync, tick, noteOrder, list, get, label, labels, status, summary, freezeCosts, deductAssorted, undoAssorted };

@@ -407,3 +407,143 @@ describe("etiquetas de Mercado Libre", () => {
     assert.equal((await mlSales.labels([], { format: "zip" }, ctx())).status, 400);
   });
 });
+
+// «Lo que te deja» igual que el «Detalle de cobro» de Mercado Libre (11/12/2026): impuestos y retenciones de Mercado
+// Pago y lo que entra por el envío en Flex. Los números son los de 3 ventas reales del dueño.
+describe("lo que te deja: impuestos y envío Flex, igual que Mercado Libre", () => {
+  const tax = (entity, amount) => ({
+    name: entity === "sirtac" ? "tax_withholding_sirtac-buenos_aires" : `tax_withholding_collector-${entity}`, type: "tax",
+    amounts: { original: amount, refunded: 0 }, accounts: { from: "collector", to: "mp" },
+    metadata: { mov_detail: entity === "sirtac" ? "tax_withholding_sirtac" : "tax_withholding_collector", mov_financial_entity: entity === "sirtac" ? "buenos_aires" : entity },
+  });
+  const mpPay = (id, amount, { dc, tuc, sirtac, fee }) => [String(id), { id, status: "approved", transaction_amount: amount, charges_details: [
+    tax("debitos_creditos", dc), tax("iibb_tucuman", tuc), tax("sirtac", sirtac),
+    { name: "meli_percentage_fee", type: "fee", amounts: { original: fee, refunded: 0 }, accounts: { from: "collector", to: "ml" } },
+  ] }];
+  const sale = (id, { pack, ship, price, qty = 1, fee, pay }) => order({
+    id, pack_id: pack, total_amount: price * qty, paid_amount: price * qty, shipping: { id: ship },
+    order_items: [{ item: { id: "MLA1000" + String(id).slice(-6), title: `Producto ${id}` }, quantity: qty, unit_price: price, sale_fee: fee }],
+    payments: [{ id: pay, status: "approved", transaction_amount: price * qty, total_paid_amount: price * qty, shipping_cost: 0 }],
+  });
+  const shipment = (id, logistic) => [String(id), { id, status: "ready_to_ship", substatus: "ready_to_print", logistic_type: logistic, mode: "me2", receiver_address: { address_line: "Calle 1" } }];
+
+  beforeEach(() => {
+    reset();
+    ml.billing = new Map();
+    ml.orders = [
+      // Flex, el comprador pagó el envío: Total de Mercado Libre 13.579,64
+      sale(2000020144415152, { pack: 2000016589953321, ship: 48801359237, price: 5519.08, qty: 2, fee: 2185.46, pay: 194676499990 }),
+      // Mercado Envíos normal (lo que paga el comprador es de Mercado Libre): 211,09
+      sale(2000020142093172, { pack: 2000016587883087, ship: 48800268617, price: 1839.08, fee: 1615.06, pay: 194653185500 }),
+      // Paquete de 3 ventas con un solo envío Flex, gratis para el comprador (Mercado Libre lo bonifica): 15.969,58
+      sale(2000020139936844, { pack: 2000016585982553, ship: 48799204507, price: 7359.08, fee: 2470.66, pay: 194632958918 }),
+      sale(2000020139942320, { pack: 2000016585982553, ship: 48799204507, price: 5699.05, fee: 2147.81, pay: 194632715478 }),
+      sale(2000020139929384, { pack: 2000016585982553, ship: 48799204507, price: 2391.08, fee: 1700.62, pay: 194632405902 }),
+    ];
+    ml.shipments = new Map([shipment(48801359237, "self_service"), shipment(48800268617, "xd_drop_off"), shipment(48799204507, "self_service")]);
+    const sender = { cost: 0, charges: { charge_flex: 0 }, compensation: 0 };
+    ml.shipmentCosts = new Map([
+      ["48801359237", { gross_amount: 6990, receiver: { cost: 6990, discounts: [] }, senders: [sender] }],
+      ["48800268617", { gross_amount: 8490, receiver: { cost: 8490, discounts: [] }, senders: [sender] }],
+      ["48799204507", { gross_amount: 6990, receiver: { cost: 0, discounts: [{ rate: 1, type: "loyal", promoted_amount: 6990 }] }, senders: [sender] }],
+    ]);
+    ml.mpPayments = new Map([
+      mpPay(194676499990, 11038.16, { dc: 66.23, tuc: 0.33, sirtac: 11.04, fee: 1710.92 }),
+      mpPay(194653185500, 1839.08, { dc: 11.03, tuc: 0.06, sirtac: 1.84, fee: 285.06 }),
+      mpPay(194632958918, 7359.08, { dc: 44.15, tuc: 0.22, sirtac: 7.36, fee: 1140.66 }),
+      mpPay(194632715478, 5699.05, { dc: 34.19, tuc: 0.17, sirtac: 5.7, fee: 817.81 }),
+      mpPay(194632405902, 2391.08, { dc: 14.35, tuc: 0.07, sirtac: 2.39, fee: 370.62 }),
+    ]);
+  });
+  const one = async (id) => mlSales.get(String(id));
+
+  test("Flex con el envío pagado por el comprador: 13.579,64", async () => {
+    await mlSales.sync(ctx());
+    const s = await one(2000020144415152);
+    assert.equal(s.netPending, false);
+    assert.equal(s.net, 13579.64);
+    assert.equal(s.taxes, 77.6);
+    assert.deepEqual(s.moneyView.taxLines, [
+      { label: "Impuesto a los créditos y débitos", amount: 66.23 },
+      { label: "Retención IIBB Tucuman", amount: 0.33 },
+      { label: "Retención IIBB (SIRTAC)", amount: 11.04 },
+    ]);
+    assert.deepEqual([s.moneyView.buyerPaid, s.moneyView.bonus, s.moneyView.shipHere], [6990, 0, true]);
+  });
+
+  test("envío normal de Mercado Libre: 211,09 (lo que pagó el comprador por el envío no es de la tienda)", async () => {
+    await mlSales.sync(ctx());
+    const s = await one(2000020142093172);
+    assert.equal(s.net, 211.09);
+    assert.equal(s.moneyView.buyerPaid, 0);
+  });
+
+  test("paquete: el envío va en una sola venta y entre las 3 dan 15.969,58", async () => {
+    await mlSales.sync(ctx());
+    const ids = [2000020139936844, 2000020139942320, 2000020139929384];
+    const rows = await Promise.all(ids.map(one));
+    assert.deepEqual(rows.map((r) => r.net), [4836.69, 3511.18, 7621.71], "la bonificación (6.990 − 41,94 de créditos y débitos) va en la de número más bajo");
+    assert.equal(Math.round(rows.reduce((a, r) => a + r.net, 0) * 100) / 100, 15969.58);
+    assert.deepEqual(rows.map((r) => r.moneyView.shipHere), [false, false, true]);
+    assert.equal(rows[0].moneyView.shipLead, "2000020139929384");
+    assert.equal(rows[0].moneyView.together, 3);
+    assert.equal(rows[2].moneyView.bonusTax, 41.94);
+    const listed = (await mlSales.list({})).sales.filter((r) => ids.includes(Number(r.orderId)));
+    assert.equal(Math.round(listed.reduce((a, r) => a + r.net, 0) * 100) / 100, 15969.58, "en la lista también");
+  });
+
+  test("Dashboard: el paquete suma su envío una sola vez", async () => {
+    ml.orders = ml.orders.slice(2);
+    db.product.push({ id: 7, name: "P", stock: 5, cost: 100, currency: "ARS" });
+    db.mlPool.push({ id: 3, key: "UP:MLAU1", productId: 7, variantId: null, active: true, status: "OK" });
+    for (const o of ml.orders) db.mlListing.push({ itemId: o.order_items[0].item.id, variationId: "", poolId: 3, title: "P", status: "active" });
+    await mlSales.sync(ctx());
+    const r = await mlSales.summary({});
+    assert.deepEqual([r.counted, r.net, r.cost], [3, 15969.58, 300]);
+  });
+
+  test("si Mercado Pago falla, no queda en 0: queda «calculando», con el motivo, y se reintenta solo", async () => {
+    ml.mpFail = 500;
+    await mlSales.sync(ctx());
+    let s = await one(2000020142093172);
+    assert.equal(s.taxes, null);
+    assert.equal(s.netPending, true);
+    assert.match(s.moneyView.taxesError, /Mercado Pago/);
+    assert.ok(s.detailsAt, "lo demás quedó bien");
+    ml.mpFail = null;
+    clock.t += 16 * 60 * 1000;
+    await mlSales.sync(ctx());
+    s = await one(2000020142093172);
+    assert.deepEqual([s.taxes, s.net, s.netPending, s.moneyView.taxesError], [12.93, 211.09, false, null]);
+  });
+
+  test("si la venta cambia y Mercado Pago falla, se conservan los impuestos que ya se sabían", async () => {
+    await mlSales.sync(ctx());
+    ml.orders = ml.orders.map((o) => (o.id === 2000020142093172 ? { ...o, last_updated: "2026-12-07T11:00:00.000-03:00" } : o));
+    ml.mpFail = 500;
+    await mlSales.sync(ctx());
+    const s = await one(2000020142093172);
+    assert.deepEqual([s.taxes, s.net], [12.93, 211.09]);
+  });
+
+  test("las ventas de antes (sin impuestos) se completan solas", async () => {
+    db.mlSale.push({ id: 50, orderId: "2000020142093172", packId: null, status: "paid", dateCreated: new Date(T0 - 86400000), lastUpdated: new Date(T0 - 86400000),
+      total: 1839.08, paid: 1839.08, saleFee: 1615.06, shippingCost: 0, shippingId: "48800268617", currency: "ARS",
+      items: [], payments: [{ id: "194653185500", status: "approved" }], shipping: { status: "delivered", logisticType: "xd_drop_off" }, detailsAt: new Date(T0 - 86400000) });
+    ml.orders = [];
+    let s = await one(2000020142093172);
+    assert.equal(s.netPending, true, "antes de completarse no muestra un número que no es");
+    await mlSales.sync(ctx());
+    s = await one(2000020142093172);
+    assert.deepEqual([s.net, s.netPending], [211.09, false]);
+  });
+
+  test("impuestos: se ignoran los que no paga la tienda y lo devuelto", () => {
+    const r = mlSales.taxesFromPayment({ transaction_amount: 1000, charges_details: [
+      { name: "tax_withholding_collector-debitos_creditos", type: "tax", amounts: { original: 6, refunded: 2 }, accounts: { from: "collector" }, metadata: { mov_financial_entity: "debitos_creditos" } },
+      { name: "tax_payer", type: "tax", amounts: { original: 50, refunded: 0 }, accounts: { from: "payer" } },
+      { name: "meli_percentage_fee", type: "fee", amounts: { original: 155, refunded: 0 }, accounts: { from: "collector" } },
+    ] });
+    assert.deepEqual(r, { lines: [{ label: "Impuesto a los créditos y débitos", amount: 4 }], dc: 4, base: 1000 });
+  });
+});

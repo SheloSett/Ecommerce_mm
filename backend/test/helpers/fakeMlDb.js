@@ -30,7 +30,7 @@ const TABLES = {
   // Ventas de Mercado Libre en el panel (07/12/2026)
   mlSale: {
     fields: ["id", "orderId", "packId", "status", "dateCreated", "dateClosed", "lastUpdated", "buyerId", "buyerNickname", "buyerName", "currency", "total", "paid",
-      "saleFee", "shippingCost", "shippingId", "items", "payments", "shipping", "billing", "detailsAt", "detailsError", "createdAt", "updatedAt"],
+      "saleFee", "shippingCost", "shippingId", "items", "payments", "shipping", "billing", "detailsAt", "detailsError", "taxes", "taxesAt", "money", "createdAt", "updatedAt"],
     defaults: () => ({ currency: "ARS", paid: 0, saleFee: 0 }),
   },
   mlCycle: {

@@ -1085,6 +1085,11 @@ model MlSale {
   billing       Json? // { name, docType, docNumber, taxType, address }
   detailsAt     DateTime? // cuándo se trajeron bien el envío y la facturación
   detailsError  String? // por qué no se pudieron traer (se reintenta)
+  // Lo que descuenta Mercado Pago (11/12/2026): impuestos y retenciones (créditos y débitos, IIBB). null = todavía
+  // no se sabe (se reintenta; nunca se guarda 0 por una falla). Ver migracion-ml-impuestos.sql.
+  taxes         Float?
+  taxesAt       DateTime? // último intento de traerlos
+  money         Json? // { taxes: { lines: [{ label, amount }], dcRate }, taxesError, ship: { buyerPaid, bonus, flexCharge } }
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
