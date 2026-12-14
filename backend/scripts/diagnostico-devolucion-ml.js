@@ -7,6 +7,8 @@
 //
 // En el VPS (números de venta o de paquete, o un pedazo del apodo del comprador para buscar sus ventas):
 //   cd ~/Ecommerce_mm && docker exec -i igwtstore_backend node - 2000016517359757 2000019935816154 GIAMARI < backend/scripts/diagnostico-devolucion-ml.js
+// «canceladas» lista todas las canceladas de la base, con lo que hizo el motor de stock (14/12/2026):
+//   cd ~/Ecommerce_mm && docker exec -i igwtstore_backend node - canceladas GIAMARI < backend/scripts/diagnostico-devolucion-ml.js
 const prisma = require("./src/lib/prisma");
 const { open } = require("./src/utils/secretBox");
 const { getAccessToken } = require("./src/services/ml/mlAuth");
@@ -17,7 +19,8 @@ const ML = "https://api.mercadolibre.com";
 const MP = "https://api.mercadopago.com";
 let token = null;
 
-async function get(url, headers = {}) {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function getOnce(url, headers) {
   try {
     const res = await fetch(url, { headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...headers }, signal: AbortSignal.timeout(15000) });
     const text = await res.text();
@@ -27,6 +30,13 @@ async function get(url, headers = {}) {
   } catch (err) {
     return { status: 0, data: null, text: String(err?.message || err) };
   }
+}
+// Con 429 (Mercado Libre pide bajar el ritmo) espera y prueba de nuevo, hasta 3 veces (la 1.ª corrida, 14/12/2026,
+// perdió la devolución del OTG x7 por un 429).
+async function get(url, headers = {}) {
+  let r = await getOnce(url, headers);
+  for (let i = 1; r.status === 429 && i <= 3; i++) { await sleep(5000 * i); r = await getOnce(url, headers); }
+  return r;
 }
 const j = (v) => JSON.stringify(v);
 const cut = (s, n) => (String(s).length > n ? `${String(s).slice(0, n)}…` : String(s));
@@ -114,6 +124,31 @@ async function base(orderId) {
   }
 }
 
+// «canceladas»: todas las ventas canceladas de la base (sin pedirle nada a Mercado Libre), con el estado del envío
+// (entregado = la mandaron y volvió) y, si la publicación compartía stock, lo que leyó el motor desde un día antes de
+// la cancelación hasta 3 días después: si aparece "otros +N", Mercado Libre le volvió a sumar las unidades.
+const ar = (d) => (d ? new Date(new Date(d).getTime() - 3 * 3600 * 1000).toISOString().slice(0, 16).replace("T", " ") : "—");
+async function cancelledList() {
+  const rows = await prisma.mlSale.findMany({ where: { status: "cancelled" }, orderBy: { dateCreated: "desc" } });
+  console.log(`\nCANCELADAS (${rows.length}), hora argentina:`);
+  for (const row of rows) {
+    const items = Array.isArray(row.items) ? row.items : [];
+    console.log(`\n  ${row.orderId}${row.packId ? ` paquete ${row.packId}` : ""} vendida ${ar(row.dateCreated)} cambiada ${ar(row.lastUpdated)} envio ${row.shipping?.status ?? "—"} ${row.shipping?.logisticType ?? ""} total ${row.total}`);
+    const listings = await prisma.mlListing.findMany({ where: { itemId: { in: items.map((it) => String(it.itemId)) } } });
+    for (const it of items) {
+      const l = listings.find((x) => x.itemId === String(it.itemId) && x.variationId === String(it.variationId || ""));
+      const pool = l?.poolId ? await prisma.mlPool.findUnique({ where: { id: l.poolId } }) : null;
+      console.log(`    x${it.quantity} ${cut(it.title, 45)}${Array.isArray(it.picked) ? ` | surtido descontado ${j(it.picked)}` : ""} | ${pool?.productId ? `producto ${pool.productId}${pool.active ? " compartiendo stock" : " sin activar"}` : "sin vincular"}`);
+      if (!pool?.active || !row.lastUpdated) continue;
+      const from = new Date(row.lastUpdated.getTime() - 24 * 3600 * 1000);
+      const to = new Date(row.lastUpdated.getTime() + 3 * 24 * 3600 * 1000);
+      const cycles = await prisma.mlCycle.findMany({ where: { poolId: pool.id, createdAt: { gte: from, lte: to }, kind: { in: ["APLICA", "LECTURA", "REVISAR", "VINCULO"] } }, orderBy: { createdAt: "asc" }, take: 20 });
+      for (const c of cycles) console.log(`      motor ${ar(c.createdAt)} ${c.kind} ML ${c.readQty} web ${c.webBefore}->${c.webAfter} ${cut(c.detail || c.result || "", 110)}`);
+      if (!cycles.length) console.log("      motor: sin cambios esos días");
+    }
+  }
+}
+
 async function order(id, seenShipments) {
   const r = await get(`${ML}/orders/${id}`);
   if (r.status !== 200 || !r.data) return console.log(`venta ${id}: ${failed(r)}`);
@@ -158,6 +193,7 @@ async function order(id, seenShipments) {
   const ids = [];
   for (const a of args) {
     if (/^\d{6,20}$/.test(a)) { ids.push(a); continue; }
+    if (a.toLowerCase() === "canceladas") { await cancelledList(); continue; }
     const found = await prisma.mlSale.findMany({ where: { buyerNickname: { contains: a, mode: "insensitive" } }, select: { orderId: true, dateCreated: true, status: true }, orderBy: { dateCreated: "desc" }, take: 5 });
     console.log(`Comprador «${a}»: ${found.length ? found.map((f) => `${f.orderId} (${f.dateCreated.toISOString().slice(0, 10)}, ${f.status})`).join(", ") : "ninguna venta"}`);
     ids.push(...found.map((f) => f.orderId));
