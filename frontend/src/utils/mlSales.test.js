@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canPrintLabel, saleStatus, saleBadge, returnText, shippingText, paymentText, buyerText, saleMoney, uncountedLink, uncountedRange } from "./mlSales.js";
+import { canPrintLabel, saleStatus, saleBadge, returnText, returnAsk, shippingText, paymentText, buyerText, saleMoney, uncountedLink, uncountedRange } from "./mlSales.js";
 
 test("las que no suman en el Dashboard: el link a Órdenes y el período del cartel", () => {
   assert.equal(uncountedLink("2026-11-01", "2026-11-30"), "/admin/ordenes?tab=mercadolibre&sinContar=1&desde=2026-11-01&hasta=2026-11-30");
@@ -75,4 +75,12 @@ test("devuelta: la etiqueta, en qué está y la plata (costo solo de lo que no v
   assert.deepEqual([m.cost, m.profit], [0, 460.06]);
   // Una cancelada antes de salir no tiene ganancia
   assert.equal(saleMoney({ ...sale(null), net: 0 }).profit, null);
+});
+
+test("«¿Llegó bien?»: si ya llegó no dice «cuando llegue»; si no se suma nada, dice para qué contestar", () => {
+  const add = [{ index: 0, add: true }];
+  const no = [{ index: 0, add: false, why: "x" }];
+  assert.equal(returnAsk({ shipmentStatus: "delivered", plan: add }), "Revisalo y contá cuántos llegaron bien: eso vuelve al stock. Lo que no llegó bien no se suma.");
+  assert.match(returnAsk({ shipmentStatus: "shipped", plan: add }), /^Cuando llegue, revisalo/);
+  assert.match(returnAsk({ shipmentStatus: "delivered", plan: no }), /^Revisalo .*Al stock no se suma nada .*se resta de la ganancia./);
 });

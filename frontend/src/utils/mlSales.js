@@ -36,6 +36,19 @@ export function returnText(ret, sale) {
   if (sale?.shipping?.status === "not_delivered") return "No se pudo entregar: el paquete vuelve por el correo.";
   return "Vuelve el producto.";
 }
+/**
+ * Qué hacer en «¿Llegó bien?», según si ya llegó y si algo se suma al stock. Antes (hasta el 14/12/2026) decía siempre
+ * «Cuando llegue, revisalo…» (también con «ya llegó» al lado) y no explicaba para qué contestar si no se suma nada.
+ */
+export function returnAsk(ret) {
+  // Igual que returnText: manda el estado del envío de vuelta; sin envío, el de la devolución
+  const arrived = ret?.shipmentStatus ? ret.shipmentStatus === "delivered" : ret?.status === "delivered";
+  const adds = (ret?.plan || []).some((l) => l.add);
+  const first = arrived ? "Revisalo" : "Cuando llegue, revisalo";
+  return adds
+    ? `${first} y contá cuántos llegaron bien: eso vuelve al stock. Lo que no llegó bien no se suma.`
+    : `${first} y contá cuántos llegaron bien. Al stock no se suma nada (abajo dice por qué), pero lo que no llegó bien se resta de la ganancia.`;
+}
 
 const SHIP_STATUS = {
   pending: "Pendiente", handling: "Preparando", ready_to_ship: "Lista para despachar", shipped: "En camino",

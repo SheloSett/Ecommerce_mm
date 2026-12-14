@@ -134,7 +134,6 @@ export default function AdminDashboard() {
     const head = (text) => <div className={`text-[10px] font-bold uppercase tracking-wider pt-1 ${dark ? "text-emerald-50" : "text-slate-400"}`}>{text}</div>;
     const sep = `border-t ${dark ? "border-white/20" : "border-slate-200"} pt-1`;
     const mlOk = m && !m.failed && (m.counted > 0 || m.skipped > 0);
-    const p = m?.parts;
     return (
       <div className="space-y-1">
         {head("Tienda web")}
@@ -149,26 +148,18 @@ export default function AdminDashboard() {
         {mlOk && (
           <>
             {head(`Mercado Libre · ${m.counted} venta${m.counted === 1 ? "" : "s"}`)}
-            {m.counted > 0 && (p ? (
-              <>
-                {line("Vendido", p.sold, { sub: true })}
-                {p.refunded > 0 && line("Devuelto a compradores", -p.refunded, { sub: true })}
-                {line("Comisiones de ML", -p.fees, { sub: true })}
-                {p.taxes > 0 && line("Impuestos y retenciones", -p.taxes, { sub: true })}
-                {p.shipping !== 0 && line(p.shipping > 0 ? "Envíos (entra por Flex)" : "Envíos a tu cargo", p.shipping, { sub: true })}
-                {/* Lo mismo que el «Total» de los detalles de cobro de Mercado Libre */}
-                <div className={sep}>{line("= Te dejó Mercado Libre", m.net, { sub: true })}</div>
-              </>
-            ) : line("Te dejó Mercado Libre", m.net, { sub: true }))}
+            {/* «Te dejó Mercado Libre» ya viene con las comisiones, impuestos, envíos y devoluciones restados (lo mismo que el
+                «Total» de cada venta en Mercado Libre). Hasta el 14/12/2026 iban también esos 5 renglones (Vendido, Devuelto a
+                compradores, Comisiones, Impuestos, Envíos) y una nota de las devueltas: el dueño, «desglosaste demasiado». */}
+            {m.counted > 0 && line("Te dejó Mercado Libre", m.net, { sub: true })}
             {m.counted > 0 && line("Costo", -m.cost, { sub: true })}
             {m.delivery > 0 && line("Moto (Flex)", -m.delivery, { sub: true })}
             {m.counted > 0 && <div className={sep}>{line("= Ganancia ML", m.profit, { total: true })}</div>}
-            {/* Desde el 14/12/2026 las devueltas también cuentan: lo que dejaron menos lo que no volvió bien */}
-            {m.returns > 0 && <div className={`text-[11px] ${soft}`}>Incluye {m.returns} devuelta{m.returns === 1 ? "" : "s"}: cuenta lo que dejó Mercado Libre menos lo que no volvió bien.</div>}
             {/* Antes: to="/admin/ordenes", sin filtro (el dueño: "me llevan a órdenes pero no me filtra por esas ventas") */}
             {m.skipped > 0 && (
               <Link to={uncountedLink(m.dateFrom, m.dateTo)} className={`block text-[11px] font-semibold underline ${dark ? "text-amber-200" : "text-amber-700"}`}>
-                {m.skipped} venta{m.skipped === 1 ? "" : "s"} de Mercado Libre sin contar ({formatMoney(m.skippedNet, "ARS")}): falta vincular algún producto, cargarle el costo, elegir la zona de la moto o revisar si llegó bien una devolución.
+                {/* Qué le falta a cada una lo dice Órdenes (antes la lista de motivos iba acá: 2 renglones) */}
+                {m.skipped} venta{m.skipped === 1 ? "" : "s"} sin contar ({formatMoney(m.skippedNet, "ARS")}): ver qué les falta
               </Link>
             )}
           </>
