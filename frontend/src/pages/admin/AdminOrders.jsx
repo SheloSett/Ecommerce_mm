@@ -29,7 +29,7 @@ import { mlApi } from "../../services/api";
 import { cartPromoSummary } from "../../utils/cartPromo";
 // Datos del pedido en la hoja de impresión: escapados (el cliente escribe nombre, teléfono y nota)
 import { escapeHtml as esc } from "../../utils/escapeHtml";
-import { localDay } from "../../utils/localDate";
+import { localDay, localTime } from "../../utils/localDate";
 
 const STATUS_CONFIG = {
   PENDING:        { label: "Pendiente",           color: "bg-yellow-500 text-white",  icon: "⏳" },
@@ -241,6 +241,8 @@ export default function AdminOrders() {
     // saleDate (14/12/2026): el día de la venta, "YYYY-MM-DD". Vacío = hoy (se resuelve al mostrarlo y al guardar,
     // así un modal abierto antes de la medianoche no queda con el día anterior).
     saleDate: "",
+    // saleTime: la hora, "HH:MM" ("falta la hora", 14/12/2026). Vacía = la de ahora (el campo la muestra).
+    saleTime: "",
     // crearCuenta: en una cotización a un cliente nuevo con email, crearle la cuenta para que pueda
     // verla y pagarla online. La contraseña la pone el vendedor y se la pasa al cliente.
     crearCuenta: true,
@@ -612,7 +614,7 @@ export default function AdminOrders() {
       customerType: "MINORISTA",
       salesChannel: "MOSTRADOR",
       paymentMethod: "EFECTIVO", status: "APPROVED", notes: "",
-      saleDate: "",
+      saleDate: "", saleTime: "",
       crearCuenta: true, cuentaPassword: "",
       manualDiscountType: "PERCENTAGE", manualDiscountValue: "",
       wantsInvoice: false,
@@ -626,7 +628,7 @@ export default function AdminOrders() {
   const closeManualModal = () => {
     const dirty =
       manualForm.customerId || manualForm.customerName || manualForm.customerEmail ||
-      manualForm.customerPhone || manualForm.notes || manualForm.saleDate ||
+      manualForm.customerPhone || manualForm.notes || manualForm.saleDate || manualForm.saleTime ||
       manualForm.items.some((it) => it.productId || it.productName || it.price || it.cost) ||
       Object.values(productSearch).some((s) => s);
     if (dirty) {
@@ -772,6 +774,8 @@ export default function AdminOrders() {
         notes:         manualForm.notes || undefined,
         // Fecha (14/12/2026): solo en una venta y si no es hoy (la valida el servidor: nunca un día que no llegó)
         saleDate:      !esCotizacionManual && manualForm.saleDate && manualForm.saleDate !== localDay() ? manualForm.saleDate : undefined,
+        // Hora: solo si la eligió (si no, la del momento en que se guarda)
+        saleTime:      !esCotizacionManual && manualForm.saleTime ? manualForm.saleTime : undefined,
         salesChannel:  manualForm.salesChannel,
         customerType:  manualForm.customerType,
         // Antes se armaba acá el map de items; ahora se usa itemsPayload (armado arriba con
@@ -3773,14 +3777,25 @@ ${pagesHtml}
                     día. Con esa fecha la cuenta el Dashboard. No deja elegir un día que todavía no llegó. */}
                 {!esCotizacionManual && (
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Fecha</label>
-                  <input
-                    type="date"
-                    value={manualForm.saleDate || localDay()}
-                    max={localDay()}
-                    onChange={(e) => setManualForm((p) => ({ ...p, saleDate: e.target.value }))}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
+                  {/* Antes: solo el día. Con la hora al lado ("falta la hora", 14/12/2026). */}
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Fecha y hora</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="date"
+                      value={manualForm.saleDate || localDay()}
+                      max={localDay()}
+                      onChange={(e) => setManualForm((p) => ({ ...p, saleDate: e.target.value }))}
+                      aria-label="Fecha de la venta"
+                      className="min-w-0 flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <input
+                      type="time"
+                      value={manualForm.saleTime || localTime(new Date())}
+                      onChange={(e) => setManualForm((p) => ({ ...p, saleTime: e.target.value }))}
+                      aria-label="Hora de la venta"
+                      className="w-[7.5rem] shrink-0 px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
                 </div>
                 )}
                 <div className="col-span-2">

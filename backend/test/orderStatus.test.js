@@ -618,6 +618,16 @@ describe("fecha de la venta a mano y en Modificar pedido", () => {
     // Sin fecha (o el mismo día): no se toca
     res = await call(modifyOrder, { params: { id: "310" }, body: { items: lineas } });
     assert.equal(new Date(db.orders[310].createdAt).toISOString(), new Date("2026-12-05T22:15:00-03:00").toISOString());
+    // La hora («falta la hora», 14/12/2026)
+    res = await call(modifyOrder, { params: { id: "310" }, body: { items: lineas, saleDate: "2026-12-05", saleTime: "10:40" } });
+    assert.equal(res.code, 200, JSON.stringify(res.body));
+    assert.equal(new Date(db.orders[310].createdAt).toISOString(), new Date("2026-12-05T10:40:00-03:00").toISOString());
+  });
+
+  test("la venta a mano con fecha y hora queda a esa hora", async () => {
+    const res = await venta({ saleDate: ayer, saleTime: "09:30" });
+    assert.equal(res.code, 201, JSON.stringify(res.body));
+    assert.equal(new Date(creado().createdAt).toISOString(), new Date(`${ayer}T09:30:00-03:00`).toISOString());
   });
 });
 
