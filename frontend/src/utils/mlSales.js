@@ -116,11 +116,14 @@ export function uncountedRange({ dateFrom, dateTo } = {}) {
 // La plata de una venta: lo que se sabe y lo que falta. cost/profit solo si TODAS las líneas están vinculadas
 // con un producto de la web que tiene costo en pesos. Desde el 14/12/2026 en Flex también se resta lo de la moto
 // (moneyView.deliveryCost, lo arma el backend: 0 si no es Flex o va en otra venta del paquete; null si falta la zona).
-// Una devuelta (14/12/2026, sale.ret): el costo es solo el de lo que no volvió bien (ret.lines[].lost; null hasta revisar).
+// Una devuelta (14/12/2026, sale.ret): el costo es solo el de lo que no volvió bien (ret.lines[].lost). Sin revisar
+// «¿Llegó bien?», como si todo hubiera llegado bien (igual que el Dashboard, ver dashboardOf en el servidor); null solo
+// si todavía no se sabe si vuelve.
 export function saleMoney(sale) {
   const items = sale?.items || [];
   const ret = sale?.ret || null;
-  const units = items.map((it, i) => (ret ? ret.lines?.[i]?.lost ?? null : it.quantity));
+  const units = items.map((it, i) => (ret ? ret.lines?.[i]?.lost ?? (ret.comesBack === true ? 0 : null) : it.quantity));
+  const unchecked = !!ret && ret.comesBack === true && items.some((_, i) => ret.lines?.[i]?.lost == null);
   const unknown = !!ret && units.some((u) => u == null);
   const counts = (i) => units[i] == null || units[i] > 0;
   const linked = items.length > 0 && items.every((it, i) => it.product || !counts(i));
@@ -136,6 +139,7 @@ export function saleMoney(sale) {
     // Antes (hasta el 14/12/2026): net − cost
     profit: cost != null && net != null && delivery != null && (sale.status !== "cancelled" || !!ret) ? Math.round((net - cost - delivery) * 100) / 100 : null,
     missing: !items.length ? null : unknown ? (ret.comesBack === null ? "Todavía no se sabe si vuelve el producto (se lee de Mercado Libre)." : "Falta revisar si llegó bien la devolución (arriba).") : !linked ? "Hay productos sin vincular con la web: no se puede saber el costo." : !withCost ? "Algún producto vinculado no tiene costo cargado en pesos."
-      : delivery == null ? "Falta el gasto de la moto: elegí la zona arriba." : null,
+      : delivery == null ? "Falta el gasto de la moto: elegí la zona arriba."
+      : unchecked ? "Por ahora cuenta como si todo hubiera llegado bien. Si algo no llegó bien, contestalo arriba y se resta." : null,
   };
 }

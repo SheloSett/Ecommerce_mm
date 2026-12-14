@@ -2653,7 +2653,7 @@ ${pagesHtml}
                 <span>
                   Solo {n == null ? "las ventas" : n === 1 ? "la venta" : `las ${n} ventas`} que <b>no suma{n === 1 ? "" : "n"} en el Dashboard</b>{uncountedRange(mlUncounted)}
                   {n != null && mlInfo?.uncountedNet != null ? ` (te dejaron ${formatPriceWithCurrency(mlInfo.uncountedNet, "ARS")})` : ""}.
-                  {" "}Abajo de cada una dice qué le falta: vincular el producto, cargarle el costo, elegir la zona de la moto o revisar si llegó bien una devolución.
+                  {" "}Abajo de cada una dice qué le falta: vincular el producto, cargarle el costo o elegir la zona de la moto.
                 </span>
               );
             })()}

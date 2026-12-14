@@ -140,11 +140,14 @@ describe("devoluciones de Mercado Libre", () => {
     assert.deepEqual((await mlSales.list({ status: "returned" })).sales.map((x) => x.orderId), [OTG]);
   });
 
-  test("hasta revisar si llegó bien no suma en el Dashboard; después suma lo que dejó menos lo que no volvió bien", async () => {
+  // Hasta el 14/12/2026 una devuelta sin revisar no sumaba y salía en las «sin contar»; el dueño eligió que esa lista quede
+  // para lo que falta arreglar, y que sume como si todo hubiera llegado bien (lo que propone el botón) hasta contestar.
+  test("hasta revisar si llegó bien suma como si todo hubiera llegado bien; después, lo que dejó menos lo que no volvió bien", async () => {
     await mlSales.sync(ctx());
     let sum = await mlSales.summary({});
-    assert.deepEqual([sum.counted, sum.skipped, sum.returns], [0, 1, 0]);
-    assert.deepEqual((await mlSales.list({ uncounted: true })).sales.map((x) => [x.orderId, x.uncounted]), [[OTG, ["falta revisar si llegó bien la devolución"]]]);
+    assert.deepEqual([sum.counted, sum.skipped, sum.returns, sum.cost, sum.delivery, sum.profit], [1, 0, 1, 0, 4500, 460.06]);
+    assert.equal((await mlSales.list({ uncounted: true })).sales.length, 0, "no aparece entre las que no suman");
+    assert.equal((await otg()).ret.pending, true, "pero sigue pendiente de revisar");
 
     const r = await returns.checkReturn(OTG, { lines: [{ index: 0, ok: 5 }] }, "Dueño");
     assert.equal(r.ok, true, r.error);

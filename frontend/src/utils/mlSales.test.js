@@ -53,7 +53,7 @@ test("la plata en Flex: se resta lo de la moto; si falta la zona no se inventa l
   assert.equal(saleMoney({ ...sale, moneyView: { flex: false, deliveryCost: 0 } }).profit, 30000);
 });
 
-// Devoluciones (14/12/2026): la devuelta cuenta lo que dejó menos lo que no volvió bien; hasta revisar, no se inventa
+// Devoluciones (14/12/2026): la devuelta cuenta lo que dejó menos lo que no volvió bien; hasta revisar, como si todo hubiera llegado bien
 test("devuelta: la etiqueta, en qué está y la plata (costo solo de lo que no volvió bien)", () => {
   const ret = (extra) => ({ comesBack: true, shipmentStatus: "delivered", pending: true, check: null, lines: [{ index: 0, back: 7, lost: null }], ...extra });
   const sale = (r) => ({ status: "cancelled", net: 4960.06, netPending: false, items: [{ quantity: 7, cost: 500, product: { id: 218 } }], moneyView: { deliveryCost: 4500 }, ret: r });
@@ -63,10 +63,14 @@ test("devuelta: la etiqueta, en qué está y la plata (costo solo de lo que no v
   assert.match(returnText(ret({ comesBack: false })), /se quedó con el producto/);
   assert.match(returnText(ret({ comesBack: null, error: "falla 500" })), /No se pudo leer la devolución.*falla 500/);
   assert.equal(returnText(ret({ comesBack: null })), "Leyendo la devolución en Mercado Libre…");
-  // Sin revisar: no hay costo ni ganancia, y lo dice
+  // Sin revisar: como si todo hubiera llegado bien (igual que el Dashboard), y lo dice
   let m = saleMoney(sale(ret()));
+  assert.deepEqual([m.cost, m.profit], [0, 460.06]);
+  assert.match(m.missing, /como si todo hubiera llegado bien/);
+  // Todavía no se sabe si vuelve: no se inventa
+  m = saleMoney(sale(ret({ comesBack: null, lines: [{ index: 0, back: 7, lost: null }] })));
   assert.deepEqual([m.cost, m.profit], [null, null]);
-  assert.match(m.missing, /revisar si llegó bien/);
+  assert.match(m.missing, /no se sabe si vuelve/);
   // Revisada: se perdieron 2 de 7
   m = saleMoney(sale(ret({ lines: [{ index: 0, back: 7, lost: 2 }] })));
   assert.deepEqual([m.cost, m.profit, m.missing], [1000, -539.94, null]);

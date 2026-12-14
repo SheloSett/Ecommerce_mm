@@ -240,8 +240,7 @@ export function MlSaleRow({ sale, onOpen, selected = false, onToggleSelect }) {
         {/* Devuelta: resaltada hasta revisar si llegó bien (14/12/2026, el dueño: «dejalo como resaltado para chequear») */}
         {sale.ret?.pending && <div className="text-[11px] font-semibold text-amber-700">Devolución: falta revisar si llegó bien</div>}
         {/* Pagada que no suma en el Dashboard: por qué (14/12/2026, los links del Dashboard llevan acá) */}
-        {/* La devolución sin revisar ya tiene su renglón: no se repite (14/12/2026) */}
-        {(() => { const why = (sale.uncounted || []).filter((w) => !(sale.ret?.pending && w === "falta revisar si llegó bien la devolución")); return why.length > 0 && <div className="text-[11px] text-amber-700 whitespace-normal max-w-[13rem]">No suma en el Dashboard: {why.join("; ")}</div>; })()}
+        {sale.uncounted && <div className="text-[11px] text-amber-700 whitespace-normal max-w-[13rem]">No suma en el Dashboard: {sale.uncounted.join("; ")}</div>}
       </td>
       <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${TONE[st.tone]}`}>{st.text}</span></td>
       <td className="px-4 py-3 hidden sm:table-cell text-xs text-slate-500 whitespace-nowrap">{when(sale.dateCreated)}</td>

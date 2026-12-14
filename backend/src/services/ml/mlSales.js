@@ -608,22 +608,21 @@ async function attachProducts(sales) {
 // El costo es el guardado en la venta (ver freezeCosts); si todavía no se guardó (se vinculó recién), el del producto hoy.
 const costOf = (it) => (it.cost != null ? it.cost : it.product && it.product.cost != null && (it.product.currency || "ARS") === "ARS" ? it.product.cost : null);
 // Una devuelta (cancelada después de salir, 14/12/2026) también cuenta: lo que te deja (ver netOf) menos lo que no volvió
-// bien a su costo. Hasta revisar si llegó bien (o leer la devolución) no se sabe lo perdido, y no suma.
+// bien a su costo. Hasta contestar «¿Llegó bien?» cuenta como si todo hubiera llegado bien (lo mismo que propone el botón);
+// al contestar, se resta lo que no. Antes (hasta el 14/12/2026) no sumaba y aparecía en las «sin contar»: el dueño eligió
+// que esa lista quede para lo que falta arreglar (vincular, costo, moto). Si todavía no se leyó la devolución, no suma.
 function dashboardOf(s, leads) {
   const items = Array.isArray(s.items) ? s.items : [];
   const shipHere = isShipHere(s, leads);
   const delivery = flex.deliveryCostOf(s, { shipHere });
   const ret = R.isReturnCase(s);
-  // Unidades que cuestan: todas en una venta; en una devuelta, las perdidas (null: todavía no se sabe)
-  const units = items.map((it, i) => (ret ? R.lostOf(s, i) : it.quantity));
+  const back = ret ? R.comesBack(s) : null;
+  // Unidades que cuestan: todas en una venta; en una devuelta, las perdidas (sin revisar: 0; null: no se sabe si vuelve)
+  const units = items.map((it, i) => (!ret ? it.quantity : back === true ? R.lostOf(s, i) ?? 0 : R.lostOf(s, i)));
   const counts = (i) => units[i] == null || units[i] > 0;
   const why = [];
   if (!items.length) why.push("la venta no trae productos");
-  if (ret) {
-    const back = R.comesBack(s);
-    if (back === null) why.push(s.returnInfo?.error ? "no se pudo leer la devolución en Mercado Libre" : "falta leer la devolución en Mercado Libre");
-    else if (units.some((u) => u == null)) why.push("falta revisar si llegó bien la devolución");
-  }
+  if (ret && back === null) why.push(s.returnInfo?.error ? "no se pudo leer la devolución en Mercado Libre" : "falta leer la devolución en Mercado Libre");
   if (items.some((it, i) => counts(i) && costOf(it) == null && !it.product)) why.push("falta vincular un producto con la web");
   if (items.some((it, i) => counts(i) && costOf(it) == null && it.product)) why.push("falta el costo en pesos de un producto");
   if (netPendingOf(s)) why.push("Mercado Libre todavía no pasó lo que te deja");
