@@ -209,6 +209,11 @@ describe("aviso de un descuento por monto", () => {
     assert.match(e.html, /https:\/\/tienda\.test\/catalogo/);
   });
 
+  test("estilo Navidad (14/12/2026): el email sale con el rojo navideño", () => {
+    const e = buildLightPromoEmail(promoForCustomer({ ...promo, cardStyle: "navidad" }, "MINORISTA"), minorista, ctx);
+    assert.match(e.html, /#a10f22/);
+  });
+
   test("el mayorista recibe los suyos y 'Exclusivo para mayoristas'", () => {
     const e = buildLightPromoEmail(promoForCustomer(promo, "MAYORISTA"), mayorista, ctx);
     assert.equal(e.subject, "Beto, arrancó Black Friday (exclusivo para mayoristas) en Tienda");

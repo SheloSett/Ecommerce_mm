@@ -6,7 +6,7 @@ import "./category-cards.css";
 
 // ─── Tarjeta grande de una campaña vigente, arriba de las categorías del Home ──────────────────
 // Usa los mismos estilos que las tarjetas de categoría (fuego, oferta, etc.), los de fecha especial
-// (Black Friday, Cyber Monday; ver EVENT_STYLES) y "color": un fondo del color que elija el admin
+// (Black Friday, Cyber Monday, Navidad; ver EVENT_STYLES) y "color": un fondo del color que elija el admin
 // (cardColor). Se configura en Admin → Ofertas, en cada campaña.
 // Enlaza al catálogo filtrado por la campaña.
 //
@@ -18,6 +18,8 @@ import "./category-cards.css";
 export const EVENT_STYLES = [
   { key: "blackfriday", label: "Black Friday", hint: "Negro con una cinta amarilla que corre y un brillo dorado que cruza", tape: "BLACK FRIDAY", sep: "★", icon: "shopping_bag" },
   { key: "cybermonday", label: "Cyber Monday", hint: "Violeta oscuro con grilla de neón, cinta cian y rosa y el título con glitch", tape: "CYBER MONDAY", sep: "✦", icon: "computer" },
+  // 14/12/2026, el dueño: "un diseño más para las campañas, algo más orientado a Navidad"
+  { key: "navidad", label: "Navidad", hint: "Rojo navideño con nieve que cae, una guirnalda de luces que titilan y la cinta verde con letras doradas", tape: "FELIZ NAVIDAD", sep: "★", icon: "featured_seasonal_and_gifts" },
 ];
 
 // Todos los estilos que se pueden elegir para una tarjeta de campaña (o de una promo por monto): los de
@@ -40,6 +42,33 @@ export function campaignStyle(offer) {
   return s === "color" || CARD_STYLES.some((x) => x.key === s) || EVENT_STYLES.some((x) => x.key === s) ? s : "sale";
 }
 const iconFor = (style) => ICON_BY_STYLE[style] || EVENT_STYLES.find((s) => s.key === style)?.icon || "sell";
+
+// Navidad (14/12/2026): una guirnalda de luces debajo de la cinta, nieve que cae y un poco de nieve acumulada abajo.
+// La nieve son puntos dibujados (no el carácter ❄, que algunos sistemas muestran como emoji). En el chip del
+// catálogo, solo un poco de nieve.
+const BULBS = 12;
+const WIRE = `M0 2 ${Array.from({ length: BULBS }, (_, i) => `Q ${i * 100 + 50} 22 ${(i + 1) * 100} 2`).join(" ")}`;
+function Snow({ count }) {
+  return Array.from({ length: count }, (_, i) => <i key={i} className="cc-snow" aria-hidden="true" />);
+}
+function XmasDecor() {
+  return (
+    <>
+      <Snow count={10} />
+      <div className="cc-xmas-drift" aria-hidden="true">
+        {/* Más baja a la izquierda (abajo del texto) y más alta a la derecha */}
+        <svg viewBox="0 0 400 40" preserveAspectRatio="none">
+          <path fill="#ffffff" fillOpacity="0.35" d="M0 40 L0 30 C60 24 110 32 170 24 C230 16 280 22 330 10 C360 4 385 8 400 4 L400 40 Z" />
+          <path fill="#ffffff" fillOpacity="0.92" d="M0 40 L0 36 C70 31 120 38 190 32 C250 27 300 30 345 20 C370 15 390 16 400 14 L400 40 Z" />
+        </svg>
+      </div>
+      <div className="cc-xmas-lights" aria-hidden="true">
+        <svg viewBox="0 0 1200 20" preserveAspectRatio="none"><path d={WIRE} /></svg>
+        {Array.from({ length: BULBS }, (_, i) => <i key={i} style={{ left: `${((i + 0.5) / BULBS) * 100}%` }} />)}
+      </div>
+    </>
+  );
+}
 
 // Cinta de los estilos de fecha especial: el nombre del evento repetido, corriendo. Van dos tiras
 // iguales una atrás de la otra: al correr la mitad del ancho, la segunda queda donde arrancó la
@@ -110,6 +139,7 @@ export function CampaignChip({ offer, className = "" }) {
     <span className={`cc-chip cc-${style} ${className}`} style={colorVars}>
       {style === "fire" && <Flames />}
       {style === "ice" && <Frost />}
+      {style === "navidad" && <Snow count={4} />}
       <span className="material-symbols-outlined cc-icon">{iconFor(style)}</span>
       <span className="cc-name">{offer.name}</span>
     </span>
@@ -151,6 +181,7 @@ export default function CampaignCard({ offer, badge, preview = false, solo = fal
       {style === "bolt" && <Bolts />}
       {style === "ice" && <Frost />}
       {style === "cybermonday" && <div className="cc-cyber-grid" aria-hidden="true" />}
+      {style === "navidad" && <XmasDecor />}
       {event && <Tape text={event.tape} sep={event.sep} />}
 
       <div className="cc-camp-body">

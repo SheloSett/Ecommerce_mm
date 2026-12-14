@@ -232,6 +232,7 @@
 .cc-promo-note.cc-cybermonday .cc-pn-fill, .cc-promo-note.cc-neon .cc-pn-fill { background: linear-gradient(90deg, #22d3ee, #a855f7, #ff2bd6); }
 .cc-promo-note.cc-fire .cc-pn-fill { background: linear-gradient(90deg, #ffc046, #ff6a00); }
 .cc-promo-note.cc-premium .cc-pn-fill { background: #d6b25e; }
+.cc-promo-note.cc-navidad .cc-pn-fill { background: #f7d774; }
 .cc-promo-note.cc-color .cc-pn-track { background: color-mix(in srgb, var(--cc-fg) 22%, transparent); }
 .cc-promo-note.cc-color::before, .cc-promo-note.cc-color::after,
 .cc-promo-note.cc-premium::before, .cc-promo-note.cc-premium::after { display: none; }
@@ -345,6 +346,63 @@
 .cc-chip.cc-cybermonday::after { display: none; }
 .cc-chip.cc-cybermonday .cc-name { animation: none; text-shadow: -1px 0 rgba(255,43,214,0.8), 1px 0 rgba(34,211,238,0.8); }
 
+/* Navidad (14/12/2026): rojo con un brillo dorado detrás del descuento, cinta verde con letras doradas, una
+   guirnalda de luces que titilan debajo de la cinta (XmasDecor en CampaignCard.jsx), nieve que cae y un poco
+   acumulada abajo. Más aire arriba que los otros: la cinta y las luces. */
+.cc-card.cc-campaign.cc-navidad { padding-top: 54px; }
+.cc-navidad, .cc-navidad:hover {
+  background:
+    radial-gradient(40% 75% at 86% 55%, rgba(255,214,102,0.24) 0%, rgba(255,214,102,0) 70%),
+    radial-gradient(130% 120% at 15% 0%, #d4142f 0%, #a10f22 50%, #6e0a17 100%);
+}
+.cc-navidad { box-shadow: 0 0 0 1px rgba(247,215,116,0.45), 0 12px 30px -12px rgba(110,10,23,0.85); }
+.cc-card.cc-navidad:hover { transform: translateY(-2px); box-shadow: 0 0 0 1.5px #f7d774, 0 16px 36px -12px rgba(247,215,116,0.45); }
+.cc-navidad .cc-icon, .cc-navidad:hover .cc-icon { color: #f7d774; text-shadow: 0 0 12px rgba(247,215,116,0.55); }
+.cc-navidad .cc-hint { background: rgba(255,255,255,0.16); color: #fff3c4; }
+.cc-navidad .cc-tape { background: linear-gradient(180deg, #11774b 0%, #0a5234 100%); color: #f7d774; box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
+.cc-navidad .cc-camp-badge, .cc-navidad:hover .cc-camp-badge { color: #f7d774; }
+.cc-navidad .cc-camp-amount { text-shadow: 0 0 22px rgba(247,215,116,0.5), 0 3px 10px rgba(0,0,0,0.35); }
+.cc-navidad .cc-cd-unit { background: rgba(10,82,52,0.78); box-shadow: inset 0 0 0 1px rgba(247,215,116,0.55); }
+
+.cc-xmas-lights { position: absolute; top: 24px; left: 0; right: 0; height: 16px; z-index: 1; pointer-events: none; }
+.cc-xmas-lights svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.cc-xmas-lights path { fill: none; stroke: #0a3d26; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.cc-xmas-lights i {
+  position: absolute; top: 9px; width: 7px; height: 10px; margin-left: -3.5px; border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
+  background: #ffd75e; box-shadow: 0 0 8px 2px rgba(255,215,94,0.75); animation: cc-bulb 1.4s ease-in-out infinite alternate;
+}
+.cc-xmas-lights i::before { content: ""; position: absolute; top: -2px; left: 1.5px; width: 4px; height: 3px; border-radius: 1px; background: #0a3d26; }
+.cc-xmas-lights i:nth-of-type(4n+2) { background: #4ade80; box-shadow: 0 0 8px 2px rgba(74,222,128,0.75); }
+.cc-xmas-lights i:nth-of-type(4n+3) { background: #60c8ff; box-shadow: 0 0 8px 2px rgba(96,200,255,0.75); }
+.cc-xmas-lights i:nth-of-type(4n) { background: #fff6e0; box-shadow: 0 0 8px 2px rgba(255,246,224,0.8); }
+.cc-xmas-lights i:nth-of-type(odd) { animation-delay: -0.7s; }
+@keyframes cc-bulb { from { opacity: 0.35; } to { opacity: 1; } }
+
+.cc-snow {
+  position: absolute; top: -8px; left: 6%; width: 5px; height: 5px; border-radius: 50%; z-index: 1; pointer-events: none;
+  background: #fff; opacity: 0.85; box-shadow: 0 0 4px rgba(255,255,255,0.6); animation: cc-snow-fall 8s linear infinite;
+}
+.cc-snow:nth-of-type(2)  { left: 15%; width: 3px; height: 3px; animation-duration: 10s; animation-delay: -6s; }
+.cc-snow:nth-of-type(3)  { left: 26%; width: 4px; height: 4px; animation-duration: 7s;  animation-delay: -2s; }
+.cc-snow:nth-of-type(4)  { left: 37%; width: 3px; height: 3px; animation-duration: 11s; animation-delay: -8s; }
+.cc-snow:nth-of-type(5)  { left: 48%; width: 6px; height: 6px; animation-duration: 9s;  animation-delay: -4s; }
+.cc-snow:nth-of-type(6)  { left: 58%; width: 3px; height: 3px; animation-duration: 8s;  animation-delay: -1s; }
+.cc-snow:nth-of-type(7)  { left: 67%; width: 4px; height: 4px; animation-duration: 10s; animation-delay: -5s; }
+.cc-snow:nth-of-type(8)  { left: 76%; width: 3px; height: 3px; animation-duration: 7s;  animation-delay: -3s; }
+.cc-snow:nth-of-type(9)  { left: 86%; width: 5px; height: 5px; animation-duration: 9s;  animation-delay: -7s; }
+.cc-snow:nth-of-type(10) { left: 94%; width: 3px; height: 3px; animation-duration: 11s; animation-delay: -9s; }
+@keyframes cc-snow-fall {
+  0%   { top: -8px; transform: translateX(0); }
+  50%  { transform: translateX(9px); }
+  100% { top: 105%; transform: translateX(-5px); }
+}
+.cc-xmas-drift { position: absolute; left: 0; right: 0; bottom: -1px; height: 16%; z-index: 1; pointer-events: none; }
+.cc-xmas-drift svg { width: 100%; height: 100%; display: block; }
+
+/* En el chip del catálogo: el rojo con borde dorado y poca nieve, más chica */
+.cc-chip.cc-navidad { box-shadow: inset 0 0 0 1px rgba(247,215,116,0.6); }
+.cc-chip .cc-snow { width: 2px; height: 2px; }
+
 @media (max-width: 640px) {
   .cc-card.cc-campaign { padding: 18px; min-height: 130px; }
   .cc-campaign .cc-name { font-size: 21px; }
@@ -353,7 +411,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .cc-camp-cta .material-symbols-outlined { transition: none; }
-  .cc-tape-track, .cc-blackfriday::after, .cc-cyber-grid, .cc-cybermonday .cc-name { animation: none; }
+  .cc-tape-track, .cc-blackfriday::after, .cc-cyber-grid, .cc-cybermonday .cc-name, .cc-xmas-lights i { animation: none; }
+  .cc-snow { display: none; }
 }
 
 /* ── Cuenta regresiva de la tarjeta de campaña ──
@@ -439,6 +498,8 @@
 .cc-bar.cc-ice .cc-bar-text { text-shadow: 0 1px 3px rgba(14,58,92,0.95); }
 
 .cc-bar.cc-blackfriday, .cc-bar.cc-blackfriday:hover { color: #ffd300; font-weight: 700; box-shadow: inset 0 -1px 0 rgba(255,211,0,0.7); }
+/* Navidad: el rojo de la tarjeta con una línea verde y dorada abajo, como la cinta */
+.cc-bar.cc-navidad, .cc-bar.cc-navidad:hover { color: #fff; box-shadow: inset 0 -2px 0 #f7d774, inset 0 -4px 0 #0a5234; }
 
 .cc-bar.cc-cybermonday .cc-bar-text { text-shadow: -1px 0 rgba(255,43,214,0.5), 1px 0 rgba(34,211,238,0.5); }
 .cc-bar.cc-cybermonday::after {

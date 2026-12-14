@@ -16,7 +16,8 @@ const MAX_SCOPE_CATEGORIES = 100;
 const MAX_SCOPE_PRODUCTS = 20000;
 // Estilos de la tarjeta y del aviso del carrito: los mismos que las campañas (misma lista que
 // CARD_STYLE_KEYS en offer.controller.js; se dibujan con CampaignCard.jsx / category-cards.css).
-const CARD_STYLE_KEYS = ["normal", "fire", "sale", "fresh", "premium", "bolt", "neon", "ice", "blackfriday", "cybermonday", "color"];
+// Antes del 14/12/2026 sin "navidad"
+const CARD_STYLE_KEYS = ["normal", "fire", "sale", "fresh", "premium", "bolt", "neon", "ice", "blackfriday", "cybermonday", "navidad", "color"];
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
 // Estado para el listado del panel, calculado con la fecha de hoy (no se guarda).

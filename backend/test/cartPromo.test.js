@@ -154,6 +154,7 @@ describe("estilo de la promo", () => {
   test("editar solo el interruptor conserva el estilo guardado", () => {
     const { data } = parsePromoBody({ active: false }, { ...ok, cardStyle: "cybermonday", showCard: false, description: "Hasta el lunes" });
     assert.deepEqual([data.cardStyle, data.showCard, data.description, data.active], ["cybermonday", false, "Hasta el lunes", false]);
+    assert.equal(parsePromoBody({ ...ok, cardStyle: "navidad" }).data.cardStyle, "navidad", "estilo de Navidad (14/12/2026)");
   });
 });
 

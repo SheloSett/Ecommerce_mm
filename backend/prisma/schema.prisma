@@ -608,7 +608,7 @@ model Offer {
   showInHome    Boolean            @default(true)  // Renderizar una sección propia en el Home
   // Tarjeta grande de la campaña arriba de las categorías del Home (enlaza al catálogo filtrado por
   // la campaña). cardStyle: los mismos estilos que las tarjetas de categoría (ver CategoryCard.jsx),
-  // "blackfriday" / "cybermonday" (solo campañas, ver CampaignCard.jsx) o "color" = fondo de un
+  // "blackfriday" / "cybermonday" / "navidad" (solo campañas, ver CampaignCard.jsx) o "color" = fondo de un
   // color propio (cardColor, "#rrggbb").
   showCard      Boolean            @default(true)
   cardStyle     String             @default("sale")
