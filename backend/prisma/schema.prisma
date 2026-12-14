@@ -937,7 +937,7 @@ model StockMovement {
   delta     Int
   before    Int
   after     Int
-  reason    String   // VENTA | VENTA_MANUAL | CANCELACION | EDICION_PEDIDO | AJUSTE | ALTA | COMPRA | RMA | VARIANTES | VENTA_ML | CAMBIO_ML | VINCULO_ML
+  reason    String   // VENTA | VENTA_MANUAL | CANCELACION | EDICION_PEDIDO | AJUSTE | ALTA | COMPRA | RMA | VARIANTES | VENTA_ML | CAMBIO_ML | VINCULO_ML | DEVOLUCION_ML
   refType   String?  // order | purchase | gasto | ml (pozo de Mercado Libre)
   refId     String?
   actor     String?  // quién: nombre del admin, "Cliente #12", "Mercado Pago"
@@ -1094,6 +1094,10 @@ model MlSale {
   // que se calcula: { zoneId, zoneName, price, review, manual?, by?, at } o { error, at }. Ver mlFlexDelivery.js y
   // migracion-ml-envio-flex.sql.
   delivery      Json?
+  // Devolución (14/12/2026), de una venta cancelada después de salir: lo que dice Mercado Libre del envío de vuelta
+  // ({ at, ok, error, none, claimId, ret: { status, shipmentId, items, shipCost: { total, charged } } }) y lo que se
+  // contestó en «¿Llegó bien?» (check: { at, by, lines }). Ver mlReturns.js y migracion-ml-devoluciones.sql.
+  returnInfo    Json?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 

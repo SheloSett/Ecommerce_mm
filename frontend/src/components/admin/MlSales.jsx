@@ -2,7 +2,7 @@
 import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import { mlApi } from "../../services/api";
-import { saleStatus, shippingText, paymentText, buyerText, saleMoney, canPrintLabel } from "../../utils/mlSales";
+import { saleBadge, returnText, shippingText, paymentText, buyerText, saleMoney, canPrintLabel } from "../../utils/mlSales";
 import { formatPrice } from "../../utils/formatPrice";
 import LoadErrorRetry from "./LoadErrorRetry";
 import { saveBlob, openPdf, blobErrorText } from "../../utils/mlLabels";
@@ -84,11 +84,121 @@ function AssortedBox({ orderId, index, item, paid, onChanged }) {
   );
 }
 
+/**
+ * Devolución (14/12/2026). Pedido del dueño: «un botón que me diga si llegó bien; si no, no se suma; si son varios
+ * productos pregunta por cada uno, y si es en cantidad cuántos llegaron bien; de entrada, lo que tenía que volver».
+ * Lo que llegó bien se suma al stock de la web (si la web había descontado esa venta: si no, dice por qué).
+ */
+function ReturnBox({ sale, onChanged }) {
+  const ret = sale.ret;
+  const plan = ret.plan || [];
+  const items = sale.items || [];
+  const added = new Map((ret.mlAdded || []).map((a) => [a.index, a.qty]));
+  // De entrada, lo que tenía que volver (en un surtido, por variante)
+  const [ok, setOk] = useState(() => Object.fromEntries(plan.map((l) => [l.index, l.assorted ? Object.fromEntries(l.variants.map((v) => [v.variantId, String(v.expected)])) : String(l.expected)])));
+  const [skip, setSkip] = useState({});
+  const [busy, setBusy] = useState(false);
+  const titleOf = (i) => items[i]?.product?.name || items[i]?.title || `Producto ${i + 1}`;
+
+  if (ret.check) {
+    return (
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 space-y-1">
+        <h4 className="text-xs font-bold uppercase text-emerald-800">Devolución revisada</h4>
+        <p className="text-xs text-emerald-900">{when(ret.check.at)}{ret.check.by ? ` · ${ret.check.by}` : ""}</p>
+        {ret.check.lines.map((l) => (
+          <div key={l.index} className="text-sm text-emerald-950">
+            <b>{titleOf(l.index)}</b>: llegaron bien {l.ok} de {l.expected}
+            {l.variants ? ` (${l.variants.map((v) => `${v.ok} ${v.label}`).join(", ")})` : ""}.{" "}
+            {l.added > 0 ? `Se sumaron ${l.added} al stock de la web.` : l.why ? <span className="text-amber-800">No se sumó al stock: {l.why}.</span> : "No se sumó nada al stock."}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  const box = (tone, children) => <div className={`rounded-xl border p-3 space-y-2 ${tone}`}>{children}</div>;
+  const head = <h4 className="text-xs font-bold uppercase text-slate-600">Devolución</h4>;
+  if (ret.comesBack !== true) {
+    return box(ret.comesBack === false ? "border-slate-200 bg-slate-50" : "border-amber-300 bg-amber-50", <>{head}<p className="text-sm text-slate-700">{returnText(ret, sale)}</p></>);
+  }
+  if (ret.planError) return box("border-red-200 bg-red-50", <>{head}<p className="text-sm text-red-700">{ret.planError}</p></>);
+
+  const numOf = (v) => (v === "" || v == null ? NaN : Number(v));
+  const valid = plan.every((l) => (l.assorted
+    ? l.variants.every((v) => Number.isInteger(numOf(ok[l.index]?.[v.variantId])) && numOf(ok[l.index][v.variantId]) >= 0 && numOf(ok[l.index][v.variantId]) <= v.picked)
+      && l.variants.reduce((a, v) => a + numOf(ok[l.index][v.variantId]), 0) <= l.expected
+    : Number.isInteger(numOf(ok[l.index])) && numOf(ok[l.index]) >= 0 && numOf(ok[l.index]) <= l.expected));
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const lines = plan.map((l) => (l.assorted
+        ? { index: l.index, variants: l.variants.map((v) => ({ variantId: v.variantId, ok: numOf(ok[l.index][v.variantId]) })) }
+        : { index: l.index, ok: numOf(ok[l.index]), ...(skip[l.index] ? { skip: true } : {}) }));
+      const r = await mlApi.saleReturnCheck(sale.orderId, lines);
+      const sum = (r.data.check?.lines || []).reduce((a, l) => a + (l.added || 0), 0);
+      toast.success(sum > 0 ? `Listo: se sumaron ${sum} al stock de la web` : "Listo: quedó revisada");
+      onChanged();
+    } catch (err) {
+      toast.error(errorText(err, "No se pudo guardar"), { duration: 8000 });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setLine = (i, v) => setOk((o) => ({ ...o, [i]: v }));
+  const setVar = (i, id, v) => setOk((o) => ({ ...o, [i]: { ...o[i], [id]: v } }));
+  return box("border-amber-300 bg-amber-50", (
+    <>
+      <h4 className="text-xs font-bold uppercase text-amber-900">Devolución: ¿llegó bien?</h4>
+      <p className="text-sm text-amber-950">{returnText(ret, sale)} Cuando llegue, revisalo y contá cuántos llegaron bien: eso vuelve al stock. Lo que no llegó bien no se suma.</p>
+      {plan.map((l) => (
+        <div key={l.index} className="rounded-lg bg-white border border-amber-200 p-2 space-y-1">
+          <div className="text-sm font-semibold text-slate-800">{titleOf(l.index)}</div>
+          <div className="text-xs text-slate-500">Tenían que volver {l.expected}{l.unitsPerSale > 1 ? ` (${l.expected / l.unitsPerSale} pack${l.expected / l.unitsPerSale === 1 ? "" : "s"} de ${l.unitsPerSale})` : ""}.</div>
+          {l.assorted ? (
+            <div className="flex flex-wrap gap-2">
+              {l.variants.map((v) => (
+                <label key={v.variantId} className="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-700">
+                  {v.label} <span className="text-slate-400">(salieron {v.picked})</span> llegaron bien
+                  <input type="number" min="0" max={v.picked} value={ok[l.index]?.[v.variantId] ?? ""} onChange={(e) => setVar(l.index, v.variantId, e.target.value)}
+                    aria-label={`${v.label}: cuántos llegaron bien`} className="w-14 rounded border border-slate-300 px-1 py-0.5 text-sm" />
+                </label>
+              ))}
+            </div>
+          ) : (
+            <label className="flex items-center gap-2 text-xs text-slate-700">
+              Llegaron bien
+              <input type="number" min="0" max={l.expected} value={ok[l.index] ?? ""} onChange={(e) => setLine(l.index, e.target.value)}
+                aria-label={`${titleOf(l.index)}: cuántos llegaron bien`} className="w-16 rounded border border-slate-300 px-1 py-0.5 text-sm" />
+              de {l.expected}
+            </label>
+          )}
+          {!l.add && <p className="text-[11px] text-amber-800">No se va a sumar al stock: {l.why}.</p>}
+          {l.add && added.has(l.index) && (
+            <div className="rounded bg-amber-100 px-2 py-1 text-[11px] text-amber-900 space-y-1">
+              <div>Ojo: después de la devolución, en Mercado Libre se le sumaron {added.get(l.index)} a esta publicación y la web las copió. Si fue por esta devolución, ya están en el stock.</div>
+              <label className="flex items-center gap-1 font-semibold">
+                <input type="checkbox" checked={!!skip[l.index]} onChange={(e) => setSkip((s) => ({ ...s, [l.index]: e.target.checked }))} />
+                Ya están sumadas: no sumarlas de nuevo
+              </label>
+            </div>
+          )}
+        </div>
+      ))}
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={submit} disabled={busy || !valid || !plan.length} className="px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-semibold disabled:opacity-50">
+          {busy ? "Guardando…" : "Confirmar lo que llegó bien"}
+        </button>
+        {!valid && <span className="text-xs text-red-700">Revisá los números: no pueden ser más de los que volvían.</span>}
+      </div>
+    </>
+  ));
+}
+
 /** Fila de la tabla de pedidos (11 columnas, las mismas que una orden). */
 // selected / onToggleSelect: la casilla para bajar las etiquetas de varias ventas juntas (09/12/2026). Solo en las
 // que todavía se pueden imprimir.
 export function MlSaleRow({ sale, onOpen, selected = false, onToggleSelect }) {
-  const st = saleStatus(sale.status);
+  const st = saleBadge(sale); // una devuelta dice «Devuelta» (14/12/2026)
   const units = (sale.items || []).reduce((s, it) => s + it.quantity, 0);
   const photo = (sale.items || [])[0]?.thumbnail || (sale.items || [])[0]?.product?.image || null;
   const selectable = !!onToggleSelect && canPrintLabel(sale);
@@ -125,8 +235,10 @@ export function MlSaleRow({ sale, onOpen, selected = false, onToggleSelect }) {
       <td className="px-4 py-3 hidden lg:table-cell text-xs text-slate-600">{shippingText(sale)}</td>
       <td className="px-4 py-3 whitespace-nowrap">
         <div className="font-semibold text-slate-800">{formatPrice(sale.total)}</div>
-        {sale.status !== "cancelled" && <div className="text-[11px] text-slate-500">{sale.netPending ? "te deja ML: calculando…" : `te deja ML ${formatPrice(sale.net)}`}</div>}
+        {(sale.status !== "cancelled" || sale.ret) && <div className="text-[11px] text-slate-500">{sale.netPending ? "te deja ML: calculando…" : `te deja ML ${formatPrice(sale.net)}`}</div>}
         {sale.assortedPending && <div className="text-[11px] font-semibold text-amber-700">Falta descontar el surtido</div>}
+        {/* Devuelta: resaltada hasta revisar si llegó bien (14/12/2026, el dueño: «dejalo como resaltado para chequear») */}
+        {sale.ret?.pending && <div className="text-[11px] font-semibold text-amber-700">Devolución: falta revisar si llegó bien</div>}
         {/* Pagada que no suma en el Dashboard: por qué (14/12/2026, los links del Dashboard llevan acá) */}
         {sale.uncounted && <div className="text-[11px] text-amber-700 whitespace-normal max-w-[13rem]">No suma en el Dashboard: {sale.uncounted.join("; ")}</div>}
       </td>
@@ -281,7 +393,8 @@ export function MlSaleModal({ orderId, onClose, onChanged }) {
     }
   };
 
-  const st = sale ? saleStatus(sale.status) : null;
+  const st = sale ? saleBadge(sale) : null;
+  const gone = sale?.status === "cancelled" && !sale?.ret; // cancelada antes de salir: no deja nada (14/12/2026)
   const money = sale ? saleMoney(sale) : null;
   const mv = sale?.moneyView || {}; // el detalle de lo que queda (impuestos, envío Flex), lo arma el backend
   const ship = sale?.shipping;
@@ -332,6 +445,9 @@ export function MlSaleModal({ orderId, onClose, onChanged }) {
                 </div>
               </div>
 
+              {/* Devuelta (14/12/2026): arriba de todo lo demás, para revisarla */}
+              {sale.ret && <ReturnBox key={sale.ret.check ? "revisada" : "pendiente"} sale={sale} onChanged={() => { load(); onChanged?.(); }} />}
+
               <div className="rounded-xl border border-slate-200 p-3 space-y-2">
                 <h4 className="text-xs font-bold uppercase text-slate-500">Productos</h4>
                 {(sale.items || []).map((it, i) => (
@@ -371,9 +487,17 @@ export function MlSaleModal({ orderId, onClose, onChanged }) {
                       {mv.bonus > 0 && <Row label="Bonificación por envío (Flex)">+ {formatPrice(mv.bonus)}</Row>}
                       {mv.flexCharge > 0 && <Row label="Cargo de Flex">− {formatPrice(mv.flexCharge)}</Row>}
                       <Row label="Envío a tu cargo">{sale.shippingCost == null ? "calculando…" : `− ${formatPrice(sale.shippingCost)}`}</Row>
+                      {mv.refund?.shipping > 0 && <Row label="Envío devuelto">+ {formatPrice(mv.refund.shipping)}</Row>}
                     </>
                   )}
-                  {sale.status !== "cancelled" && (
+                  {/* Lo devuelto (14/12/2026): lo que se le devolvió al comprador se resta; lo que Mercado Libre le devolvió a la
+                      tienda se suma; y el envío de vuelta, si lo pagó la tienda */}
+                  {mv.refund?.amount > 0 && <Row label="Devuelto al comprador">− {formatPrice(mv.refund.amount)}</Row>}
+                  {mv.refund?.fee > 0 && <Row label="Comisión devuelta">+ {formatPrice(mv.refund.fee)}</Row>}
+                  {sale.ret && (sale.ret.shipmentId || mv.returnCharge == null) && (
+                    <Row label="Envío de vuelta">{mv.returnCharge == null ? "calculando…" : mv.returnCharge > 0 ? `− ${formatPrice(mv.returnCharge)}` : `lo pagó otro${sale.ret.shipCost?.total > 0 ? ` (${formatPrice(sale.ret.shipCost.total)})` : ""}`}</Row>
+                  )}
+                  {!gone && (
                     <Row label="Impuestos y retenciones">{sale.taxes == null ? (mv.taxesError ? "no se pudieron leer" : "calculando…") : `− ${formatPrice(Math.round((sale.taxes + (mv.shipHere !== false ? mv.bonusTax || 0 : 0)) * 100) / 100)}`}</Row>
                   )}
                   {sale.taxes != null && (mv.taxLines?.length > 0 || (mv.shipHere !== false && mv.bonusTax > 0)) && (
@@ -385,15 +509,16 @@ export function MlSaleModal({ orderId, onClose, onChanged }) {
                   {mv.taxesError && sale.taxes == null && <p className="text-[11px] text-amber-700">No se pudieron leer los impuestos en Mercado Pago ({mv.taxesError}). Se vuelve a probar solo cada 15 minutos.</p>}
                   <div className="border-t border-slate-200 pt-1"><Row label="Te deja Mercado Libre" strong>{money.net == null ? "calculando…" : formatPrice(money.net)}</Row></div>
                   <p className="text-[11px] text-slate-400">
-                    Es lo mismo que el «Total» del detalle de cobro de Mercado Libre{mv.together > 1 ? ` (en un paquete, Mercado Libre muestra el total de las ${mv.together} ventas juntas)` : ""}. Todavía no resta el costo del producto{mv.flex && sale.status !== "cancelled" ? " ni la moto (van abajo)" : " (va abajo)"}.
+                    Es lo mismo que el «Total» del detalle de cobro de Mercado Libre{mv.together > 1 ? ` (en un paquete, Mercado Libre muestra el total de las ${mv.together} ventas juntas)` : ""}. Todavía no resta el costo del producto{mv.flex && !gone ? " ni la moto (van abajo)" : " (va abajo)"}.
                   </p>
-                  {money.cost != null && <Row label="Costo (guardado en la venta)">− {formatPrice(money.cost)}</Row>}
+                  {gone && <p className="text-[11px] text-slate-500">Cancelada antes de salir: Mercado Libre le devolvió todo al comprador y la venta no deja nada.</p>}
+                  {money.cost != null && <Row label={sale.ret ? "Costo de lo que no volvió bien" : "Costo (guardado en la venta)"}>− {formatPrice(money.cost)}</Row>}
                   {/* Flex: la moto (14/12/2026). En un paquete va en una sola venta, como el envío. */}
-                  {mv.flex && sale.status !== "cancelled" && (mv.shipHere === false
+                  {mv.flex && !gone && (mv.shipHere === false
                     ? <Row label="Envío en moto">va en la venta …{String(mv.shipLead).slice(-6)} del mismo paquete</Row>
                     : <MlFlexDelivery sale={sale} onSaved={() => { load(); onChanged?.(); }} />)}
                   {money.profit != null && <Row label="Ganancia estimada" strong><span className={money.profit < 0 ? "text-red-600" : "text-emerald-700"}>{formatPrice(money.profit)}</span></Row>}
-                  {money.missing && sale.status !== "cancelled" && <p className="text-[11px] text-amber-700">{money.missing}</p>}
+                  {money.missing && !gone && <p className="text-[11px] text-amber-700">{money.missing}</p>}
                 </div>
                 <div className="rounded-xl border border-slate-200 p-3 space-y-1">
                   <h4 className="text-xs font-bold uppercase text-slate-500">Entrega</h4>

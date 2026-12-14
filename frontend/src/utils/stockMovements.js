@@ -14,6 +14,7 @@ const REASON_LABELS = {
   VENTA_ML:       "Venta en Mercado Libre",
   CAMBIO_ML:      "Cambio en Mercado Libre",
   VINCULO_ML:     "Vínculo con Mercado Libre",
+  DEVOLUCION_ML:  "Devolución de Mercado Libre",
 };
 
 export function reasonLabel(reason) {

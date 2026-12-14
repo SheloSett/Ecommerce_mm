@@ -423,6 +423,16 @@ function getPack(token, packId, opts = {}) {
 function searchClaims(token, opts = {}) {
   return call({ path: "/post-purchase/v1/claims/search?status=opened&limit=50", token, ...opts });
 }
+// Los reclamos de una venta (14/12/2026, devoluciones: mlReturns.js). Sin resource no deja buscar.
+function searchClaimsByOrder(token, orderId, opts = {}) {
+  if (!isId("order", String(orderId ?? ""))) return Promise.resolve(bad("Venta inválida"));
+  return call({ path: `/post-purchase/v1/claims/search?resource=order&resource_id=${orderId}`, token, ...opts });
+}
+// La devolución de un reclamo: el envío de vuelta, su estado y cuántas unidades vuelven (404 si no hay devolución).
+function getClaimReturn(token, claimId, opts = {}) {
+  if (!numId(claimId)) return Promise.resolve(bad("Reclamo inválido"));
+  return call({ path: `/post-purchase/v2/claims/${claimId}/returns`, token, ...opts });
+}
 function getClaim(token, claimId, opts = {}) {
   if (!numId(claimId)) return Promise.resolve(bad("Reclamo inválido"));
   return call({ path: `/post-purchase/v1/claims/${claimId}`, token, ...opts });
@@ -463,5 +473,5 @@ module.exports = {
   domainDiscovery, getCategory, getCategoryAttributes, listingPrices, searchBySku, validateItem, createItem, setDescription, getDescription, getTrends,
   searchOrders, getOrder, getMpPayment, getBillingInfo, getBillingInfoById, getShipment, getShipmentCosts, getShipmentLabel, getShipmentLabels,
   searchQuestions, getQuestion, itemAnsweredQuestions, answerQuestion, unreadMessages, getConversation, sendMessage, getPack,
-  searchClaims, getClaim, getClaimDetail, getClaimMessages, sendClaimMessage,
+  searchClaims, getClaim, getClaimDetail, getClaimMessages, sendClaimMessage, searchClaimsByOrder, getClaimReturn,
 };

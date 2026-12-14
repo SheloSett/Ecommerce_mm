@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canPrintLabel, saleStatus, shippingText, paymentText, buyerText, saleMoney, uncountedLink, uncountedRange } from "./mlSales.js";
+import { canPrintLabel, saleStatus, saleBadge, returnText, shippingText, paymentText, buyerText, saleMoney, uncountedLink, uncountedRange } from "./mlSales.js";
 
 test("las que no suman en el Dashboard: el link a Órdenes y el período del cartel", () => {
   assert.equal(uncountedLink("2026-11-01", "2026-11-30"), "/admin/ordenes?tab=mercadolibre&sinContar=1&desde=2026-11-01&hasta=2026-11-30");
@@ -51,4 +51,28 @@ test("la plata en Flex: se resta lo de la moto; si falta la zona no se inventa l
   assert.match(saleMoney(flex(null)).missing, /moto/);
   assert.equal(saleMoney(flex(0)).profit, 30000, "va en otra venta del paquete o sin gasto");
   assert.equal(saleMoney({ ...sale, moneyView: { flex: false, deliveryCost: 0 } }).profit, 30000);
+});
+
+// Devoluciones (14/12/2026): la devuelta cuenta lo que dejó menos lo que no volvió bien; hasta revisar, no se inventa
+test("devuelta: la etiqueta, en qué está y la plata (costo solo de lo que no volvió bien)", () => {
+  const ret = (extra) => ({ comesBack: true, shipmentStatus: "delivered", pending: true, check: null, lines: [{ index: 0, back: 7, lost: null }], ...extra });
+  const sale = (r) => ({ status: "cancelled", net: 4960.06, netPending: false, items: [{ quantity: 7, cost: 500, product: { id: 218 } }], moneyView: { deliveryCost: 4500 }, ret: r });
+  assert.deepEqual(saleBadge(sale(ret())), { text: "Devuelta", tone: "amber" });
+  assert.deepEqual(saleBadge({ status: "cancelled" }), { text: "Cancelada", tone: "red" });
+  assert.equal(returnText(ret()), "Vuelve el producto: ya llegó.");
+  assert.match(returnText(ret({ comesBack: false })), /se quedó con el producto/);
+  assert.match(returnText(ret({ comesBack: null, error: "falla 500" })), /No se pudo leer la devolución.*falla 500/);
+  assert.equal(returnText(ret({ comesBack: null })), "Leyendo la devolución en Mercado Libre…");
+  // Sin revisar: no hay costo ni ganancia, y lo dice
+  let m = saleMoney(sale(ret()));
+  assert.deepEqual([m.cost, m.profit], [null, null]);
+  assert.match(m.missing, /revisar si llegó bien/);
+  // Revisada: se perdieron 2 de 7
+  m = saleMoney(sale(ret({ lines: [{ index: 0, back: 7, lost: 2 }] })));
+  assert.deepEqual([m.cost, m.profit, m.missing], [1000, -539.94, null]);
+  // Llegó todo bien: aunque el producto no tenga costo, no se pierde nada
+  m = saleMoney({ ...sale(ret({ lines: [{ index: 0, back: 7, lost: 0 }] })), items: [{ quantity: 7, product: null }] });
+  assert.deepEqual([m.cost, m.profit], [0, 460.06]);
+  // Una cancelada antes de salir no tiene ganancia
+  assert.equal(saleMoney({ ...sale(null), net: 0 }).profit, null);
 });

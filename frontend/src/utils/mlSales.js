@@ -15,6 +15,27 @@ const STATUS = {
 export function saleStatus(status) {
   return STATUS[status] || { text: status || "Sin estado", tone: "slate" };
 }
+// La etiqueta de la venta en la lista y el detalle (14/12/2026): una cancelada después de salir es una «Devuelta».
+export function saleBadge(sale) {
+  if (sale?.ret) return sale.ret.comesBack === false ? { text: "Devuelta la plata", tone: "red" } : { text: "Devuelta", tone: "amber" };
+  return saleStatus(sale?.status);
+}
+
+// ── Devoluciones (14/12/2026) ──
+// El envío de vuelta (el de la devolución)
+const RET_SHIP = {
+  pending: "el comprador todavía no lo despachó", ready_to_ship: "el comprador todavía no lo despachó", handling: "el comprador todavía no lo despachó",
+  shipped: "en camino de vuelta", delivered: "ya llegó", not_delivered: "el correo no lo pudo entregar", cancelled: "el envío de vuelta se canceló",
+};
+/** En qué está la devolución, en una frase. */
+export function returnText(ret, sale) {
+  if (!ret) return null;
+  if (ret.comesBack === null) return ret.error ? `No se pudo leer la devolución en Mercado Libre (${ret.error}). Se vuelve a probar sola.` : "Leyendo la devolución en Mercado Libre…";
+  if (ret.comesBack === false) return "El comprador se quedó con el producto (no hay devolución): se pierde su costo.";
+  if (ret.shipmentStatus) return `Vuelve el producto: ${RET_SHIP[ret.shipmentStatus] || ret.shipmentStatus}.`;
+  if (sale?.shipping?.status === "not_delivered") return "No se pudo entregar: el paquete vuelve por el correo.";
+  return "Vuelve el producto.";
+}
 
 const SHIP_STATUS = {
   pending: "Pendiente", handling: "Preparando", ready_to_ship: "Lista para despachar", shipped: "En camino",
@@ -82,21 +103,26 @@ export function uncountedRange({ dateFrom, dateTo } = {}) {
 // La plata de una venta: lo que se sabe y lo que falta. cost/profit solo si TODAS las líneas están vinculadas
 // con un producto de la web que tiene costo en pesos. Desde el 14/12/2026 en Flex también se resta lo de la moto
 // (moneyView.deliveryCost, lo arma el backend: 0 si no es Flex o va en otra venta del paquete; null si falta la zona).
+// Una devuelta (14/12/2026, sale.ret): el costo es solo el de lo que no volvió bien (ret.lines[].lost; null hasta revisar).
 export function saleMoney(sale) {
   const items = sale?.items || [];
-  const linked = items.length > 0 && items.every((it) => it.product);
+  const ret = sale?.ret || null;
+  const units = items.map((it, i) => (ret ? ret.lines?.[i]?.lost ?? null : it.quantity));
+  const unknown = !!ret && units.some((u) => u == null);
+  const counts = (i) => units[i] == null || units[i] > 0;
+  const linked = items.length > 0 && items.every((it, i) => it.product || !counts(i));
   // El costo guardado en la venta (el del día en que se supo); si todavía no se guardó, el del producto hoy.
   const costOf = (it) => (it.cost != null ? it.cost : it.product && it.product.cost != null && (it.product.currency || "ARS") === "ARS" ? it.product.cost : null);
-  const withCost = items.length > 0 && items.every((it) => costOf(it) != null);
-  const cost = withCost ? Math.round(items.reduce((s, it) => s + costOf(it) * it.quantity, 0) * 100) / 100 : null;
+  const withCost = items.length > 0 && items.every((it, i) => costOf(it) != null || !counts(i));
+  const cost = withCost && !unknown ? Math.round(items.reduce((s, it, i) => s + (units[i] ? costOf(it) * units[i] : 0), 0) * 100) / 100 : null;
   const net = sale?.netPending ? null : sale?.net ?? null;
   const mv = sale?.moneyView || {};
   const delivery = mv.deliveryCost === undefined ? 0 : mv.deliveryCost;
   return {
     linked, cost, net, delivery,
     // Antes (hasta el 14/12/2026): net − cost
-    profit: cost != null && net != null && delivery != null && sale.status !== "cancelled" ? Math.round((net - cost - delivery) * 100) / 100 : null,
-    missing: !items.length ? null : !linked ? "Hay productos sin vincular con la web: no se puede saber el costo." : !withCost ? "Algún producto vinculado no tiene costo cargado en pesos."
+    profit: cost != null && net != null && delivery != null && (sale.status !== "cancelled" || !!ret) ? Math.round((net - cost - delivery) * 100) / 100 : null,
+    missing: !items.length ? null : unknown ? (ret.comesBack === null ? "Todavía no se sabe si vuelve el producto (se lee de Mercado Libre)." : "Falta revisar si llegó bien la devolución (arriba).") : !linked ? "Hay productos sin vincular con la web: no se puede saber el costo." : !withCost ? "Algún producto vinculado no tiene costo cargado en pesos."
       : delivery == null ? "Falta el gasto de la moto: elegí la zona arriba." : null,
   };
 }

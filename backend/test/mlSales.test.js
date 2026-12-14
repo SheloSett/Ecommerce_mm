@@ -233,7 +233,7 @@ describe("ventas de Mercado Libre", () => {
     db.mlListing.push({ id: 1, itemId: "MLA2340672061", variationId: "", poolId: 3, title: "Tapa", status: "active", thumbnail: "https://http2.mlstatic.com/x.jpg" });
     await mlSales.sync(ctx());
     const r = await mlSales.summary({});
-    assert.deepEqual(r, { counted: 1, revenue: 59998, net: 40558.32, cost: 10000, delivery: 0, profit: 30558.32, skipped: 1, skippedNet: 8500 });
+    assert.deepEqual(r, { counted: 1, revenue: 59998, net: 40558.32, cost: 10000, delivery: 0, profit: 30558.32, skipped: 1, skippedNet: 8500, returns: 0 });
     assert.equal((await mlSales.summary({ to: new Date("2026-01-01") })).counted, 0);
     assert.equal((await mlSales.get("2000001111222333")).items[0].thumbnail, "https://http2.mlstatic.com/x.jpg");
   });

@@ -382,8 +382,20 @@ async function saleAssortedUndo(req, res) {
     res.status(500).json({ error: "No se pudo deshacer" });
   }
 }
+// Devoluciones (14/12/2026): «¿Llegó bien?» de una venta devuelta. body.lines: [{ index, ok }] o, en un surtido,
+// [{ index, variants: [{ variantId, ok }] }]. Suma al stock lo que llegó bien (si la web había descontado la venta).
+async function saleReturnCheck(req, res) {
+  try {
+    const r = await require("../services/ml/mlReturns").checkReturn(req.params.orderId, req.body, actorOf(req.user));
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+    res.json(r);
+  } catch (err) {
+    console.error("[mercadolibre] devolución:", err);
+    res.status(500).json({ error: "No se pudo guardar la revisión de la devolución" });
+  }
+}
 async function refreshSales(req, res) {
-  const days = Math.min(90, Math.max(0, parseInt(req.body?.days, 10) || 0)) || null;
+  const days =Math.min(90, Math.max(0, parseInt(req.body?.days, 10) || 0)) || null;
   // Si justo las está trayendo sola (cada 10 minutos, o completando envíos), no es un error.
   if (mlSales.status().running) return res.json({ ok: true, running: true });
   const r = await mlSales.sync({}, { days });
@@ -430,7 +442,7 @@ async function saleLabels(req, res) {
 
 module.exports = {
   linkBySkuPlan, linkBySkuApply, linkByTitlePlan, linkByTitleApply, activateMatchingPlan, activateMatchingApply,
-  saleAssorted, saleAssortedUndo,
+  saleAssorted, saleAssortedUndo, saleReturnCheck,
   listSales, getSale, refreshSales, saleLabel, saleLabels, salesSummary, saleDelivery,
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,

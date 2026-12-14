@@ -36,6 +36,7 @@ const REASONS = Object.freeze({
   VENTA_ML:       "VENTA_ML",       // venta en Mercado Libre (services/ml/mlSync.js)
   CAMBIO_ML:      "CAMBIO_ML",      // otro cambio hecho en Mercado Libre: carga a mano, cancelación, el publicador
   VINCULO_ML:     "VINCULO_ML",     // número elegido al activar el vínculo de un producto con Mercado Libre
+  DEVOLUCION_ML:  "DEVOLUCION_ML",  // volvió bien de una devolución de Mercado Libre («¿Llegó bien?», 14/12/2026, mlReturns.js)
 });
 const VALID_REASONS = new Set(Object.values(REASONS));
 

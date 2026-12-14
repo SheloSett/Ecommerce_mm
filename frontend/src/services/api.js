@@ -181,6 +181,8 @@ export const mlApi = {
   // Surtidos: qué variantes salieron en una venta (descuenta el stock) y deshacerlo (09/12/2026)
   saleAssorted:     (orderId, index, picks) => api.post(`/ml/sales/${orderId}/assorted`, { index, picks }, { timeout: 30000 }),
   saleAssortedUndo: (orderId, index) => api.delete(`/ml/sales/${orderId}/assorted/${index}`, { timeout: 30000 }),
+  // Devoluciones: «¿Llegó bien?» (14/12/2026). lines: [{ index, ok, skip? }] o, en un surtido, [{ index, variants: [{ variantId, ok }] }]
+  saleReturnCheck:  (orderId, lines) => api.post(`/ml/sales/${orderId}/return-check`, { lines }, { timeout: 30000 }),
   saleLabels:   (orderIds, format = "zip") => api.post("/ml/sales/labels", { orderIds, format }, { responseType: "blob", timeout: 90000 }),
   // Preguntas, mensajes y reclamos (09/12/2026). inbox(true): consulta Mercado Libre antes de responder.
   inbox:          (refresh = false) => api.get("/ml/inbox", { params: refresh ? { refresh: 1 } : {}, timeout: 60000 }),

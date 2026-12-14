@@ -49,6 +49,8 @@ router.post("/sales/:orderId/assorted",          authMiddleware, adminMiddleware
 router.delete("/sales/:orderId/assorted/:index", authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.saleAssortedUndo);
 // Flex: la zona de la moto a mano (14/12/2026)
 router.put("/sales/:orderId/delivery",          authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.saleDelivery);
+// Devoluciones: «¿Llegó bien?» suma al stock lo que volvió bien (14/12/2026)
+router.post("/sales/:orderId/return-check",     authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.saleReturnCheck);
 router.post("/sales/refresh",        authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.refreshSales);
 router.get("/sales/:orderId",        authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.getSale);
 router.get("/sales/:orderId/label",  authMiddleware, adminMiddleware, requireAnyPermission("ordenes"), ml.saleLabel);

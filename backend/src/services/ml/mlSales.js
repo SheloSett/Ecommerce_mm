@@ -14,6 +14,8 @@ const api = require("./mlApi");
 const mlPublish = require("./mlPublish");
 const { makeCtx, brake } = require("./mlSync");
 const flex = require("./mlFlexDelivery"); // gasto de la moto en Flex (14/12/2026)
+const R = require("./mlReturnRules"); // canceladas y devueltas (14/12/2026)
+const returns = require("./mlReturns");
 const JSZip = require("jszip"); // el .zip de las etiquetas, como el que baja Mercado Libre (09/12/2026)
 
 const FIRST_DAYS = 30;            // la primera vez: los últimos 30 días
@@ -217,14 +219,22 @@ function shipMoney(sale) {
  * shipHere: en un paquete el envío es uno solo para varias ventas, y va en una sola (ver shipLeads).
  * Antes (hasta el 11/12/2026): total − comisión − envío a cargo del vendedor, sin impuestos ni lo de Flex.
  */
+// Desde el 14/12/2026 con lo devuelto (mlReturnRules): lo que se le devolvió al comprador se resta y lo que Mercado
+// Libre le devolvió a la tienda (comisión, envío) se suma; en una devuelta, también el envío de vuelta si lo pagó la
+// tienda. Una cancelada antes de salir deja 0 (Mercado Libre devuelve todo). Antes: cualquier cancelada, 0.
 function netOf(sale, { shipHere = true } = {}) {
-  if (sale.status === "cancelled") return 0;
-  return round(num(sale.total) - num(sale.saleFee) - num(sale.taxes) + (shipHere ? shipMoney(sale).total : 0));
+  if (R.cancelledBefore(sale)) return 0;
+  const r = sale.money?.refund || {};
+  const ship = shipHere ? shipMoney(sale).total + num(r.shipping) : 0;
+  return round(num(sale.total) - num(r.amount) - (num(sale.saleFee) - num(r.fee)) - num(sale.taxes) + ship - num(R.returnChargeOf(sale)));
 }
-/** Todavía falta algo para saber lo que queda: el envío, lo de Flex o los impuestos. */
+/** Todavía falta algo para saber lo que queda: el envío, lo de Flex, los impuestos, lo devuelto o el envío de vuelta. */
 function netPendingOf(sale) {
-  if (sale.status === "cancelled") return false;
-  return sale.shippingCost == null || (!!sale.shippingId && !sale.money?.ship) || sale.taxes == null;
+  if (R.cancelledBefore(sale)) return false;
+  if (sale.shippingCost == null || (!!sale.shippingId && !sale.money?.ship) || sale.taxes == null) return true;
+  // Lo devuelto sin leer, o leído antes de que cambiara un pago (no se muestra un número viejo como si fuera el final)
+  if (R.needsRefundRead(sale)) return true;
+  return R.returnChargeOf(sale) == null;
 }
 
 // En un paquete, varias ventas comparten un envío: lo del envío va en UNA (la de número más bajo, sin cancelar).
@@ -246,17 +256,22 @@ async function shipLeads(rows) {
 }
 const isShipHere = (s, leads) => !s.shippingId || !leads.has(s.shippingId) || leads.get(s.shippingId).lead === s.orderId;
 
-/** Los impuestos de los pagos aprobados de la venta, de Mercado Pago. */
+/**
+ * Los impuestos de los pagos de la venta, de Mercado Pago, y lo devuelto (14/12/2026: refund, ver mlReturnRules).
+ * Antes solo los pagos aprobados: los de una venta devuelta quedan "refunded" y también cuentan.
+ */
 async function paymentTaxes(token, sale, ctx) {
-  const ids = (Array.isArray(sale.payments) ? sale.payments : []).filter((p) => p?.status === "approved" && p.id).map((p) => String(p.id));
+  const ids = (Array.isArray(sale.payments) ? sale.payments : []).filter((p) => (p?.status === "approved" || R.REFUNDISH.has(p?.status)) && p.id).map((p) => String(p.id));
   if (!ids.length) return { ok: false, error: "La venta no tiene un pago aprobado" };
   const parts = [];
+  const refunds = [];
   for (const id of ids) {
     const r = await api.getMpPayment(token, id, { fetchImpl: ctx.fetchImpl });
     if (!r.ok) return { ok: false, error: `Mercado Pago, pago ${id}: ${r.message}`.slice(0, 200), limited: r.kind === "rate_limit" ? r : null };
     parts.push(taxesFromPayment(r.data));
+    refunds.push(R.refundFromPayment(r.data));
   }
-  return { ok: true, ...mergeTaxes(parts) };
+  return { ok: true, ...mergeTaxes(parts), refund: { ...R.mergeRefunds(refunds), key: R.refundKeyOf(sale) } };
 }
 
 // ── El costo de cada venta ──
@@ -276,8 +291,9 @@ function keepCosts(items, oldItems) {
   });
 }
 async function freezeCosts(now = new Date()) {
-  const rows = await prisma.mlSale.findMany({ where: { status: { not: "cancelled" } }, orderBy: { dateCreated: "desc" }, take: 3000 });
-  const todo = rows.filter((s) => (Array.isArray(s.items) ? s.items : []).some((it) => it.cost == null));
+  // También las devueltas (14/12/2026): lo que no vuelve bien se pierde a su costo
+  const rows = await prisma.mlSale.findMany({ where: { OR: [{ status: { not: "cancelled" } }, { shippingId: { not: null } }] }, orderBy: { dateCreated: "desc" }, take: 3000 });
+  const todo = rows.filter((s) => !R.cancelledBefore(s) && (Array.isArray(s.items) ? s.items : []).some((it) => it.cost == null));
   if (!todo.length) return 0;
   let n = 0;
   for (const s of await attachProducts(todo)) {
@@ -326,14 +342,17 @@ async function details(token, sale, ctx, billingId = null) {
     money.ship = { buyerPaid: 0, bonus: 0, flexCharge: 0 };
   }
   // Impuestos y retenciones (Mercado Pago), si todavía no se saben. Van por su cuenta: si fallan no frenan lo demás,
-  // quedan sin saber (nunca 0) y se reintentan (TAXES_RETRY_MS).
-  if (sale.status === "paid" && sale.taxes == null) {
+  // quedan sin saber (nunca 0) y se reintentan (TAXES_RETRY_MS). Desde el 14/12/2026 también en una venta devuelta
+  // (cancelada después de salir) y cuando cambió un pago con plata devuelta: se vuelven a leer con lo devuelto.
+  const cur = { ...sale, shipping: out.shipping || sale.shipping };
+  if (((sale.status === "paid" || R.isReturnCase(cur)) && sale.taxes == null) || R.needsRefundRead(cur)) {
     const t = await paymentTaxes(token, sale, ctx);
     out.taxesAt = ctx.now();
     if (t.ok) {
       out.taxes = t.total;
       money.taxes = { lines: t.lines, dcRate: t.dcRate };
       money.taxesError = null;
+      if (R.isReturnCase(cur) || R.hasRefund(cur)) money.refund = t.refund;
     } else if (sale.prevTaxes != null) {
       // Ya se sabían (la venta cambió por otra cosa, por ejemplo el envío): se conservan
       out.taxes = sale.prevTaxes;
@@ -443,17 +462,38 @@ async function sync(rawCtx = {}, { days = null } = {}) {
     // Ventas pagadas sin los impuestos (las de antes del 11/12/2026, o Mercado Pago falló): de a poco, con lo que
     // sobre del cupo de esta pasada.
     if (used < MAX_DETAILS && !braked) {
+      const retryBefore = new Date(ctx.now().getTime() - TAXES_RETRY_MS);
       const noTaxes = await prisma.mlSale.findMany({
-        where: { status: "paid", taxes: null, OR: [{ taxesAt: null }, { taxesAt: { lt: new Date(ctx.now().getTime() - TAXES_RETRY_MS) } }] },
+        where: { status: "paid", taxes: null, OR: [{ taxesAt: null }, { taxesAt: { lt: retryBefore } }] },
         orderBy: { dateCreated: "desc" }, take: MAX_DETAILS - used,
       });
-      for (const sale of noTaxes) {
-        const d = await details(s.token, sale, ctx);
+      // Devueltas (canceladas después de salir) y pagadas con plata devuelta (14/12/2026): lo devuelto, de Mercado Pago
+      const recent = await prisma.mlSale.findMany({
+        where: { status: { in: ["paid", "cancelled"] }, dateCreated: { gte: new Date(ctx.now().getTime() - returns.RETURN_DAYS * 86400000) }, OR: [{ taxesAt: null }, { taxesAt: { lt: retryBefore } }] },
+        select: { orderId: true, status: true, shippingId: true, shipping: true, payments: true, money: true, taxes: true, dateCreated: true },
+        orderBy: { dateCreated: "desc" }, take: 5000,
+      });
+      const refundDue = recent.filter((r) => !noTaxes.some((n) => n.orderId === r.orderId) && ((R.isReturnCase(r) && r.taxes == null) || R.needsRefundRead(r)));
+      for (const sale of [...noTaxes, ...refundDue].slice(0, MAX_DETAILS - used)) {
+        // prevTaxes: si Mercado Pago falla, no se borran los impuestos que ya se sabían
+        const d = await details(s.token, { ...sale, prevTaxes: sale.taxes ?? null }, ctx);
+        used++;
         await keepDetails(sale, d);
-        if (d.limited) { await brake(ctx, d.limited.retryAfterMs); wanted = true; break; }
+        if (d.limited) { await brake(ctx, d.limited.retryAfterMs); wanted = true; braked = true; break; }
         await ctx.sleep?.(150);
       }
     }
+    // La devolución de las ventas devueltas (el envío de vuelta, cuántas vuelven, lo que costó), con lo que sobre del
+    // cupo. Una falla acá no frena la carga de ventas: queda anotada en la venta y se reintenta.
+    if (used < MAX_DETAILS && !braked) {
+      try {
+        const rr = await returns.refreshReturns(s.token, s.account.mlUserId, ctx, Math.min(20, MAX_DETAILS - used));
+        if (rr.limited) { await brake(ctx, rr.limited.retryAfterMs); wanted = true; }
+      } catch (err) {
+        console.error("[mercadolibre] devoluciones:", err.message);
+      }
+    }
+    await returns.undoCancelledAssorted(); // no lanza
     await freezeCosts();
     await flex.freezeDeliveries(ctx.now()); // no lanza
     state = { at: ctx.now(), ok: true, error: null, saved, running: false };
@@ -556,33 +596,67 @@ async function attachProducts(sales) {
 // "sin contar" al que llevan los links del Dashboard, 14/12/2026): es la misma función para que los números coincidan.
 // El costo es el guardado en la venta (ver freezeCosts); si todavía no se guardó (se vinculó recién), el del producto hoy.
 const costOf = (it) => (it.cost != null ? it.cost : it.product && it.product.cost != null && (it.product.currency || "ARS") === "ARS" ? it.product.cost : null);
+// Una devuelta (cancelada después de salir, 14/12/2026) también cuenta: lo que te deja (ver netOf) menos lo que no volvió
+// bien a su costo. Hasta revisar si llegó bien (o leer la devolución) no se sabe lo perdido, y no suma.
 function dashboardOf(s, leads) {
   const items = Array.isArray(s.items) ? s.items : [];
   const shipHere = isShipHere(s, leads);
   const delivery = flex.deliveryCostOf(s, { shipHere });
+  const ret = R.isReturnCase(s);
+  // Unidades que cuestan: todas en una venta; en una devuelta, las perdidas (null: todavía no se sabe)
+  const units = items.map((it, i) => (ret ? R.lostOf(s, i) : it.quantity));
+  const counts = (i) => units[i] == null || units[i] > 0;
   const why = [];
   if (!items.length) why.push("la venta no trae productos");
-  if (items.some((it) => costOf(it) == null && !it.product)) why.push("falta vincular un producto con la web");
-  if (items.some((it) => costOf(it) == null && it.product)) why.push("falta el costo en pesos de un producto");
+  if (ret) {
+    const back = R.comesBack(s);
+    if (back === null) why.push(s.returnInfo?.error ? "no se pudo leer la devolución en Mercado Libre" : "falta leer la devolución en Mercado Libre");
+    else if (units.some((u) => u == null)) why.push("falta revisar si llegó bien la devolución");
+  }
+  if (items.some((it, i) => counts(i) && costOf(it) == null && !it.product)) why.push("falta vincular un producto con la web");
+  if (items.some((it, i) => counts(i) && costOf(it) == null && it.product)) why.push("falta el costo en pesos de un producto");
   if (netPendingOf(s)) why.push("Mercado Libre todavía no pasó lo que te deja");
   if (delivery == null) why.push("falta la zona de la moto");
-  const cost = why.length ? null : items.reduce((a, it) => a + costOf(it) * it.quantity, 0);
+  const cost = why.length ? null : round(items.reduce((a, it, i) => a + (units[i] ? costOf(it) * units[i] : 0), 0));
   return { ready: !why.length, why, net: netOf(s, { shipHere }), cost, delivery };
 }
 
-// Pagada que no suma en el Dashboard: por qué (null si suma o si no está pagada)
+// Pagada (o devuelta) que no suma en el Dashboard: por qué (null si suma, o si no está pagada ni devuelta)
 function uncountedWhy(s, leads) {
-  if (s.status !== "paid") return null;
+  if (s.status !== "paid" && !R.isReturnCase(s)) return null;
   const { why } = dashboardOf(s, leads);
   return why.length ? why : null;
 }
+// La devolución de una venta devuelta, para el panel (null si no es una devuelta). comesBack: vuelve la mercadería
+// (true), se la quedó el comprador (false) o todavía no se sabe (null). pending: falta contestar «¿Llegó bien?».
+function returnView(s) {
+  if (!R.isReturnCase(s)) return null;
+  const r = s.returnInfo && typeof s.returnInfo === "object" ? s.returnInfo : {};
+  const back = R.comesBack(s);
+  const items = Array.isArray(s.items) ? s.items : [];
+  return {
+    comesBack: back, readAt: r.at || null, error: r.error || null,
+    status: r.ret?.status || null, shipmentStatus: r.ret?.shipmentStatus || null,
+    createdAt: r.ret?.createdAt || null, closedAt: r.ret?.closedAt || null,
+    shipCost: r.ret?.shipCost || null, shipmentId: r.ret?.shipmentId || null,
+    check: r.check || null, pending: back === true && !r.check,
+    lines: items.map((it, i) => ({ index: i, back: back === false ? 0 : R.returnQtyOf(s, i), lost: R.lostOf(s, i) })),
+  };
+}
+
 const withNet = (s, leads = new Map()) => ({
   ...s, net: netOf(s, { shipHere: isShipHere(s, leads) }), netPending: netPendingOf(s),
   uncounted: uncountedWhy(s, leads),
+  ret: returnView(s),
   moneyView: {
     ...shipMoney(s), shipHere: isShipHere(s, leads), together: s.shippingId ? leads.get(s.shippingId)?.together || 1 : 1,
     shipLead: isShipHere(s, leads) ? null : leads.get(s.shippingId).lead,
     taxLines: Array.isArray(s.money?.taxes?.lines) ? s.money.taxes.lines : [], taxesError: s.money?.taxesError || null,
+    // Lo devuelto (14/12/2026): al comprador, y lo que Mercado Libre le devolvió a la tienda (comisión, envío). returnCharge:
+    // lo que le cobraron a la tienda por el envío de vuelta (null: todavía no se sabe).
+    refund: s.money?.refund ? { amount: num(s.money.refund.amount), fee: num(s.money.refund.fee), shipping: num(s.money.refund.shipping) } : null,
+    returnCharge: R.returnChargeOf(s),
+    cancelledBefore: R.cancelledBefore(s),
     // Flex: lo que se le paga a la moto (14/12/2026). deliveryCost: lo que se resta de la ganancia (0 si no es Flex o
     // va en otra venta del paquete; null si falta saber la zona).
     flex: flex.isFlex(s),
@@ -658,8 +732,11 @@ async function deductAssorted(orderId, index, picks, actor) {
   return { ok: true, picked: after.items[i].picked, short };
 }
 
-/** Deshace un descuento de surtido: devuelve el stock a esas variantes y deja la línea sin descontar. */
-async function undoAssorted(orderId, index, actor) {
+/**
+ * Deshace un descuento de surtido: devuelve el stock a esas variantes y deja la línea sin descontar. reason/note: para
+ * cuando lo hace solo una venta cancelada antes de salir (mlReturns.undoCancelledAssorted, 14/12/2026).
+ */
+async function undoAssorted(orderId, index, actor, { reason = null, note = null } = {}) {
   const l = await loadAssortedLine(orderId, index);
   if (l.error) return { ok: false, ...l };
   const { row, i, item } = l;
@@ -673,8 +750,8 @@ async function undoAssorted(orderId, index, actor) {
     await stock.lockUnits(tx, picked.map((c) => ({ productId: item.product.id, variantId: c.variantId })));
     for (const c of picked) {
       await stock.adjustStock({
-        productId: item.product.id, variantId: c.variantId, delta: c.qty, reason: stock.REASONS.CAMBIO_ML,
-        ref: { type: "ml", id: row.orderId }, actor: actor || "Panel", note: `Se deshizo el descuento de la venta surtida ${row.orderId}`, tx,
+        productId: item.product.id, variantId: c.variantId, delta: c.qty, reason: stock.REASONS[reason] || stock.REASONS.CAMBIO_ML,
+        ref: { type: "ml", id: row.orderId }, actor: actor || "Panel", note: note || `Se deshizo el descuento de la venta surtida ${row.orderId}`, tx,
       });
     }
     const { picked: _p, pickedAt: _a, pickedBy: _b, ...rest } = items[i];
@@ -696,10 +773,13 @@ async function undoAssorted(orderId, index, actor) {
  */
 async function list({ from, to, search, limit, page, status: saleStatus, sort, uncounted = false } = {}) {
   const where = {};
+  // returned (14/12/2026): las devueltas (canceladas después de salir); se filtran acá, como uncounted
+  const returned = !uncounted && saleStatus === "returned";
   if (saleStatus === "paid" || saleStatus === "cancelled") where.status = saleStatus;
+  if (returned) { where.status = "cancelled"; where.shippingId = { not: null }; }
   const f = date(from); const t = date(to);
   if (uncounted) {
-    where.status = "paid";
+    where.status = { in: ["paid", "cancelled"] }; // las devueltas también pueden no sumar (14/12/2026)
     if (f || t) where.dateCreated = { ...(f ? { gte: f } : {}), ...(t ? { lte: t } : {}) };
   } else if (f || t) where.dateCreated = { ...(f ? { gt: f } : {}), ...(t ? { lte: t } : {}) };
   const text = String(search || "").trim().slice(0, 80);
@@ -713,6 +793,16 @@ async function list({ from, to, search, limit, page, status: saleStatus, sort, u
   const take = Math.min(200, Math.max(1, parseInt(limit, 10) || 100));
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
   const orderBy = { dateCreated: sort === "asc" ? "asc" : "desc" };
+  if (returned) {
+    const [all, total] = await Promise.all([prisma.mlSale.findMany({ where, orderBy }), prisma.mlSale.count()]);
+    const back = all.filter(R.isReturnCase);
+    const rows = back.slice((pageNum - 1) * take, pageNum * take);
+    const leads = await shipLeads(rows);
+    return {
+      sales: (await attachProducts(rows)).map((s) => withNet(s, leads)), total, sync: status(),
+      pagination: { page: pageNum, limit: take, total: back.length, totalPages: Math.max(1, Math.ceil(back.length / take)) },
+    };
+  }
   if (uncounted) {
     const [all, total] = await Promise.all([prisma.mlSale.findMany({ where, orderBy }), prisma.mlSale.count()]);
     const leads = await shipLeads(all);
@@ -739,30 +829,53 @@ async function list({ from, to, search, limit, page, status: saleStatus, sort, u
 async function get(orderId, { refresh = false, ctx: rawCtx = {} } = {}) {
   if (!api.isId("order", String(orderId || ""))) return null;
   let row = await prisma.mlSale.findUnique({ where: { orderId: String(orderId) } });
-  if (row && refresh && moving(row)) {
+  if (row && refresh) {
     const ctx = makeCtx(rawCtx);
-    if (!row.detailsAt || ctx.now().getTime() - new Date(row.detailsAt).getTime() > RECHECK_ON_OPEN_MS) {
+    const shipDue = moving(row) && (!row.detailsAt || ctx.now().getTime() - new Date(row.detailsAt).getTime() > RECHECK_ON_OPEN_MS);
+    // Una devuelta (14/12/2026): la devolución también se relee al abrirla, y lo devuelto si cambió un pago
+    const retDue = returns.returnDue(row, ctx.now(), { openMs: RECHECK_ON_OPEN_MS });
+    const refundDue = R.needsRefundRead(row);
+    if (shipDue || retDue || refundDue) {
       try {
         const s = await mlPublish.session(ctx);
         if (s.ok) {
-          const d = await details(s.token, row, ctx);
-          if (d.limited) await brake(ctx, d.limited.retryAfterMs);
-          await keepDetails(row, d);
+          if (shipDue || refundDue) {
+            const d = await details(s.token, { ...row, prevTaxes: row.taxes }, ctx);
+            if (d.limited) await brake(ctx, d.limited.retryAfterMs);
+            await keepDetails(row, d);
+          }
+          if (retDue) {
+            const d = await returns.fetchReturn(s.token, row, s.account.mlUserId, ctx);
+            if (d.limited) await brake(ctx, d.limited.retryAfterMs);
+            await returns.saveReturnInfo(row.orderId, d.data);
+          }
           row = await prisma.mlSale.findUnique({ where: { orderId: row.orderId } });
         }
       } catch (err) {
-        console.error("[mercadolibre] no se pudo refrescar el envío de la venta:", err.message); // se muestra lo guardado
+        console.error("[mercadolibre] no se pudo refrescar la venta:", err.message); // se muestra lo guardado
       }
     }
   }
   if (!row) return null;
-  // Flex sin el gasto de la moto todavía: se calcula al abrirla (si falla, lo hace la próxima carga de ventas)
-  if (flex.isFlex(row) && !row.delivery && row.status !== "cancelled") {
+  // Flex sin el gasto de la moto todavía: se calcula al abrirla (si falla, lo hace la próxima carga de ventas).
+  // Una devuelta también (la moto la llevó igual); antes, ninguna cancelada.
+  if (flex.isFlex(row) && !row.delivery && !R.cancelledBefore(row)) {
     try { row = { ...row, delivery: await flex.fillOne(row) }; } catch (err) { console.error("[mercadolibre] gasto del envío Flex:", err.message); }
   }
-  const out = withNet((await attachProducts([row]))[0], await shipLeads([row]));
+  const full = (await attachProducts([row]))[0];
+  const out = withNet(full, await shipLeads([row]));
   // Para elegir la zona a mano en el detalle
   if (flex.isFlex(row)) out.deliveryZones = await flex.zones().catch(() => null);
+  // Devuelta que vuelve: qué se suma al stock con «¿Llegó bien?» y, si no, por qué (y si Mercado Libre ya sumó algo)
+  if (out.ret?.comesBack === true) {
+    try {
+      out.ret.plan = await returns.stockPlan(full);
+      if (!out.ret.check) out.ret.mlAdded = await returns.mlAddedSince(full, out.ret.plan);
+    } catch (err) {
+      console.error("[mercadolibre] devolución (qué vuelve al stock)", err.message);
+      out.ret.planError = "No se pudo calcular qué vuelve al stock. Volvé a abrir la venta.";
+    }
+  }
   return out;
 }
 
@@ -774,19 +887,23 @@ async function get(orderId, { refresh = false, ctx: rawCtx = {} } = {}) {
  * zona, la venta no cuenta (como el costo).
  * from/to: Date. Devuelve { counted, revenue, net, cost, delivery, profit, skipped, skippedNet, cancelled }.
  */
+// Desde el 14/12/2026 también las devueltas (canceladas después de salir): lo que dejaron, menos lo que no volvió bien.
+// revenue: lo cobrado menos lo devuelto al comprador. returns: cuántas de las que cuentan son devueltas.
 async function summary({ from, to } = {}) {
-  const where = { status: { not: "cancelled" } };
+  const where = { OR: [{ status: { not: "cancelled" } }, { shippingId: { not: null } }] };
   if (from || to) where.dateCreated = { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) };
   const rows = await attachProducts(await prisma.mlSale.findMany({ where }));
   const leads = await shipLeads(rows);
-  const out = { counted: 0, revenue: 0, net: 0, cost: 0, delivery: 0, profit: 0, skipped: 0, skippedNet: 0 };
+  const out = { counted: 0, revenue: 0, net: 0, cost: 0, delivery: 0, profit: 0, skipped: 0, skippedNet: 0, returns: 0 };
   for (const s of rows) {
-    if (s.status !== "paid") continue; // sin cobrar todavía
+    const ret = R.isReturnCase(s);
+    if (s.status !== "paid" && !ret) continue; // sin cobrar todavía, o cancelada antes de salir
     // Antes: ready = shippingCost != null && …; net = total − comisión − envío (sin impuestos ni Flex). Hasta el
     // 14/12/2026 sin el gasto de la moto en Flex. Desde el 14/12/2026 la cuenta está en dashboardOf.
     const { ready, net, cost, delivery } = dashboardOf(s, leads);
     if (!ready) { out.skipped++; out.skippedNet += net; continue; }
-    out.counted++; out.revenue += num(s.total); out.net += net; out.cost += cost; out.delivery += delivery; out.profit += net - cost - delivery;
+    if (ret) out.returns++;
+    out.counted++; out.revenue += num(s.total) - num(s.money?.refund?.amount); out.net += net; out.cost += cost; out.delivery += delivery; out.profit += net - cost - delivery;
   }
   for (const k of ["revenue", "net", "cost", "delivery", "profit", "skippedNet"]) out[k] = round(out[k]);
   return out;
@@ -876,4 +993,4 @@ function label(orderId, rawCtx = {}) {
   return labels([orderId], { format: "pdf" }, rawCtx);
 }
 
-module.exports = { saleFromOrder, shippingFromShipment, sellerShippingCost, billingFromInfo, netOf, taxesFromPayment, mergeTaxes, flexFromCosts, sync, tick, noteOrder, list, get, label, labels, status, summary, freezeCosts, deductAssorted, undoAssorted };
+module.exports = { saleFromOrder, shippingFromShipment, sellerShippingCost, billingFromInfo, netOf, netPendingOf, taxesFromPayment, mergeTaxes, flexFromCosts, sync, tick, noteOrder, list, get, label, labels, status, summary, freezeCosts, deductAssorted, undoAssorted, attachProducts };

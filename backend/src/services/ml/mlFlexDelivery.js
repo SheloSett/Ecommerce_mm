@@ -13,6 +13,7 @@ const prisma = require("../../lib/prisma");
 const { motoZone, normalizeName } = require("../../utils/motoShipping");
 const { loadMotoConfig } = require("../shipping.service");
 const { lookupPartidos } = require("../partidoLookup.service");
+const { cancelledBefore } = require("./mlReturnRules"); // cancelada antes de salir: la moto no fue (14/12/2026)
 
 const FLEX = "self_service";
 const RETRY_MS = 6 * 60 * 60 * 1000; // una zona que no se pudo saber se vuelve a probar (la dirección o las zonas pueden cambiar)
@@ -92,11 +93,12 @@ async function deliveryFor(sale, config, { lookup = lookupPartidos } = {}) {
 async function freezeDeliveries(now = new Date(), { lookup = lookupPartidos, limit = PER_PASS } = {}) {
   try {
     const rows = await prisma.mlSale.findMany({
-      where: { shippingId: { not: null }, status: { not: "cancelled" } },
-      select: { orderId: true, shipping: true, delivery: true },
+      // Desde el 14/12/2026 también las canceladas después de salir (devueltas): la moto fue igual. Antes: status not cancelled.
+      where: { shippingId: { not: null } },
+      select: { orderId: true, status: true, shippingId: true, shipping: true, delivery: true },
       orderBy: { dateCreated: "desc" }, take: 3000,
     });
-    const due = rows.filter((s) => isFlex(s) && (!s.delivery || (s.delivery.error && !s.delivery.manual
+    const due = rows.filter((s) => isFlex(s) && !cancelledBefore(s) && (!s.delivery || (s.delivery.error && !s.delivery.manual
       && (!s.delivery.at || now.getTime() - new Date(s.delivery.at).getTime() > RETRY_MS)))).slice(0, limit);
     if (!due.length) return 0;
     const config = await loadMotoConfig();
@@ -119,7 +121,7 @@ async function freezeDeliveries(now = new Date(), { lookup = lookupPartidos, lim
 
 /** Una venta: si es Flex y todavía no tiene el gasto, lo calcula y lo guarda (al abrir el detalle). Devuelve el gasto. */
 async function fillOne(sale, now = new Date(), opts = {}) {
-  if (!isFlex(sale) || sale.status === "cancelled" || sale.delivery) return sale.delivery ?? null;
+  if (!isFlex(sale) || cancelledBefore(sale) || sale.delivery) return sale.delivery ?? null;
   const d = await deliveryFor(sale, await loadMotoConfig(), opts);
   if (!d) return null;
   const delivery = { ...d, at: now.toISOString() };
@@ -155,7 +157,8 @@ async function setDelivery(orderId, zoneId, actor, now = new Date()) {
 
 /** El gasto que se resta de la ganancia de una venta: número, 0 si no corresponde, o null si falta saberlo. */
 function deliveryCostOf(sale, { shipHere = true } = {}) {
-  if (!isFlex(sale) || !shipHere || sale.status === "cancelled") return 0;
+  // Una venta cancelada después de salir (devuelta) cuenta la moto: fue a entregarla. Antes: cualquier cancelada, 0.
+  if (!isFlex(sale) || !shipHere || cancelledBefore(sale)) return 0;
   const d = sale.delivery;
   return d && !d.error && Number.isFinite(Number(d.price)) ? round(Number(d.price)) : null;
 }

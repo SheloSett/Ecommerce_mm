@@ -203,6 +203,21 @@ class FakeMl {
       return hit ? response(200, hit) : response(404, { message: "billing not found" });
     }
 
+    // Devoluciones (14/12/2026, services/ml/mlReturns.js): los reclamos de una venta y la devolución de un reclamo.
+    // ml.orderClaims: [reclamo con resource_id]; ml.claimReturns: claimId -> devolución; ml.returnsFail: { claims|returns: status }
+    if (method === "GET" && u.pathname === "/post-purchase/v1/claims/search" && u.searchParams.get("resource") === "order" && this.orderClaims) {
+      const f = this.returnsFail?.claims;
+      if (f) return response(f, { message: f === 429 ? "too many requests" : `falla ${f}` }, f === 429 ? { "retry-after": "30" } : {});
+      const list = this.orderClaims.filter((c) => String(c.resource_id) === u.searchParams.get("resource_id"));
+      return response(200, { paging: { total: list.length, offset: 0, limit: 50 }, data: list });
+    }
+    if (method === "GET" && (m = u.pathname.match(/^\/post-purchase\/v2\/claims\/(\d+)\/returns$/))) {
+      const f = this.returnsFail?.returns;
+      if (f) return response(f, { message: `falla ${f}` }, f === 429 ? { "retry-after": "30" } : {});
+      const hit = this.claimReturns?.get(m[1]);
+      return hit ? response(200, hit) : response(404, { message: "Claim has no associated return" });
+    }
+
     const inbox = this.inbox(method, u, body);
     if (inbox) return inbox;
 

@@ -128,10 +128,12 @@ export default function AdminDashboard() {
         </div>
         {/* Desde el 14/12/2026 también la moto de las ventas Flex */}
         {m.counted > 0 && <div className={`text-[11px] ${soft}`}>Te dejó {formatMoney(m.net, "ARS")} − costo {formatMoney(m.cost, "ARS")}{m.delivery > 0 ? ` − moto (Flex) ${formatMoney(m.delivery, "ARS")}` : ""}. Ya está sumado en la ganancia bruta.</div>}
+        {/* Desde el 14/12/2026 las devueltas también cuentan: lo que dejaron menos lo que no volvió bien */}
+        {m.returns > 0 && <div className={`text-[11px] ${soft}`}>Incluye {m.returns} devuelta{m.returns === 1 ? "" : "s"}: cuenta lo que dejó Mercado Libre menos lo que no volvió bien.</div>}
         {/* Antes: to="/admin/ordenes", sin filtro (el dueño: "me llevan a órdenes pero no me filtra por esas ventas") */}
         {m.skipped > 0 && (
           <Link to={uncountedLink(m.dateFrom, m.dateTo)} className={`block text-[11px] font-semibold underline ${dark ? "text-amber-200" : "text-amber-700"}`}>
-            {m.skipped} venta{m.skipped === 1 ? "" : "s"} de Mercado Libre sin contar ({formatMoney(m.skippedNet, "ARS")}): falta vincular algún producto, cargarle el costo o elegir la zona de la moto.
+            {m.skipped} venta{m.skipped === 1 ? "" : "s"} de Mercado Libre sin contar ({formatMoney(m.skippedNet, "ARS")}): falta vincular algún producto, cargarle el costo, elegir la zona de la moto o revisar si llegó bien una devolución.
           </Link>
         )}
       </div>

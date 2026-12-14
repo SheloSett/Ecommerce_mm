@@ -902,7 +902,7 @@ export default function AdminOrders() {
   const [mlLoading, setMlLoading] = useState(false);
   const [mlPage, setMlPage] = useState(1);
   const [mlPagination, setMlPagination] = useState(null);
-  const [mlStatus, setMlStatus] = useState(""); // "" | "paid" | "cancelled"
+  const [mlStatus, setMlStatus] = useState(""); // "" | "paid" | "cancelled" | "returned" (canceladas después de salir, 14/12/2026)
   // Desde el link del Dashboard (14/12/2026, el dueño: "esos botones me llevan a órdenes pero no me filtra por esas
   // ventas"): solo las que no suman en el Dashboard en ese período (?sinContar=1&desde=AAAA-MM-DD&hasta=AAAA-MM-DD).
   // Antes el link llevaba a /admin/ordenes sin filtro.
@@ -2574,7 +2574,7 @@ ${pagesHtml}
         {/* Filtros por estado. En Mercado Libre, los de sus ventas (los de la web no corresponden). */}
         <div className="flex gap-2 flex-wrap">
           {(isMl
-            ? [{ value: "", label: "Todas" }, { value: "paid", label: "Pagadas" }, { value: "cancelled", label: "Canceladas" }]
+            ? [{ value: "", label: "Todas" }, { value: "paid", label: "Pagadas" }, { value: "cancelled", label: "Canceladas" }, { value: "returned", label: "Devueltas" }]
             : [{ value: "", label: "Todas" }, ...Object.entries(STATUS_CONFIG).map(([v, c]) => ({ value: v, label: c.label }))]
           ).map(
             ({ value, label }) => (
