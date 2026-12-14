@@ -113,28 +113,65 @@ export default function AdminDashboard() {
   }, [canSeeFinances, reloadKey]);
 
   const formatPrice    = (price) => formatMoney(price, "ARS");
-  // Renglones de Mercado Libre de un período (dark: sobre la tarjeta verde)
-  const mlLines = (m, dark = false) => {
-    if (!m) return null;
+  // ── Desglose de la ganancia bruta de un período (14/12/2026, el dueño: «desglosame ahí lo de ML») ──
+  // La tienda web y Mercado Libre por separado, renglón por renglón, cada una con su ganancia; la suma de las dos es la
+  // ganancia bruta. Antes: «Ventas» y «Costo» eran solo de la web (sin los envíos cobrados ni el IVA, que también se
+  // restan), y Mercado Libre iba debajo del total en una frase («Te dejó … − costo … − moto …»).
+  // s: estadísticas de la tienda (getStats); m: resumen de Mercado Libre (mlApi.salesSummary); dark: tarjeta verde.
+  const breakdown = (s, m, dark = false) => {
     const soft = dark ? "text-emerald-100" : "text-slate-500";
-    const strong = dark ? "text-white" : "text-slate-800";
-    if (m.failed) return <div className={`text-xs ${dark ? "text-amber-200" : "text-red-600"}`}>Mercado Libre: no se pudo calcular (la ganancia de arriba no lo incluye).</div>;
-    if (!m.counted && !m.skipped) return null;
+    const strong = dark ? "text-white" : "text-slate-700";
+    const minus = dark ? "text-white" : "text-red-500";
+    // amount con signo: negativo se muestra con «−» y en rojo
+    const line = (label, amount, { sub = false, total = false } = {}) => (
+      <div key={label} className={`flex items-center justify-between gap-2 ${total ? "text-xs font-bold" : "text-xs"} ${sub ? "pl-3" : ""}`}>
+        <span className={`${total ? strong : soft} shrink-0`}>{label}</span>
+        <FitText max={12} min={9} className={`font-semibold text-right flex-1 ${amount < 0 && !total ? minus : strong}`}>
+          {amount < 0 ? `−${formatPrice(-amount)}` : formatPrice(amount)}
+        </FitText>
+      </div>
+    );
+    const head = (text) => <div className={`text-[10px] font-bold uppercase tracking-wider pt-1 ${dark ? "text-emerald-50" : "text-slate-400"}`}>{text}</div>;
+    const sep = `border-t ${dark ? "border-white/20" : "border-slate-200"} pt-1`;
+    const mlOk = m && !m.failed && (m.counted > 0 || m.skipped > 0);
+    const p = m?.parts;
     return (
-      <div className={`pt-2 mt-1 border-t ${dark ? "border-white/20" : "border-slate-200"} space-y-1`}>
-        <div className={`flex justify-between gap-2 ${dark ? "text-xs" : "text-sm"} ${soft}`}>
-          <span>Mercado Libre · {m.counted} venta{m.counted === 1 ? "" : "s"}</span>
-          <span className={`font-semibold ${strong}`}>+{formatMoney(m.profit, "ARS")}</span>
-        </div>
-        {/* Desde el 14/12/2026 también la moto de las ventas Flex */}
-        {m.counted > 0 && <div className={`text-[11px] ${soft}`}>Te dejó {formatMoney(m.net, "ARS")} − costo {formatMoney(m.cost, "ARS")}{m.delivery > 0 ? ` − moto (Flex) ${formatMoney(m.delivery, "ARS")}` : ""}. Ya está sumado en la ganancia bruta.</div>}
-        {/* Desde el 14/12/2026 las devueltas también cuentan: lo que dejaron menos lo que no volvió bien */}
-        {m.returns > 0 && <div className={`text-[11px] ${soft}`}>Incluye {m.returns} devuelta{m.returns === 1 ? "" : "s"}: cuenta lo que dejó Mercado Libre menos lo que no volvió bien.</div>}
-        {/* Antes: to="/admin/ordenes", sin filtro (el dueño: "me llevan a órdenes pero no me filtra por esas ventas") */}
-        {m.skipped > 0 && (
-          <Link to={uncountedLink(m.dateFrom, m.dateTo)} className={`block text-[11px] font-semibold underline ${dark ? "text-amber-200" : "text-amber-700"}`}>
-            {m.skipped} venta{m.skipped === 1 ? "" : "s"} de Mercado Libre sin contar ({formatMoney(m.skippedNet, "ARS")}): falta vincular algún producto, cargarle el costo, elegir la zona de la moto o revisar si llegó bien una devolución.
-          </Link>
+      <div className="space-y-1">
+        {head("Tienda web")}
+        {line("Ventas", s.totalRevenue, { sub: true })}
+        {line("Costo", -s.totalCost, { sub: true })}
+        {/* El envío se le cobra al cliente y se le paga al correo o a la moto; el IVA se le gira a ARCA: no son ganancia */}
+        {s.totalShipping > 0 && line("Envíos cobrados", -s.totalShipping, { sub: true })}
+        {s.totalIva > 0 && line("IVA (va a ARCA)", -s.totalIva, { sub: true })}
+        <div className={sep}>{line("= Ganancia web", s.totalProfit, { total: true })}</div>
+
+        {m?.failed && <div className={`text-xs pt-1 ${dark ? "text-amber-200" : "text-red-600"}`}>Mercado Libre: no se pudo calcular (la ganancia bruta no lo incluye).</div>}
+        {mlOk && (
+          <>
+            {head(`Mercado Libre · ${m.counted} venta${m.counted === 1 ? "" : "s"}`)}
+            {m.counted > 0 && (p ? (
+              <>
+                {line("Vendido", p.sold, { sub: true })}
+                {p.refunded > 0 && line("Devuelto a compradores", -p.refunded, { sub: true })}
+                {line("Comisiones de ML", -p.fees, { sub: true })}
+                {p.taxes > 0 && line("Impuestos y retenciones", -p.taxes, { sub: true })}
+                {p.shipping !== 0 && line(p.shipping > 0 ? "Envíos (entra por Flex)" : "Envíos a tu cargo", p.shipping, { sub: true })}
+                {/* Lo mismo que el «Total» de los detalles de cobro de Mercado Libre */}
+                <div className={sep}>{line("= Te dejó Mercado Libre", m.net, { sub: true })}</div>
+              </>
+            ) : line("Te dejó Mercado Libre", m.net, { sub: true }))}
+            {m.counted > 0 && line("Costo", -m.cost, { sub: true })}
+            {m.delivery > 0 && line("Moto (Flex)", -m.delivery, { sub: true })}
+            {m.counted > 0 && <div className={sep}>{line("= Ganancia ML", m.profit, { total: true })}</div>}
+            {/* Desde el 14/12/2026 las devueltas también cuentan: lo que dejaron menos lo que no volvió bien */}
+            {m.returns > 0 && <div className={`text-[11px] ${soft}`}>Incluye {m.returns} devuelta{m.returns === 1 ? "" : "s"}: cuenta lo que dejó Mercado Libre menos lo que no volvió bien.</div>}
+            {/* Antes: to="/admin/ordenes", sin filtro (el dueño: "me llevan a órdenes pero no me filtra por esas ventas") */}
+            {m.skipped > 0 && (
+              <Link to={uncountedLink(m.dateFrom, m.dateTo)} className={`block text-[11px] font-semibold underline ${dark ? "text-amber-200" : "text-amber-700"}`}>
+                {m.skipped} venta{m.skipped === 1 ? "" : "s"} de Mercado Libre sin contar ({formatMoney(m.skippedNet, "ARS")}): falta vincular algún producto, cargarle el costo, elegir la zona de la moto o revisar si llegó bien una devolución.
+              </Link>
+            )}
+          </>
         )}
       </div>
     );
@@ -225,24 +262,8 @@ export default function AdminDashboard() {
                   </div>
                   {/* FitText: en vez de truncar con "...", achicamos el tamaño hasta que entre */}
                   <FitText max={30} min={16} className="font-extrabold">{formatPrice(brutaMes)}</FitText>
-                  <div className="mt-4 pt-3 border-t border-white/20 flex flex-col gap-1">
-                    <div className="flex justify-between text-xs text-emerald-100">
-                      <span>Ventas</span>
-                      <span className="font-semibold text-white">{formatPrice(stats.totalRevenue)}</span>
-                    </div>
-                    <div className="flex justify-between text-xs text-emerald-100">
-                      <span>Costo</span>
-                      <span className="font-semibold text-white">−{formatPrice(stats.totalCost)}</span>
-                    </div>
-                    {mlLines(ml?.cur, true)}
-                    {/* El envío se le cobra al cliente y se le paga al correo o a la moto: no es ganancia */}
-                    {stats.totalShipping > 0 && (
-                      <div className="flex justify-between text-xs text-emerald-100">
-                        <span>Envíos cobrados</span>
-                        <span className="font-semibold text-white">−{formatPrice(stats.totalShipping)}</span>
-                      </div>
-                    )}
-                  </div>
+                  {/* El desglose: la tienda web y Mercado Libre (14/12/2026) */}
+                  <div className="mt-4 pt-3 border-t border-white/20">{breakdown(stats, ml?.cur, true)}</div>
                 </div>
                 {/* Ganancia del local */}
                 <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-slate-200 space-y-3">
@@ -326,14 +347,13 @@ export default function AdminDashboard() {
                     <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">Mes anterior</p>
                     <span className="text-xs text-slate-400 capitalize">{prevMonthName()}</span>
                   </div>
-                  <Row label="Ventas"           value={formatPrice(prev.ventas)} />
-                  <Row label="Costo"            value={`−${formatPrice(prev.costo)}`} red />
-                  <Row label="Ganancia bruta"   value={formatPrice(prev.bruta)} />
+                  {/* Desglose (14/12/2026): antes «Ventas» y «Costo» de la web, y Mercado Libre abajo del total en una frase */}
+                  {breakdown(statsPrev, ml?.prev)}
+                  <TotalRow label="= Ganancia bruta" value={formatPrice(prev.bruta)} pos={prev.bruta} />
                   <Row label="🏢 Gastos negocio" value={`−${formatPrice(prev.gastosNeg)}`} red />
                   <Row label="Ganancia local"   value={formatPrice(prev.local)} />
                   <Row label="👤 Gastos personales" value={`−${formatPrice(prev.gastosPer)}`} red />
                   <TotalRow label="= Total neto" value={formatPrice(prev.total)} pos={prev.total} />
-                  {mlLines(ml?.prev)}
                 </div>
 
                 {/* Acumulado del año */}
@@ -342,14 +362,12 @@ export default function AdminDashboard() {
                     <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">Acumulado del año</p>
                     <span className="text-xs text-slate-400">{new Date().getFullYear()}</span>
                   </div>
-                  <Row label="Ventas"           value={formatPrice(year.ventas)} />
-                  <Row label="Costo"            value={`−${formatPrice(year.costo)}`} red />
-                  <Row label="Ganancia bruta"   value={formatPrice(year.bruta)} />
+                  {breakdown(statsYear, ml?.year)}
+                  <TotalRow label="= Ganancia bruta" value={formatPrice(year.bruta)} pos={year.bruta} />
                   <Row label="🏢 Gastos negocio" value={`−${formatPrice(year.gastosNeg)}`} red />
                   <Row label="Ganancia local"   value={formatPrice(year.local)} />
                   <Row label="👤 Gastos personales" value={`−${formatPrice(year.gastosPer)}`} red />
                   <TotalRow label="= Total neto" value={formatPrice(year.total)} pos={year.total} />
-                  {mlLines(ml?.year)}
                 </div>
 
               </div>

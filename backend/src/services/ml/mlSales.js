@@ -222,11 +222,22 @@ function shipMoney(sale) {
 // Desde el 14/12/2026 con lo devuelto (mlReturnRules): lo que se le devolvió al comprador se resta y lo que Mercado
 // Libre le devolvió a la tienda (comisión, envío) se suma; en una devuelta, también el envío de vuelta si lo pagó la
 // tienda. Una cancelada antes de salir deja 0 (Mercado Libre devuelve todo). Antes: cualquier cancelada, 0.
-function netOf(sale, { shipHere = true } = {}) {
-  if (R.cancelledBefore(sale)) return 0;
+// netParts (14/12/2026, para el desglose del Dashboard: «desglosame ahí lo de ML»): las partes de lo que queda, que
+// sumadas dan netOf (sold − refunded − fees − taxes + shipping). taxes incluye los créditos y débitos de la bonificación
+// Flex; shipping es lo del envío (lo que entra en Flex menos lo que paga la tienda, más lo devuelto, menos el envío de vuelta).
+function netParts(sale, { shipHere = true } = {}) {
+  if (R.cancelledBefore(sale)) return { sold: 0, refunded: 0, fees: 0, taxes: 0, shipping: 0 };
   const r = sale.money?.refund || {};
-  const ship = shipHere ? shipMoney(sale).total + num(r.shipping) : 0;
-  return round(num(sale.total) - num(r.amount) - (num(sale.saleFee) - num(r.fee)) - num(sale.taxes) + ship - num(R.returnChargeOf(sale)));
+  const m = shipMoney(sale);
+  return {
+    sold: num(sale.total), refunded: num(r.amount), fees: round(num(sale.saleFee) - num(r.fee)),
+    taxes: round(num(sale.taxes) + (shipHere ? m.bonusTax : 0)),
+    shipping: round((shipHere ? m.buyerPaid + m.bonus - m.flexCharge - m.cost + num(r.shipping) : 0) - num(R.returnChargeOf(sale))),
+  };
+}
+function netOf(sale, opts) {
+  const p = netParts(sale, opts);
+  return round(p.sold - p.refunded - p.fees - p.taxes + p.shipping);
 }
 /** Todavía falta algo para saber lo que queda: el envío, lo de Flex, los impuestos, lo devuelto o el envío de vuelta. */
 function netPendingOf(sale) {
@@ -885,7 +896,7 @@ async function get(orderId, { refresh = false, ctx: rawCtx = {} } = {}) {
  * de esa venta, y se informa cuántas quedaron afuera. El costo es el guardado en la venta (ver freezeCosts).
  * Desde el 14/12/2026 en Flex también se resta lo que se le paga a la moto (mlFlexDelivery): si todavía no se sabe la
  * zona, la venta no cuenta (como el costo).
- * from/to: Date. Devuelve { counted, revenue, net, cost, delivery, profit, skipped, skippedNet, cancelled }.
+ * from/to: Date. Devuelve { counted, revenue, net, cost, delivery, profit, skipped, skippedNet, returns, parts }.
  */
 // Desde el 14/12/2026 también las devueltas (canceladas después de salir): lo que dejaron, menos lo que no volvió bien.
 // revenue: lo cobrado menos lo devuelto al comprador. returns: cuántas de las que cuentan son devueltas.
@@ -895,6 +906,8 @@ async function summary({ from, to } = {}) {
   const rows = await attachProducts(await prisma.mlSale.findMany({ where }));
   const leads = await shipLeads(rows);
   const out = { counted: 0, revenue: 0, net: 0, cost: 0, delivery: 0, profit: 0, skipped: 0, skippedNet: 0, returns: 0 };
+  // El desglose de lo que dejaron las que cuentan (14/12/2026): sold − refunded − fees − taxes + shipping = net
+  const parts = { sold: 0, refunded: 0, fees: 0, taxes: 0, shipping: 0 };
   for (const s of rows) {
     const ret = R.isReturnCase(s);
     if (s.status !== "paid" && !ret) continue; // sin cobrar todavía, o cancelada antes de salir
@@ -904,9 +917,12 @@ async function summary({ from, to } = {}) {
     if (!ready) { out.skipped++; out.skippedNet += net; continue; }
     if (ret) out.returns++;
     out.counted++; out.revenue += num(s.total) - num(s.money?.refund?.amount); out.net += net; out.cost += cost; out.delivery += delivery; out.profit += net - cost - delivery;
+    const p = netParts(s, { shipHere: isShipHere(s, leads) });
+    for (const k of Object.keys(parts)) parts[k] += p[k];
   }
   for (const k of ["revenue", "net", "cost", "delivery", "profit", "skippedNet"]) out[k] = round(out[k]);
-  return out;
+  for (const k of Object.keys(parts)) parts[k] = round(parts[k]);
+  return { ...out, parts };
 }
 
 // Ya salió de tus manos: la etiqueta no se imprime más. Mismo criterio que canPrintLabel del panel

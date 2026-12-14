@@ -233,7 +233,8 @@ describe("ventas de Mercado Libre", () => {
     db.mlListing.push({ id: 1, itemId: "MLA2340672061", variationId: "", poolId: 3, title: "Tapa", status: "active", thumbnail: "https://http2.mlstatic.com/x.jpg" });
     await mlSales.sync(ctx());
     const r = await mlSales.summary({});
-    assert.deepEqual(r, { counted: 1, revenue: 59998, net: 40558.32, cost: 10000, delivery: 0, profit: 30558.32, skipped: 1, skippedNet: 8500, returns: 0 });
+    assert.deepEqual(r, { counted: 1, revenue: 59998, net: 40558.32, cost: 10000, delivery: 0, profit: 30558.32, skipped: 1, skippedNet: 8500, returns: 0,
+      parts: { sold: 59998, refunded: 0, fees: 16239.68, taxes: 0, shipping: -3200 } }, "el desglose suma lo que dejó: 59998 − 16239,68 − 3200");
     assert.equal((await mlSales.summary({ to: new Date("2026-01-01") })).counted, 0);
     assert.equal((await mlSales.get("2000001111222333")).items[0].thumbnail, "https://http2.mlstatic.com/x.jpg");
   });
@@ -535,6 +536,10 @@ describe("lo que te deja: impuestos y envío Flex, igual que Mercado Libre", () 
     const r = await mlSales.summary({});
     // Antes del 14/12/2026: [3, 15969.58, 300] sin la moto. La moto también va una sola vez.
     assert.deepEqual([r.counted, r.net, r.cost, r.delivery, r.profit], [3, 15969.58, 300, 4500, 11169.58]);
+    // El desglose (14/12/2026) suma lo mismo: el envío va una sola vez
+    const p = r.parts;
+    assert.equal(Math.round((p.sold - p.refunded - p.fees - p.taxes + p.shipping) * 100) / 100, 15969.58);
+    assert.equal(p.shipping, 6990);
   });
 
   test("si Mercado Pago falla, no queda en 0: queda «calculando», con el motivo, y se reintenta solo", async () => {

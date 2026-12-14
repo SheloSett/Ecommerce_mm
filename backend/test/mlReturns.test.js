@@ -151,6 +151,7 @@ describe("devoluciones de Mercado Libre", () => {
     sum = await mlSales.summary({});
     // Se perdieron 2 a $ 500; la moto la llevó igual (CABA, $ 4.500); al comprador se le devolvió todo
     assert.deepEqual([sum.counted, sum.revenue, sum.net, sum.cost, sum.delivery, sum.profit, sum.returns], [1, 0, 4960.06, 1000, 4500, -539.94, 1]);
+    assert.deepEqual(sum.parts, { sold: 16093, refunded: 16093, fees: 0, taxes: 29.94, shipping: 4990 }, "el desglose de los 4.960,06");
     assert.equal((await mlSales.list({ uncounted: true })).sales.length, 0);
     const s = await otg();
     assert.deepEqual(s.ret.lines, [{ index: 0, back: 7, lost: 2 }]);
