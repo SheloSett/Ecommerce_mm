@@ -403,6 +403,28 @@ describe("el trabajador", () => {
     assert.equal(card.unit.sku, "NEGRA405");
   });
 
+  test("el listado muestra el stock de Mercado Libre más nuevo: el del motor o el de «Traer publicaciones»", async () => {
+    // 14/12/2026: el Rojo quedó en 0 (lectura del motor de cuando estaba vinculado) con 50 en ML y ya traído
+    await setup({ mlQty: 0 });
+    const [listing] = db.mlListing;
+    listing.quantity = 50;
+    listing.lastSeenAt = new Date(T0); // traída después de la lectura del motor (T0 − 10 min)
+    let [card] = await mlPools.listPools();
+    assert.deepEqual([card.mlQty, card.mlQtyFrom], [50, "traer"]);
+
+    listing.lastSeenAt = new Date(T0 - 60 * 60 * 1000); // traída antes: manda el motor
+    [card] = await mlPools.listPools();
+    assert.deepEqual([card.mlQty, card.mlQtyFrom], [0, "motor"]);
+
+    db.mlPool[0].lastRead = null; // nunca leída por el motor: la de «Traer publicaciones»
+    [card] = await mlPools.listPools();
+    assert.deepEqual([card.mlQty, card.mlQtyFrom], [50, "traer"]);
+
+    listing.quantity = null; // sin ningún número
+    [card] = await mlPools.listPools();
+    assert.deepEqual([card.mlQty, card.mlQtyFrom], [null, null]);
+  });
+
   test("actualiza las pestañas Activas y Pausadas aunque el stock siga igual", async () => {
     await setup({ items: [ITEM, "MLA1000002"] });
     db.mlListing[0].status = "paused";

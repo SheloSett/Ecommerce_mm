@@ -72,6 +72,22 @@ async function unitInfo(productId, variantId) {
 
 // ─── Listado ────────────────────────────────────────────────────────────────
 
+// El stock de Mercado Libre que se muestra: la lectura MÁS NUEVA entre la del motor (lastRead) y la de
+// «Traer publicaciones» (la cantidad de cada publicación, con lastSeenAt). from: "motor" | "traer" | null.
+// Antes (hasta el 14/12/2026) mandaba siempre la del motor, pero el motor deja de leer un pozo al desvincularlo:
+// su lectura quedaba vieja y tapaba lo que se cambió después en Mercado Libre (el dueño puso 50 en el Rojo, lo
+// trajo y seguía viendo 0).
+const msOf = (d) => { const t = d ? new Date(d).getTime() : NaN; return Number.isNaN(t) ? 0 : t; };
+function mlQtyOf(pool, listings) {
+  let best = typeof pool.lastRead?.qty === "number" ? { qty: pool.lastRead.qty, at: msOf(pool.lastReadAt), from: "motor" } : null;
+  for (const l of listings) {
+    if (!Number.isInteger(l.quantity)) continue;
+    const at = msOf(l.lastSeenAt);
+    if (!best || at > best.at) best = { qty: l.quantity, at, from: "traer" };
+  }
+  return best ? { qty: best.qty, from: best.from } : { qty: null, from: null };
+}
+
 async function listPools() {
   const [pools, listings, units] = await Promise.all([
     prisma.mlPool.findMany({}),
@@ -93,13 +109,14 @@ async function listPools() {
     .map((p) => {
       const ls = byPool.get(p.id) || [];
       const unit = p.productId ? unitByKey.get(`${p.productId}:${p.variantId ?? ""}`) || null : null;
+      const ml = mlQtyOf(p, ls);
       return {
         id: p.id, key: p.key, userProductId: p.userProductId,
         productId: p.productId, variantId: p.variantId, active: p.active, status: p.status,
         unitsPerSale: p.unitsPerSale || 1, assorted: !!p.assorted,
         // depotBuffer: "se consigue del proveedor" (qty = lo del depósito; ver utils/depotStock.js)
         unit: unit ? { name: unit.name, sku: unit.sku, productSku: unit.productSku, qty: unit.qty, stockUnlimited: unit.stockUnlimited, depotBuffer: unit.depotBuffer ?? null } : null,
-        mlQty: p.lastRead?.qty ?? null, lastReadAt: p.lastReadAt, lastSyncAt: p.lastSyncAt,
+        mlQty: ml.qty, mlQtyFrom: ml.from, lastReadAt: p.lastReadAt, lastSyncAt: p.lastSyncAt, // antes: mlQty: p.lastRead?.qty ?? null
         lastError: p.lastError, review: p.review, pendingWrite: p.writeTarget,
         listings: ls.map((l) => ({
           itemId: l.itemId, variationId: l.variationId || null, title: l.title, sku: l.sku,

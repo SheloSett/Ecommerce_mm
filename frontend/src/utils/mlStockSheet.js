@@ -7,7 +7,7 @@ import { mlUnitStockLabel } from "./depotStock.js";
 // Solo fotos de Mercado Libre por https (lo mismo que acepta el panel al mostrarlas).
 const photo = (url) => (/^https:\/\/[a-z0-9.-]+\.mlstatic\.com\//i.test(String(url || "")) ? url : null);
 
-/** El stock de Mercado Libre de un pozo: el leído por el motor o, si no, el de la publicación. */
+/** El stock de Mercado Libre de un pozo: mlQty (desde el 14/12/2026 la lectura más nueva, del motor o de "Traer publicaciones") o, si no viene, el de la publicación. */
 export function mlStockOf(pool) {
   if (pool?.mlQty != null) return pool.mlQty;
   const q = (pool?.listings || []).find((l) => Number.isInteger(l.quantity))?.quantity;

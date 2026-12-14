@@ -13,7 +13,7 @@ import { mlApi, getImageUrl } from "../../services/api";
 import { poolStatus, numbersMatch, cycleKind, parseStockNumber, since, accountStatus, canRelist, listingStateText } from "../../utils/mlTexts";
 import { movementDate } from "../../utils/stockMovements";
 import { formatPrice } from "../../utils/formatPrice";
-import { stockSheetHtml } from "../../utils/mlStockSheet";
+import { stockSheetHtml, mlStockOf } from "../../utils/mlStockSheet";
 import { isCounted, mlUnitStockLabel, DEFAULT_DEPOT_BUFFER } from "../../utils/depotStock";
 
 // Productos → Mercado Libre: las publicaciones de la cuenta, cada una vinculada (o no) a un producto o
@@ -554,11 +554,11 @@ export default function AdminMercadoLibre() {
                 <div className="grid grid-cols-2 gap-2 text-sm">
                   <div className="rounded-xl bg-slate-50 px-3 py-2">
                     <div className="text-xs text-slate-500">Mercado Libre</div>
-                    {/* Antes solo p.mlQty, que existe recién cuando el motor lee el pozo (Observar o Activo): en
-                        Apagado o sin vincular se veía "—". Ahora, si no hay lectura, el stock que trajo "Traer
-                        publicaciones" (las publicaciones de un pozo comparten stock: alcanza con una). */}
-                    <div className="font-bold text-slate-800">{p.mlQty ?? p.listings.find((l) => Number.isInteger(l.quantity))?.quantity ?? "—"}</div>
-                    {p.mlQty == null && p.listings.some((l) => Number.isInteger(l.quantity)) && (
+                    {/* p.mlQty es la lectura más nueva: la del motor o la de "Traer publicaciones" (mlQtyFrom
+                        "traer", 14/12/2026). Antes mandaba la del motor aunque fuera vieja (un pozo desvinculado
+                        ya no se lee) y la de "Traer publicaciones" se usaba solo si no había ninguna. */}
+                    <div className="font-bold text-slate-800">{mlStockOf(p) ?? "—"}</div>
+                    {(p.mlQtyFrom === "traer" || (p.mlQty == null && mlStockOf(p) != null)) && (
                       <div className="text-[11px] text-slate-400">al traer las publicaciones</div>
                     )}
                   </div>
