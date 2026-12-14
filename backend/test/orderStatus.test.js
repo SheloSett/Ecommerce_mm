@@ -577,6 +577,50 @@ describe("venta a mano con IVA", () => {
   });
 });
 
+// 14/12/2026, el dueño: "agregame el campo de fecha, y al editar venta también"
+describe("fecha de la venta a mano y en Modificar pedido", () => {
+  beforeEach(resetDb);
+  const day = (d) => new Date(new Date(d).getTime() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+  const ayer = day(Date.now() - 86400000);
+  const venta = (body) => call(createManualOrder, { body: {
+    customerName: "Cliente", paymentMethod: "EFECTIVO", status: "APPROVED", salesChannel: "MOSTRADOR",
+    items: [{ productId: 1, quantity: 1, price: 1000 }], ...body,
+  } });
+  const creado = () => Object.values(db.orders).find((o) => o.id >= 500);
+
+  test("con un día anterior, la venta queda con ese día; sin fecha, con la de ahora", async () => {
+    let res = await venta({ saleDate: ayer });
+    assert.equal(res.code, 201, JSON.stringify(res.body));
+    assert.equal(day(creado().createdAt), ayer);
+    resetDb();
+    res = await venta({});
+    assert.equal(res.code, 201);
+    assert.equal(creado().createdAt, undefined, "la pone la base (now)");
+  });
+
+  test("un día que todavía no llegó se rechaza y no se crea nada", async () => {
+    const res = await venta({ saleDate: day(Date.now() + 3 * 86400000) });
+    assert.equal(res.code, 400);
+    assert.match(res.body.error, /todavía no llegó/);
+    assert.equal(creado(), undefined);
+    assert.equal(db.products[1].stock, 10, "no se descontó stock");
+  });
+
+  test("Modificar pedido cambia el día y conserva la hora; uno inválido no toca nada", async () => {
+    addOrder(310, { status: "APPROVED", createdAt: new Date("2026-12-10T22:15:00-03:00") }, [{ productId: 1, quantity: 1, price: 1000 }]);
+    const lineas = db.orders[310].items.map((i) => ({ itemId: i.id, productId: i.productId, quantity: i.quantity, price: i.price }));
+    let res = await call(modifyOrder, { params: { id: "310" }, body: { items: lineas, saleDate: "2026-12-05" } });
+    assert.equal(res.code, 200, JSON.stringify(res.body));
+    assert.equal(new Date(db.orders[310].createdAt).toISOString(), new Date("2026-12-05T22:15:00-03:00").toISOString());
+    res = await call(modifyOrder, { params: { id: "310" }, body: { items: lineas, saleDate: "2026-13-01" } });
+    assert.equal(res.code, 400);
+    assert.equal(new Date(db.orders[310].createdAt).toISOString(), new Date("2026-12-05T22:15:00-03:00").toISOString());
+    // Sin fecha (o el mismo día): no se toca
+    res = await call(modifyOrder, { params: { id: "310" }, body: { items: lineas } });
+    assert.equal(new Date(db.orders[310].createdAt).toISOString(), new Date("2026-12-05T22:15:00-03:00").toISOString());
+  });
+});
+
 // 17/11/2026: "Modificar pedido" también puede prender o apagar el IVA (solo pedidos mayoristas).
 describe("Modificar pedido con IVA", () => {
   beforeEach(() => { resetDb(); db.products[1].ivaRate = 10.5; db.products[2].ivaRate = 21; });

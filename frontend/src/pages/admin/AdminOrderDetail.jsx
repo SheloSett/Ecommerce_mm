@@ -24,6 +24,7 @@ import { photoSizeCss, photoSizeControlsHtml, PHOTO_SIZE_KEYS } from "../../util
 import { locationCss, locationControlsHtml, LOCATION_KEYS } from "../../utils/printLocation";
 // Datos del pedido en la hoja de impresión: escapados (el cliente escribe nombre, teléfono y nota)
 import { escapeHtml as esc } from "../../utils/escapeHtml";
+import { localDay } from "../../utils/localDate";
 
 const STATUS_CONFIG = {
   PENDING:        { label: "Pendiente",            color: "bg-yellow-500 text-white",  icon: "⏳" },
@@ -129,6 +130,8 @@ export default function AdminOrderDetail() {
   const [editDiscount, setEditDiscount] = useState({ type: "PERCENTAGE", value: "" });
   // "Agregar IVA (factura)" mientras se modifica el pedido (solo pedidos mayoristas, como el checkout)
   const [editInvoice, setEditInvoice] = useState(false);
+  // editDate (14/12/2026, el dueño: "al editar venta también" la fecha): el día de la venta, "YYYY-MM-DD"
+  const [editDate, setEditDate] = useState("");
   // "Aplicar promo" (descuento por monto) mientras se modifica el pedido. Arranca tildada si el pedido
   // ya la tiene. livePromos: las vigentes, para poder agregársela a un pedido que no la tenía.
   const [editPromo, setEditPromo] = useState(false);
@@ -344,6 +347,7 @@ export default function AdminOrderDetail() {
     // Promos vigentes releídas al entrar a modificar (pueden haber empezado o terminado desde que se abrió)
     reloadPromos();
     setEditInvoice(!!order.wantsInvoice);
+    setEditDate(localDay(new Date(order.createdAt)));
     setEditPromo(!!order.promoRule);
     setEditDiscount({
       type:  order.manualDiscountType || "PERCENTAGE",
@@ -616,6 +620,8 @@ export default function AdminOrderDetail() {
         // Se mandan siempre (aunque estén vacíos) para poder sacar un descuento que ya existía.
         manualDiscountType:  editDiscount.value ? editDiscount.type : null,
         manualDiscountValue: editDiscount.value ? parseFloat(editDiscount.value) : null,
+        // Fecha: solo si cambió (el servidor conserva la hora y no deja un día que todavía no llegó)
+        ...(editDate && editDate !== localDay(new Date(order.createdAt)) ? { saleDate: editDate } : {}),
         // Misma respuesta del modal para el proveedor: también al producto, o solo este pedido.
         applySupplierToProduct: applyCostToProduct,
         // IVA: solo se manda en un pedido mayorista (en uno minorista no se toca lo que tenga)
@@ -1323,6 +1329,21 @@ export default function AdminOrderDetail() {
                       ))}
                     </div>
                   )}
+                </div>
+
+                {/* Fecha de la venta (14/12/2026): con esta la cuenta el Dashboard. Se cambia el día; la hora queda. */}
+                <div className="flex items-end gap-2 mt-4 pt-4 border-t border-slate-100">
+                  <div className="w-40">
+                    <label className="block text-xs font-bold text-slate-600 mb-1">📅 Fecha</label>
+                    <input
+                      type="date"
+                      value={editDate}
+                      max={localDay()}
+                      onChange={(e) => setEditDate(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                    />
+                  </div>
+                  <p className="text-xs text-slate-400 pb-2.5">El día de la venta. Con esta fecha cuenta en el Dashboard.</p>
                 </div>
 
                 {/* Descuento sobre todo el pedido */}

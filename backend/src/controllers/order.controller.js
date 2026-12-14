@@ -13,6 +13,7 @@ const { resolvePriceViewer, sanitizeProductForViewer } = require("../utils/produ
 const { removeOrderedItemsFromCart } = require("../utils/cartCleanup");
 const { customerFromToken } = require("../middleware/auth.middleware");
 const { isDay, arDayStart, arDayEnd } = require("../utils/arDates");
+const { saleDateFrom } = require("../utils/saleDate"); // la fecha de una venta cargada o modificada a mano (14/12/2026)
 // Meta (Facebook / Instagram): datos del navegador al comprar + aviso de compra a la API de conversiones
 const { browserDataFromRequest, sendPurchaseEvent } = require("../services/meta.service");
 
@@ -3136,6 +3137,10 @@ async function createManualOrder(req, res) {
     if (!customerName) {
       return res.status(400).json({ error: "El nombre del cliente es requerido" });
     }
+    // saleDate (14/12/2026): el día de la venta, si no es hoy ("YYYY-MM-DD"; ver utils/saleDate.js). Antes la
+    // venta quedaba siempre con la fecha del momento en que se cargaba.
+    const saleDate = saleDateFrom(req.body.saleDate);
+    if (saleDate.error) return res.status(400).json({ error: saleDate.error });
     if (!items || items.length === 0) {
       return res.status(400).json({ error: "La venta debe tener al menos un producto" });
     }
@@ -3397,6 +3402,7 @@ async function createManualOrder(req, res) {
       const created = await tx.order.create({
         data: {
           customerName,
+          ...(saleDate.date ? { createdAt: saleDate.date } : {}),
           // customerEmail es opcional en ventas manuales — si viene vacío se guarda como ""
           // (el schema no permite null sin migración, string vacío es equivalente a "sin email")
           customerEmail: customerEmail || "",
@@ -3661,6 +3667,7 @@ async function modifyOrder(req, res) {
     // applyPromo: la casilla "Aplicar promo" (true/false; si no viene, no se toca). Sacarla siempre se
     // puede; agregarla solo si hay una promo vigente a la que llegue el pedido modificado.
     // Antes: const { items, applyCostToProduct, applySupplierToProduct, manualDiscountType, manualDiscountValue, wantsInvoice } = req.body;
+    // saleDate (14/12/2026): cambiar el día de la venta ("YYYY-MM-DD"; se valida abajo, con la fecha que ya tiene)
     const { items, applyCostToProduct, applySupplierToProduct, manualDiscountType, manualDiscountValue, wantsInvoice, applyPromo } = req.body;
 
     if (!Array.isArray(items) || items.length === 0) {
@@ -3695,6 +3702,9 @@ async function modifyOrder(req, res) {
       },
     });
     if (!order) return res.status(404).json({ error: "Orden no encontrada" });
+    // Antes de tocar nada: el día nuevo (con la hora que ya tenía; null = no cambia)
+    const saleDate = saleDateFrom(req.body.saleDate, { keepTimeOf: order.createdAt });
+    if (saleDate.error) return res.status(400).json({ error: saleDate.error });
 
     // Costo propio de las variantes de las líneas existentes (null = usa el del producto).
     const lineVariantIds = [...new Set(order.items.map((i) => i.variantId).filter(Boolean))];
@@ -4039,6 +4049,7 @@ async function modifyOrder(req, res) {
       where: { id: orderId },
       data: {
         ...totalsData,
+        ...(saleDate.date ? { createdAt: saleDate.date } : {}),
         // "Pedido modificado" (con el total original para el cliente) solo en pedidos ya aprobados, como
         // addItemToOrder: un pedido sin pagar todavía se está armando. Antes se marcaba siempre.
         ...(isApproved ? {

@@ -29,6 +29,7 @@ import { mlApi } from "../../services/api";
 import { cartPromoSummary } from "../../utils/cartPromo";
 // Datos del pedido en la hoja de impresión: escapados (el cliente escribe nombre, teléfono y nota)
 import { escapeHtml as esc } from "../../utils/escapeHtml";
+import { localDay } from "../../utils/localDate";
 
 const STATUS_CONFIG = {
   PENDING:        { label: "Pendiente",           color: "bg-yellow-500 text-white",  icon: "⏳" },
@@ -237,6 +238,9 @@ export default function AdminOrders() {
     // salesChannel: canal por el que llegó el cliente (solo en ventas manuales; las web se marcan automáticamente como "WEB")
     salesChannel: "MOSTRADOR",
     paymentMethod: "EFECTIVO", status: "APPROVED", notes: "",
+    // saleDate (14/12/2026): el día de la venta, "YYYY-MM-DD". Vacío = hoy (se resuelve al mostrarlo y al guardar,
+    // así un modal abierto antes de la medianoche no queda con el día anterior).
+    saleDate: "",
     // crearCuenta: en una cotización a un cliente nuevo con email, crearle la cuenta para que pueda
     // verla y pagarla online. La contraseña la pone el vendedor y se la pasa al cliente.
     crearCuenta: true,
@@ -608,6 +612,7 @@ export default function AdminOrders() {
       customerType: "MINORISTA",
       salesChannel: "MOSTRADOR",
       paymentMethod: "EFECTIVO", status: "APPROVED", notes: "",
+      saleDate: "",
       crearCuenta: true, cuentaPassword: "",
       manualDiscountType: "PERCENTAGE", manualDiscountValue: "",
       wantsInvoice: false,
@@ -621,7 +626,7 @@ export default function AdminOrders() {
   const closeManualModal = () => {
     const dirty =
       manualForm.customerId || manualForm.customerName || manualForm.customerEmail ||
-      manualForm.customerPhone || manualForm.notes ||
+      manualForm.customerPhone || manualForm.notes || manualForm.saleDate ||
       manualForm.items.some((it) => it.productId || it.productName || it.price || it.cost) ||
       Object.values(productSearch).some((s) => s);
     if (dirty) {
@@ -765,6 +770,8 @@ export default function AdminOrders() {
         // queda tildada aunque se cambie a un tipo de cliente sin promo; ahí no se manda)
         applyPromo:    !!manualForm.applyPromo && manualPromo.available,
         notes:         manualForm.notes || undefined,
+        // Fecha (14/12/2026): solo en una venta y si no es hoy (la valida el servidor: nunca un día que no llegó)
+        saleDate:      !esCotizacionManual && manualForm.saleDate && manualForm.saleDate !== localDay() ? manualForm.saleDate : undefined,
         salesChannel:  manualForm.salesChannel,
         customerType:  manualForm.customerType,
         // Antes se armaba acá el map de items; ahora se usa itemsPayload (armado arriba con
@@ -3744,7 +3751,8 @@ ${pagesHtml}
                   </select>
                 </div>
                 )}
-                <div className="col-span-2">
+                {/* Antes: siempre a todo lo ancho. En una venta comparte el renglón con la fecha (14/12/2026). */}
+                <div className={esCotizacionManual ? "col-span-2" : ""}>
                   {/* Canal de venta: indica por dónde llegó el cliente. Solo editable en ventas manuales;
                       las órdenes web se marcan automáticamente como "WEB" en el backend. */}
                   <label className="block text-xs font-medium text-slate-600 mb-1">Canal de venta</label>
@@ -3761,6 +3769,20 @@ ${pagesHtml}
                     <option value="OTRO">📋 Otro</option>
                   </select>
                 </div>
+                {/* Fecha de la venta (14/12/2026, el dueño: "agregame el campo de fecha"): para cargar una venta de otro
+                    día. Con esa fecha la cuenta el Dashboard. No deja elegir un día que todavía no llegó. */}
+                {!esCotizacionManual && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Fecha</label>
+                  <input
+                    type="date"
+                    value={manualForm.saleDate || localDay()}
+                    max={localDay()}
+                    onChange={(e) => setManualForm((p) => ({ ...p, saleDate: e.target.value }))}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                )}
                 <div className="col-span-2">
                   {/* Ojo: en una cotización este campo (adminNotes) SÍ lo ve el cliente, aparece como
                       "Nota del vendedor" en su cotización. En una venta es una nota interna. */}
