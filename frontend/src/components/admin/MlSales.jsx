@@ -127,6 +127,8 @@ export function MlSaleRow({ sale, onOpen, selected = false, onToggleSelect }) {
         <div className="font-semibold text-slate-800">{formatPrice(sale.total)}</div>
         {sale.status !== "cancelled" && <div className="text-[11px] text-slate-500">{sale.netPending ? "te deja ML: calculando…" : `te deja ML ${formatPrice(sale.net)}`}</div>}
         {sale.assortedPending && <div className="text-[11px] font-semibold text-amber-700">Falta descontar el surtido</div>}
+        {/* Pagada que no suma en el Dashboard: por qué (14/12/2026, los links del Dashboard llevan acá) */}
+        {sale.uncounted && <div className="text-[11px] text-amber-700 whitespace-normal max-w-[13rem]">No suma en el Dashboard: {sale.uncounted.join("; ")}</div>}
       </td>
       <td className="px-4 py-3"><span className={`px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${TONE[st.tone]}`}>{st.text}</span></td>
       <td className="px-4 py-3 hidden sm:table-cell text-xs text-slate-500 whitespace-nowrap">{when(sale.dateCreated)}</td>
@@ -188,6 +190,65 @@ export function MlSalesBar({ info, error, busy, onRefresh, onRetry }) {
 
 function Row({ label, children, strong }) {
   return <div className={`flex justify-between gap-4 text-sm ${strong ? "font-bold text-slate-900" : "text-slate-700"}`}><span>{label}</span><span className="text-right">{children}</span></div>;
+}
+
+/**
+ * Flex: lo que se le paga a la moto (14/12/2026, el dueño: "en los gastos de los pedidos de Mercado Libre Flex hay que
+ * agregar el gasto de envío, los tenemos cargados por zona"). La zona sale sola de la dirección (como en el checkout de
+ * la web) y queda guardada con el precio de ese día; acá se ve y se puede cambiar a mano. Si no se pudo saber, se dice
+ * por qué y se pide elegirla: nunca se pone 0 por las dudas.
+ */
+function MlFlexDelivery({ sale, onSaved }) {
+  const mv = sale.moneyView || {};
+  const d = mv.delivery;
+  const [editing, setEditing] = useState(false);
+  const [zoneId, setZoneId] = useState("");
+  const [saving, setSaving] = useState(false);
+  const zones = sale.deliveryZones;
+  const choosing = editing || !d;
+  const save = async () => {
+    if (!zoneId) return;
+    setSaving(true);
+    try {
+      await mlApi.saleDelivery(sale.orderId, zoneId);
+      toast.success("Listo: guardada la zona de la moto");
+      setEditing(false);
+      setZoneId("");
+      onSaved();
+    } catch (err) {
+      toast.error(errorText(err, "No se pudo guardar la zona"), { duration: 8000 });
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="space-y-1">
+      <Row label={d ? `Envío en moto (${d.zoneName})` : "Envío en moto"}>{d ? `− ${formatPrice(d.price)}` : <span className="text-amber-700">falta la zona</span>}</Row>
+      {d && !editing && (
+        <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 pl-3">
+          <span>{d.manual ? `Elegida a mano${d.by ? ` por ${d.by}` : ""}.` : d.review ? "Salió de la localidad (no del código postal): revisala." : "Salió de la dirección de entrega."}</span>
+          <button type="button" onClick={() => setEditing(true)} className="font-semibold text-blue-600 underline">Cambiar</button>
+        </div>
+      )}
+      {!d && mv.deliveryError && <p className="text-[11px] text-amber-700 pl-3">No se pudo saber la zona: {mv.deliveryError}</p>}
+      {!d && !mv.deliveryError && <p className="text-[11px] text-amber-700 pl-3">Todavía no se calculó la zona.</p>}
+      {choosing && (
+        zones == null ? (
+          <p className="text-[11px] text-red-600 pl-3">No se pudieron leer las zonas de Configuración → Envíos. Cerrá y volvé a abrir la venta.</p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 pl-3">
+            <select value={zoneId} onChange={(e) => setZoneId(e.target.value)} aria-label="Zona de la moto" className="input text-xs py-1.5 w-auto">
+              <option value="">Elegí la zona…</option>
+              {zones.map((z) => <option key={z.id} value={z.id}>{z.name} — {formatPrice(z.price)}</option>)}
+              <option value="none">Sin gasto (no se pagó moto)</option>
+            </select>
+            <button type="button" onClick={save} disabled={!zoneId || saving} className="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-semibold disabled:opacity-50">{saving ? "Guardando…" : "Guardar"}</button>
+            {editing && <button type="button" onClick={() => { setEditing(false); setZoneId(""); }} className="text-xs text-slate-500 underline">Cancelar</button>}
+          </div>
+        )
+      )}
+    </div>
+  );
 }
 
 /** El detalle de una venta. */
@@ -324,9 +385,13 @@ export function MlSaleModal({ orderId, onClose, onChanged }) {
                   {mv.taxesError && sale.taxes == null && <p className="text-[11px] text-amber-700">No se pudieron leer los impuestos en Mercado Pago ({mv.taxesError}). Se vuelve a probar solo cada 15 minutos.</p>}
                   <div className="border-t border-slate-200 pt-1"><Row label="Te deja Mercado Libre" strong>{money.net == null ? "calculando…" : formatPrice(money.net)}</Row></div>
                   <p className="text-[11px] text-slate-400">
-                    Es lo mismo que el «Total» del detalle de cobro de Mercado Libre{mv.together > 1 ? ` (en un paquete, Mercado Libre muestra el total de las ${mv.together} ventas juntas)` : ""}. Todavía no resta el costo del producto (va abajo).
+                    Es lo mismo que el «Total» del detalle de cobro de Mercado Libre{mv.together > 1 ? ` (en un paquete, Mercado Libre muestra el total de las ${mv.together} ventas juntas)` : ""}. Todavía no resta el costo del producto{mv.flex && sale.status !== "cancelled" ? " ni la moto (van abajo)" : " (va abajo)"}.
                   </p>
                   {money.cost != null && <Row label="Costo (guardado en la venta)">− {formatPrice(money.cost)}</Row>}
+                  {/* Flex: la moto (14/12/2026). En un paquete va en una sola venta, como el envío. */}
+                  {mv.flex && sale.status !== "cancelled" && (mv.shipHere === false
+                    ? <Row label="Envío en moto">va en la venta …{String(mv.shipLead).slice(-6)} del mismo paquete</Row>
+                    : <MlFlexDelivery sale={sale} onSaved={() => { load(); onChanged?.(); }} />)}
                   {money.profit != null && <Row label="Ganancia estimada" strong><span className={money.profit < 0 ? "text-red-600" : "text-emerald-700"}>{formatPrice(money.profit)}</span></Row>}
                   {money.missing && sale.status !== "cancelled" && <p className="text-[11px] text-amber-700">{money.missing}</p>}
                 </div>

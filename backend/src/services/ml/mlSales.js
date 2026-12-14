@@ -13,6 +13,7 @@ const prisma = require("../../lib/prisma");
 const api = require("./mlApi");
 const mlPublish = require("./mlPublish");
 const { makeCtx, brake } = require("./mlSync");
+const flex = require("./mlFlexDelivery"); // gasto de la moto en Flex (14/12/2026)
 const JSZip = require("jszip"); // el .zip de las etiquetas, como el que baja Mercado Libre (09/12/2026)
 
 const FIRST_DAYS = 30;            // la primera vez: los últimos 30 días
@@ -108,6 +109,9 @@ function shippingFromShipment(s) {
     receiver: str(a.receiver_name || s.destination?.receiver_name, 120),
     phone: str(a.receiver_phone || s.destination?.receiver_phone, 40),
     address: str([line, place, a.zip_code ? `CP ${a.zip_code}` : null].filter(Boolean).join(" · "), 300),
+    // Las partes, para la zona de la moto en Flex (14/12/2026, mlFlexDelivery)
+    zip: str(a.zip_code, 12), stateId: str(a.state?.id, 10), stateName: str(a.state?.name, 60),
+    city: str(a.city?.name, 80), neighborhood: str(a.neighborhood?.name, 80),
     comment: str(a.comment, 300),
   };
 }
@@ -451,6 +455,7 @@ async function sync(rawCtx = {}, { days = null } = {}) {
       }
     }
     await freezeCosts();
+    await flex.freezeDeliveries(ctx.now()); // no lanza
     state = { at: ctx.now(), ok: true, error: null, saved, running: false };
     return { ok: true, saved };
   } catch (err) {
@@ -545,12 +550,45 @@ async function attachProducts(sales) {
 
 // assortedPending: una venta pagada con algún producto surtido al que todavía no se le descontó el stock.
 // moneyView: el detalle de lo que queda, para el panel (ver MlSales.jsx). Antes: netPending = shippingCost == null.
+// ── Si una venta suma en el Dashboard y, si no, por qué (07/12/2026, regla del dueño) ──
+// Cuenta solo si TODOS sus productos están vinculados con uno de la web con costo en pesos, ya se sabe lo que te
+// deja Mercado Libre y, en Flex, la zona de la moto. Lo usan summary (el Dashboard) y la lista de Órdenes (el filtro
+// "sin contar" al que llevan los links del Dashboard, 14/12/2026): es la misma función para que los números coincidan.
+// El costo es el guardado en la venta (ver freezeCosts); si todavía no se guardó (se vinculó recién), el del producto hoy.
+const costOf = (it) => (it.cost != null ? it.cost : it.product && it.product.cost != null && (it.product.currency || "ARS") === "ARS" ? it.product.cost : null);
+function dashboardOf(s, leads) {
+  const items = Array.isArray(s.items) ? s.items : [];
+  const shipHere = isShipHere(s, leads);
+  const delivery = flex.deliveryCostOf(s, { shipHere });
+  const why = [];
+  if (!items.length) why.push("la venta no trae productos");
+  if (items.some((it) => costOf(it) == null && !it.product)) why.push("falta vincular un producto con la web");
+  if (items.some((it) => costOf(it) == null && it.product)) why.push("falta el costo en pesos de un producto");
+  if (netPendingOf(s)) why.push("Mercado Libre todavía no pasó lo que te deja");
+  if (delivery == null) why.push("falta la zona de la moto");
+  const cost = why.length ? null : items.reduce((a, it) => a + costOf(it) * it.quantity, 0);
+  return { ready: !why.length, why, net: netOf(s, { shipHere }), cost, delivery };
+}
+
+// Pagada que no suma en el Dashboard: por qué (null si suma o si no está pagada)
+function uncountedWhy(s, leads) {
+  if (s.status !== "paid") return null;
+  const { why } = dashboardOf(s, leads);
+  return why.length ? why : null;
+}
 const withNet = (s, leads = new Map()) => ({
   ...s, net: netOf(s, { shipHere: isShipHere(s, leads) }), netPending: netPendingOf(s),
+  uncounted: uncountedWhy(s, leads),
   moneyView: {
     ...shipMoney(s), shipHere: isShipHere(s, leads), together: s.shippingId ? leads.get(s.shippingId)?.together || 1 : 1,
     shipLead: isShipHere(s, leads) ? null : leads.get(s.shippingId).lead,
     taxLines: Array.isArray(s.money?.taxes?.lines) ? s.money.taxes.lines : [], taxesError: s.money?.taxesError || null,
+    // Flex: lo que se le paga a la moto (14/12/2026). deliveryCost: lo que se resta de la ganancia (0 si no es Flex o
+    // va en otra venta del paquete; null si falta saber la zona).
+    flex: flex.isFlex(s),
+    delivery: s.delivery && !s.delivery.error ? { zoneId: s.delivery.zoneId ?? null, zoneName: s.delivery.zoneName, price: s.delivery.price, review: !!s.delivery.review, manual: !!s.delivery.manual, by: s.delivery.by || null } : null,
+    deliveryError: s.delivery?.error || null,
+    deliveryCost: flex.deliveryCostOf(s, { shipHere: isShipHere(s, leads) }),
   },
   assortedPending: s.status === "paid" && (Array.isArray(s.items) ? s.items : []).some((it) => it.product?.assorted && !Array.isArray(it.picked)
     && (!it.product.assortedSince || new Date(s.dateCreated) >= new Date(it.product.assortedSince))),
@@ -651,11 +689,19 @@ async function undoAssorted(orderId, index, actor) {
 // page, status y sort (09/12/2026): para la pestaña «Ventas de Mercado Libre» de Órdenes, que las muestra solas
 // y por páginas. status: "paid" | "cancelled" (cualquier otro valor: todas). sort: "asc" = más viejas primero.
 // (status se renombra a saleStatus: status() es el estado de la sincronización, más abajo)
-async function list({ from, to, search, limit, page, status: saleStatus, sort } = {}) {
+/**
+ * uncounted (14/12/2026, el dueño: "esos botones me llevan a órdenes pero no me filtra por esas ventas"): solo las
+ * pagadas que NO suman en el Dashboard, del período from–to con el mismo corte que summary (from incluido). Como
+ * depende de los productos vinculados, se filtra acá y no en la base.
+ */
+async function list({ from, to, search, limit, page, status: saleStatus, sort, uncounted = false } = {}) {
   const where = {};
   if (saleStatus === "paid" || saleStatus === "cancelled") where.status = saleStatus;
   const f = date(from); const t = date(to);
-  if (f || t) where.dateCreated = { ...(f ? { gt: f } : {}), ...(t ? { lte: t } : {}) };
+  if (uncounted) {
+    where.status = "paid";
+    if (f || t) where.dateCreated = { ...(f ? { gte: f } : {}), ...(t ? { lte: t } : {}) };
+  } else if (f || t) where.dateCreated = { ...(f ? { gt: f } : {}), ...(t ? { lte: t } : {}) };
   const text = String(search || "").trim().slice(0, 80);
   if (text) {
     where.OR = [
@@ -666,9 +712,20 @@ async function list({ from, to, search, limit, page, status: saleStatus, sort } 
   }
   const take = Math.min(200, Math.max(1, parseInt(limit, 10) || 100));
   const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const orderBy = { dateCreated: sort === "asc" ? "asc" : "desc" };
+  if (uncounted) {
+    const [all, total] = await Promise.all([prisma.mlSale.findMany({ where, orderBy }), prisma.mlSale.count()]);
+    const leads = await shipLeads(all);
+    const out = (await attachProducts(all)).map((s) => withNet(s, leads)).filter((s) => s.uncounted);
+    return {
+      sales: out.slice((pageNum - 1) * take, pageNum * take), total, sync: status(),
+      uncountedNet: round(out.reduce((a, s) => a + s.net, 0)),
+      pagination: { page: pageNum, limit: take, total: out.length, totalPages: Math.max(1, Math.ceil(out.length / take)) },
+    };
+  }
   // total: todas las traídas (el renglón de arriba); pagination: las que entran con el filtro
   const [rows, total, matching] = await Promise.all([
-    prisma.mlSale.findMany({ where, orderBy: { dateCreated: sort === "asc" ? "asc" : "desc" }, skip: (pageNum - 1) * take, take }),
+    prisma.mlSale.findMany({ where, orderBy, skip: (pageNum - 1) * take, take }),
     prisma.mlSale.count(),
     prisma.mlSale.count({ where }),
   ]);
@@ -698,34 +755,40 @@ async function get(orderId, { refresh = false, ctx: rawCtx = {} } = {}) {
       }
     }
   }
-  return row ? withNet((await attachProducts([row]))[0], await shipLeads([row])) : null;
+  if (!row) return null;
+  // Flex sin el gasto de la moto todavía: se calcula al abrirla (si falla, lo hace la próxima carga de ventas)
+  if (flex.isFlex(row) && !row.delivery && row.status !== "cancelled") {
+    try { row = { ...row, delivery: await flex.fillOne(row) }; } catch (err) { console.error("[mercadolibre] gasto del envío Flex:", err.message); }
+  }
+  const out = withNet((await attachProducts([row]))[0], await shipLeads([row]));
+  // Para elegir la zona a mano en el detalle
+  if (flex.isFlex(row)) out.deliveryZones = await flex.zones().catch(() => null);
+  return out;
 }
 
 /**
  * Para el Dashboard (07/12/2026, regla del dueño): una venta pagada cuenta solo si TODOS sus productos están
  * vinculados con uno de la web que tiene costo en pesos y ya se sabe el envío. Si le falta algo no suma nada
  * de esa venta, y se informa cuántas quedaron afuera. El costo es el guardado en la venta (ver freezeCosts).
- * from/to: Date. Devuelve { counted, revenue, net, cost, profit, skipped, skippedNet, cancelled }.
+ * Desde el 14/12/2026 en Flex también se resta lo que se le paga a la moto (mlFlexDelivery): si todavía no se sabe la
+ * zona, la venta no cuenta (como el costo).
+ * from/to: Date. Devuelve { counted, revenue, net, cost, delivery, profit, skipped, skippedNet, cancelled }.
  */
 async function summary({ from, to } = {}) {
   const where = { status: { not: "cancelled" } };
   if (from || to) where.dateCreated = { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) };
   const rows = await attachProducts(await prisma.mlSale.findMany({ where }));
   const leads = await shipLeads(rows);
-  const out = { counted: 0, revenue: 0, net: 0, cost: 0, profit: 0, skipped: 0, skippedNet: 0 };
+  const out = { counted: 0, revenue: 0, net: 0, cost: 0, delivery: 0, profit: 0, skipped: 0, skippedNet: 0 };
   for (const s of rows) {
     if (s.status !== "paid") continue; // sin cobrar todavía
-    const items = Array.isArray(s.items) ? s.items : [];
-    // El costo guardado en la venta; si todavía no se guardó (se vinculó recién), el del producto hoy.
-    const costOf = (it) => (it.cost != null ? it.cost : it.product && it.product.cost != null && (it.product.currency || "ARS") === "ARS" ? it.product.cost : null);
-    // Antes: ready = shippingCost != null && …; net = total − comisión − envío (sin impuestos ni Flex)
-    const ready = !netPendingOf(s) && items.length > 0 && items.every((it) => costOf(it) != null);
-    const net = netOf(s, { shipHere: isShipHere(s, leads) });
+    // Antes: ready = shippingCost != null && …; net = total − comisión − envío (sin impuestos ni Flex). Hasta el
+    // 14/12/2026 sin el gasto de la moto en Flex. Desde el 14/12/2026 la cuenta está en dashboardOf.
+    const { ready, net, cost, delivery } = dashboardOf(s, leads);
     if (!ready) { out.skipped++; out.skippedNet += net; continue; }
-    const cost = items.reduce((a, it) => a + costOf(it) * it.quantity, 0);
-    out.counted++; out.revenue += num(s.total); out.net += net; out.cost += cost; out.profit += net - cost;
+    out.counted++; out.revenue += num(s.total); out.net += net; out.cost += cost; out.delivery += delivery; out.profit += net - cost - delivery;
   }
-  for (const k of ["revenue", "net", "cost", "profit", "skippedNet"]) out[k] = round(out[k]);
+  for (const k of ["revenue", "net", "cost", "delivery", "profit", "skippedNet"]) out[k] = round(out[k]);
   return out;
 }
 

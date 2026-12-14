@@ -1090,6 +1090,10 @@ model MlSale {
   taxes         Float?
   taxesAt       DateTime? // último intento de traerlos
   money         Json? // { taxes: { lines: [{ label, amount }], dcRate }, taxesError, ship: { buyerPaid, bonus, flexCharge } }
+  // Gasto de la moto en un envío Flex (14/12/2026), con los precios por zona de Configuración → Envíos, guardado el día
+  // que se calcula: { zoneId, zoneName, price, review, manual?, by?, at } o { error, at }. Ver mlFlexDelivery.js y
+  // migracion-ml-envio-flex.sql.
+  delivery      Json?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 

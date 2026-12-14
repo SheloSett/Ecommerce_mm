@@ -314,6 +314,15 @@ const activateMatchingApply = wrap((req) => mlBulkActivate.apply(req.body?.items
 async function listSales(req, res) {
   try {
     const q = req.query;
+    // uncounted=1 (14/12/2026): las que no suman en el Dashboard, de los días dateFrom–dateTo en hora argentina,
+    // igual que salesSummary (desde el link del Dashboard)
+    if (q.uncounted === "1") {
+      const { isDay, arDayStart, arDayEnd } = require("../utils/arDates");
+      return res.json(await mlSales.list({
+        uncounted: true, from: isDay(q.dateFrom) ? arDayStart(q.dateFrom) : null, to: isDay(q.dateTo) ? arDayEnd(q.dateTo) : null,
+        search: q.search, limit: q.limit, page: q.page, sort: q.sort,
+      }));
+    }
     res.json(await mlSales.list({ from: q.from, to: q.to, search: q.search, limit: q.limit, page: q.page, status: q.status, sort: q.sort }));
   } catch (err) {
     console.error("[mercadolibre] ventas:", err);
@@ -339,6 +348,17 @@ async function salesSummary(req, res) {
   } catch (err) {
     console.error("[mercadolibre] resumen de ventas:", err);
     res.status(500).json({ error: "No se pudo calcular lo de Mercado Libre" });
+  }
+}
+// Flex: elegir a mano la zona de la moto de una venta (14/12/2026). zoneId: el de Configuración → Envíos, o "none".
+async function saleDelivery(req, res) {
+  try {
+    const r = await require("../services/ml/mlFlexDelivery").setDelivery(req.params.orderId, String(req.body?.zoneId ?? ""), actorOf(req.user));
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.error });
+    res.json(r);
+  } catch (err) {
+    console.error("[mercadolibre] gasto del envío Flex:", err);
+    res.status(500).json({ error: "No se pudo guardar la zona" });
   }
 }
 // Surtidos: qué variantes salieron en una venta (descuenta el stock) y deshacerlo.
@@ -411,7 +431,7 @@ async function saleLabels(req, res) {
 module.exports = {
   linkBySkuPlan, linkBySkuApply, linkByTitlePlan, linkByTitleApply, activateMatchingPlan, activateMatchingApply,
   saleAssorted, saleAssortedUndo,
-  listSales, getSale, refreshSales, saleLabel, saleLabels, salesSummary,
+  listSales, getSale, refreshSales, saleLabel, saleLabels, salesSummary, saleDelivery,
   getStatus, startOAuth, exchangeOAuth, connectPublicador, disconnect, updateSettings,
   refresh, listPools, searchUnits, linkPool, unlinkPool, activatePool, resolvePool, deactivate, checkPool, poolCycles, peekPool,
   listMissing, missingOne, webDraft, mlImage, skipProduct, dismissMatch, startAiSearch,

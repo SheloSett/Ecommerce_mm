@@ -7,6 +7,7 @@ import { useAuth } from "../../context/AuthContext";
 import { ordersApi, gastosApi, mlApi } from "../../services/api";
 import { formatPrice as formatMoney } from "../../utils/formatPrice";
 import { localDay } from "../../utils/localDate";
+import { uncountedLink } from "../../utils/mlSales";
 
 const STATUS_LABEL = {
   PENDING: { label: "Pendiente", color: "bg-yellow-100 text-yellow-800" },
@@ -105,7 +106,8 @@ export default function AdminDashboard() {
     // Mercado Libre, aparte (07/12/2026): lo que dejaron las ventas vinculadas con un producto de la web con
     // costo. Se pide aparte de los pedidos de la tienda y se SUMA a la ganancia bruta (ver mlProfit). Si falla,
     // se avisa en su renglón y no se suma (no rompe el resto del Dashboard).
-    const mlPeriod = (dateFrom, dateTo) => mlApi.salesSummary({ dateFrom, dateTo }).then((r) => r.data).catch(() => ({ failed: true }));
+    // dateFrom/dateTo quedan con el resultado: el link de las que no suman lleva a Órdenes filtrando ese período (14/12/2026)
+    const mlPeriod = (dateFrom, dateTo) => mlApi.salesSummary({ dateFrom, dateTo }).then((r) => ({ ...r.data, dateFrom, dateTo })).catch(() => ({ failed: true }));
     Promise.all([mlPeriod(curFrom, curTo), mlPeriod(prevFrom, prevTo), mlPeriod(yearFrom, yearTo)])
       .then(([cur, prev, year]) => setMl({ cur, prev, year }));
   }, [canSeeFinances, reloadKey]);
@@ -124,10 +126,12 @@ export default function AdminDashboard() {
           <span>Mercado Libre · {m.counted} venta{m.counted === 1 ? "" : "s"}</span>
           <span className={`font-semibold ${strong}`}>+{formatMoney(m.profit, "ARS")}</span>
         </div>
-        {m.counted > 0 && <div className={`text-[11px] ${soft}`}>Te dejó {formatMoney(m.net, "ARS")} − costo {formatMoney(m.cost, "ARS")}. Ya está sumado en la ganancia bruta.</div>}
+        {/* Desde el 14/12/2026 también la moto de las ventas Flex */}
+        {m.counted > 0 && <div className={`text-[11px] ${soft}`}>Te dejó {formatMoney(m.net, "ARS")} − costo {formatMoney(m.cost, "ARS")}{m.delivery > 0 ? ` − moto (Flex) ${formatMoney(m.delivery, "ARS")}` : ""}. Ya está sumado en la ganancia bruta.</div>}
+        {/* Antes: to="/admin/ordenes", sin filtro (el dueño: "me llevan a órdenes pero no me filtra por esas ventas") */}
         {m.skipped > 0 && (
-          <Link to="/admin/ordenes" className={`block text-[11px] font-semibold underline ${dark ? "text-amber-200" : "text-amber-700"}`}>
-            {m.skipped} venta{m.skipped === 1 ? "" : "s"} de Mercado Libre sin contar ({formatMoney(m.skippedNet, "ARS")}): falta vincular algún producto o cargarle el costo.
+          <Link to={uncountedLink(m.dateFrom, m.dateTo)} className={`block text-[11px] font-semibold underline ${dark ? "text-amber-200" : "text-amber-700"}`}>
+            {m.skipped} venta{m.skipped === 1 ? "" : "s"} de Mercado Libre sin contar ({formatMoney(m.skippedNet, "ARS")}): falta vincular algún producto, cargarle el costo o elegir la zona de la moto.
           </Link>
         )}
       </div>

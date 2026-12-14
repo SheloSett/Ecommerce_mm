@@ -23,7 +23,7 @@ import LoadErrorRetry from "../../components/admin/LoadErrorRetry";
 // Ventas de Mercado Libre intercaladas en Todos los pedidos (07/12/2026)
 import { MlSaleRow, MlSalesBar, MlSaleModal, MlLabelsBar } from "../../components/admin/MlSales";
 // Antes: import { saleMatches, saleRange, mergeRows, canPrintLabel } — las de intercalar ya no se usan (09/12/2026)
-import { canPrintLabel } from "../../utils/mlSales";
+import { canPrintLabel, uncountedRange } from "../../utils/mlSales";
 import { labelsFileName, keepPrintable, saveBlob, openPdf, blobErrorText } from "../../utils/mlLabels";
 import { mlApi } from "../../services/api";
 import { cartPromoSummary } from "../../utils/cartPromo";
@@ -892,17 +892,23 @@ export default function AdminOrders() {
   const [mlPage, setMlPage] = useState(1);
   const [mlPagination, setMlPagination] = useState(null);
   const [mlStatus, setMlStatus] = useState(""); // "" | "paid" | "cancelled"
+  // Desde el link del Dashboard (14/12/2026, el dueño: "esos botones me llevan a órdenes pero no me filtra por esas
+  // ventas"): solo las que no suman en el Dashboard en ese período (?sinContar=1&desde=AAAA-MM-DD&hasta=AAAA-MM-DD).
+  // Antes el link llevaba a /admin/ordenes sin filtro.
+  const mlUncounted = isMl && searchParams.get("sinContar") === "1" ? { dateFrom: searchParams.get("desde") || "", dateTo: searchParams.get("hasta") || "" } : null;
+  const mlUncountedKey = mlUncounted ? `${mlUncounted.dateFrom}|${mlUncounted.dateTo}` : "";
   const mlSeq = useRef(0);
   const fetchMlSales = () => {
     const seq = ++mlSeq.current;
     if (!isMl) { setMlSales([]); setMlLoading(false); return; }
     setMlLoading(true);
-    mlApi.sales({ page: mlPage, limit: 20, status: mlStatus || undefined, sort: filterSort, search: filterSearch || undefined })
+    const which = mlUncounted ? { uncounted: 1, dateFrom: mlUncounted.dateFrom || undefined, dateTo: mlUncounted.dateTo || undefined } : { status: mlStatus || undefined };
+    mlApi.sales({ page: mlPage, limit: 20, ...which, sort: filterSort, search: filterSearch || undefined })
       .then((res) => {
         if (seq !== mlSeq.current) return;
         setMlSales(res.data.sales || []);
         setMlPagination(res.data.pagination || null);
-        setMlInfo({ total: res.data.total, sync: res.data.sync });
+        setMlInfo({ total: res.data.total, sync: res.data.sync, uncountedNet: res.data.uncountedNet ?? null });
         setMlError("");
       })
       .catch((err) => {
@@ -913,7 +919,14 @@ export default function AdminOrders() {
       })
       .finally(() => { if (seq === mlSeq.current) setMlLoading(false); });
   };
-  useEffect(() => { fetchMlSales(); }, [isMl, mlPage, mlStatus, filterSearch, filterSort]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { fetchMlSales(); }, [isMl, mlPage, mlStatus, filterSearch, filterSort, mlUncountedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Al entrar o salir del filtro del Dashboard se vuelve a la página 1
+  const mlUncountedSeen = useRef(mlUncountedKey);
+  useEffect(() => {
+    if (mlUncountedSeen.current === mlUncountedKey) return;
+    mlUncountedSeen.current = mlUncountedKey;
+    setMlPage(1);
+  }, [mlUncountedKey]);
   const refreshMlSales = async () => {
     setMlBusy(true);
     try {
@@ -2556,9 +2569,14 @@ ${pagesHtml}
             ({ value, label }) => (
               <button
                 key={value}
-                onClick={() => { if (isMl) { setMlStatus(value); setMlPage(1); } else { setFilterStatus(value); setPage(1); } }}
+                onClick={() => {
+                  if (isMl) {
+                    if (mlUncounted) navigate("/admin/ordenes?tab=mercadolibre"); // sale del filtro del Dashboard
+                    setMlStatus(value); setMlPage(1);
+                  } else { setFilterStatus(value); setPage(1); }
+                }}
                 className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
-                  (isMl ? mlStatus : filterStatus) === value
+                  (isMl ? !mlUncounted && mlStatus : filterStatus) === value
                     ? "bg-blue-600 text-white"
                     : "bg-white border border-slate-200 text-slate-700 hover:border-blue-400"
                 }`}
@@ -2615,6 +2633,23 @@ ${pagesHtml}
             se muestra adentro de la tabla. */}
         {isMl && mlInfo && (
           <MlSalesBar info={mlInfo} error="" busy={mlBusy} onRefresh={refreshMlSales} onRetry={fetchMlSales} />
+        )}
+        {mlUncounted && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            {(() => {
+              const n = mlPagination && !mlLoading && !mlError ? mlPagination.total : null;
+              return (
+                <span>
+                  Solo {n == null ? "las ventas" : n === 1 ? "la venta" : `las ${n} ventas`} que <b>no suma{n === 1 ? "" : "n"} en el Dashboard</b>{uncountedRange(mlUncounted)}
+                  {n != null && mlInfo?.uncountedNet != null ? ` (te dejaron ${formatPriceWithCurrency(mlInfo.uncountedNet, "ARS")})` : ""}.
+                  {" "}Abajo de cada una dice qué le falta: vincular el producto, cargarle el costo o elegir la zona de la moto.
+                </span>
+              );
+            })()}
+            <button type="button" onClick={() => navigate("/admin/ordenes?tab=mercadolibre")} className="ml-auto px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-semibold text-amber-900 hover:bg-amber-100">
+              Ver todas las ventas
+            </button>
+          </div>
         )}
         {isMl && (
           <MlLabelsBar
@@ -2683,7 +2718,7 @@ ${pagesHtml}
                 ) : orderRows.length === 0 ? (
                   <tr>
                     <td colSpan={11} className="px-6 py-12 text-center text-slate-400">
-                      {isMl ? "No hay ventas de Mercado Libre con este filtro." : "No hay órdenes con este filtro."}
+                      {mlUncounted ? "No queda ninguna venta sin contar en ese período: ya suman todas en el Dashboard." : isMl ? "No hay ventas de Mercado Libre con este filtro." : "No hay órdenes con este filtro."}
                     </td>
                   </tr>
                 ) : (

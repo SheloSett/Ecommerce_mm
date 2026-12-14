@@ -170,6 +170,8 @@ export const mlApi = {
   // Ventas de Mercado Libre en Órdenes (07/12/2026)
   sales:        (params) => api.get("/ml/sales", { params, timeout: 30000 }),
   salesSummary: (params) => api.get("/ml/sales/summary", { params, timeout: 30000 }),
+  // Flex: la zona de la moto de una venta, elegida a mano (14/12/2026). zoneId: el de Configuración → Envíos, o "none".
+  saleDelivery: (orderId, zoneId) => api.put(`/ml/sales/${orderId}/delivery`, { zoneId }),
   sale:         (orderId) => api.get(`/ml/sales/${orderId}`),
   refreshSales: (days) => api.post("/ml/sales/refresh", days ? { days } : {}, { timeout: 120000 }),
   // format "zip": el .txt para la térmica de 10x15 y el PDF, como Mercado Libre; "pdf": solo el PDF (09/12/2026).

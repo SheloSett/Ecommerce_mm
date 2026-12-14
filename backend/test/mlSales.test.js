@@ -18,6 +18,10 @@ let clock;
 const fake = makeFakePrisma(() => db, () => clock.now());
 stub(require.resolve("@prisma/client", { paths: [root] }), { PrismaClient: function FakePrismaClient() { return fake; } });
 stub(require.resolve("../src/services/errorAlerts.service"), { reportError: () => {} });
+// La búsqueda de partido por red (OpenStreetMap) no se usa en las pruebas: se anota qué se buscó
+const lookups = [];
+let lookupAnswer = null;
+stub(require.resolve("../src/services/partidoLookup.service"), { lookupPartidos: async (city) => { lookups.push(city); return lookupAnswer; }, partidosFromResults: () => [], clearPartidoCache: () => {} });
 
 const { seal } = require("../src/utils/secretBox");
 const mlSales = require("../src/services/ml/mlSales");
@@ -39,7 +43,9 @@ const order = (extra = {}) => ({
 
 function reset(mode = "OBSERVAR") {
   clock = { t: T0, now() { return new Date(this.t); } };
-  db = { mlAccount: [], mlPool: [], mlListing: [], mlCycle: [], mlSale: [], product: [], productVariant: [], movements: [] };
+  db = { mlAccount: [], mlPool: [], mlListing: [], mlCycle: [], mlSale: [], product: [], productVariant: [], movements: [], siteConfig: [] };
+  lookups.length = 0;
+  lookupAnswer = null;
   ml = new FakeMl({ userId: cfg.expectedUserId });
   const { access, refresh } = ml.issueTokens();
   db.mlAccount.push({ id: 1, mlUserId: cfg.expectedUserId, status: "CONECTADA", mode, pauseLevel: 0,
@@ -227,9 +233,35 @@ describe("ventas de Mercado Libre", () => {
     db.mlListing.push({ id: 1, itemId: "MLA2340672061", variationId: "", poolId: 3, title: "Tapa", status: "active", thumbnail: "https://http2.mlstatic.com/x.jpg" });
     await mlSales.sync(ctx());
     const r = await mlSales.summary({});
-    assert.deepEqual(r, { counted: 1, revenue: 59998, net: 40558.32, cost: 10000, profit: 30558.32, skipped: 1, skippedNet: 8500 });
+    assert.deepEqual(r, { counted: 1, revenue: 59998, net: 40558.32, cost: 10000, delivery: 0, profit: 30558.32, skipped: 1, skippedNet: 8500 });
     assert.equal((await mlSales.summary({ to: new Date("2026-01-01") })).counted, 0);
     assert.equal((await mlSales.get("2000001111222333")).items[0].thumbnail, "https://http2.mlstatic.com/x.jpg");
+  });
+
+  // 14/12/2026, el dueño: "esos botones me llevan a órdenes pero no me filtra por esas ventas"
+  test("Órdenes filtra las que el Dashboard no cuenta (las mismas) y dice por qué", async () => {
+    ml.orders = [order(), order({ id: 2000001111222444, order_items: [{ item: { id: "MLA999000111", title: "Otro" }, quantity: 1, unit_price: 10000, sale_fee: 1500 }], total_amount: 10000, shipping: { id: null } }),
+      order({ id: 2000001111222555, status: "cancelled", order_items: [{ item: { id: "MLA999000111", title: "Otro" }, quantity: 1, unit_price: 10000, sale_fee: 1500 }], total_amount: 10000, shipping: { id: null } })];
+    db.product.push({ id: 7, name: "TAPA", sku: "HT-44", stock: 8, cost: 5000, currency: "ARS" });
+    db.mlPool.push({ id: 3, key: "UP:MLAU1", productId: 7, variantId: null, active: true, status: "OK" });
+    db.mlListing.push({ id: 1, itemId: "MLA2340672061", variationId: "", poolId: 3, title: "Tapa", status: "active" });
+    await mlSales.sync(ctx());
+    const sum = await mlSales.summary({});
+    const r = await mlSales.list({ uncounted: true });
+    assert.deepEqual(r.sales.map((x) => x.orderId), ["2000001111222444"], "ni la que cuenta ni la cancelada");
+    assert.equal(r.pagination.total, sum.skipped);
+    assert.equal(r.uncountedNet, sum.skippedNet);
+    assert.deepEqual(r.sales[0].uncounted, ["falta vincular un producto con la web"]);
+    // En la lista de siempre también se ve por qué
+    const all = await mlSales.list({});
+    assert.deepEqual(all.sales.map((x) => [x.orderId, x.uncounted]).sort(), [["2000001111222333", null], ["2000001111222444", ["falta vincular un producto con la web"]], ["2000001111222555", null]]);
+    // Del período: el mismo corte que el Dashboard
+    assert.equal((await mlSales.list({ uncounted: true, to: new Date("2026-01-01") })).sales.length, 0);
+    // Producto vinculado sin costo
+    db.product[0].cost = null;
+    db.mlSale.find((x) => x.orderId === "2000001111222333").items[0].cost = null;
+    assert.deepEqual((await mlSales.list({ uncounted: true })).sales.map((x) => [x.orderId, x.uncounted]).sort(), [["2000001111222333", ["falta el costo en pesos de un producto"]], ["2000001111222444", ["falta vincular un producto con la web"]]]);
+    assert.equal((await mlSales.summary({})).skipped, 2);
   });
 
   test("el costo queda guardado en la venta: si después cambia el del producto, la venta no cambia", async () => {
@@ -425,7 +457,9 @@ describe("lo que te deja: impuestos y envío Flex, igual que Mercado Libre", () 
     order_items: [{ item: { id: "MLA1000" + String(id).slice(-6), title: `Producto ${id}` }, quantity: qty, unit_price: price, sale_fee: fee }],
     payments: [{ id: pay, status: "approved", transaction_amount: price * qty, total_paid_amount: price * qty, shipping_cost: 0 }],
   });
-  const shipment = (id, logistic) => [String(id), { id, status: "ready_to_ship", substatus: "ready_to_print", logistic_type: logistic, mode: "me2", receiver_address: { address_line: "Calle 1" } }];
+  // (14/12/2026) Con dirección en CABA: en Flex se resta lo de la moto ($ 4.500 con los precios de partida)
+  const shipment = (id, logistic) => [String(id), { id, status: "ready_to_ship", substatus: "ready_to_print", logistic_type: logistic, mode: "me2",
+    receiver_address: { address_line: "Calle 1", city: { name: "Palermo" }, state: { id: "AR-C", name: "Capital Federal" }, zip_code: "1425" } }];
 
   beforeEach(() => {
     reset();
@@ -499,7 +533,8 @@ describe("lo que te deja: impuestos y envío Flex, igual que Mercado Libre", () 
     for (const o of ml.orders) db.mlListing.push({ itemId: o.order_items[0].item.id, variationId: "", poolId: 3, title: "P", status: "active" });
     await mlSales.sync(ctx());
     const r = await mlSales.summary({});
-    assert.deepEqual([r.counted, r.net, r.cost], [3, 15969.58, 300]);
+    // Antes del 14/12/2026: [3, 15969.58, 300] sin la moto. La moto también va una sola vez.
+    assert.deepEqual([r.counted, r.net, r.cost, r.delivery, r.profit], [3, 15969.58, 300, 4500, 11169.58]);
   });
 
   test("si Mercado Pago falla, no queda en 0: queda «calculando», con el motivo, y se reintenta solo", async () => {
@@ -545,5 +580,125 @@ describe("lo que te deja: impuestos y envío Flex, igual que Mercado Libre", () 
       { name: "meli_percentage_fee", type: "fee", amounts: { original: 155, refunded: 0 }, accounts: { from: "collector" } },
     ] });
     assert.deepEqual(r, { lines: [{ label: "Impuesto a los créditos y débitos", amount: 4 }], dc: 4, base: 1000 });
+  });
+});
+
+// Gasto de la moto en Flex (14/12/2026): «en los gastos de los pedidos de Mercado Libre Flex hay que agregar el gasto
+// de envío, nosotros los tenemos cargados por zona». Precios de partida: CABA 4.500, Zona 1 6.200, Zona 2 7.800,
+// Zona 3 9.200 (en producción mandan los de Configuración → Envíos).
+describe("gasto de la moto en las ventas Flex", () => {
+  const flexDelivery = require("../src/services/ml/mlFlexDelivery");
+  const shipTo = (logistic, address) => ({ id: 44556677889, status: "ready_to_ship", substatus: "ready_to_print", logistic_type: logistic, mode: "me2", receiver_address: { address_line: "Calle 1", ...address } });
+  const gba = (city, zip) => ({ city: { name: city }, state: { id: "AR-B", name: "Buenos Aires" }, zip_code: zip });
+  beforeEach(() => {
+    reset();
+    db.product.push({ id: 7, name: "TAPA", sku: "HT-44", stock: 8, cost: 5000, currency: "ARS" });
+    db.mlPool.push({ id: 3, key: "UP:MLAU1", productId: 7, variantId: null, active: true, status: "OK" });
+    db.mlListing.push({ itemId: "MLA2340672061", variationId: "", poolId: 3, title: "Tapa", status: "active" });
+  });
+  const theSale = async () => mlSales.get("2000001111222333");
+
+  test("Flex: la zona sale de la dirección y se resta de la ganancia (Dashboard incluido)", async () => {
+    ml.shipments.set("44556677889", shipTo("self_service", gba("Moreno", "1744")));
+    await mlSales.sync(ctx());
+    const s = await theSale();
+    assert.deepEqual(s.moneyView.delivery, { zoneId: "zona2", zoneName: "Zona 2", price: 7800, review: false, manual: false, by: null });
+    assert.equal(s.moneyView.deliveryCost, 7800);
+    assert.equal(s.moneyView.flex, true);
+    const r = await mlSales.summary({});
+    assert.deepEqual([r.counted, r.cost, r.delivery], [1, 10000, 7800]);
+    assert.equal(r.profit, Math.round((r.net - 10000 - 7800) * 100) / 100);
+  });
+
+  test("un envío normal de Mercado Libre no tiene gasto de moto", async () => {
+    await mlSales.sync(ctx()); // xd_drop_off
+    const s = await theSale();
+    assert.deepEqual([s.moneyView.flex, s.moneyView.delivery, s.moneyView.deliveryCost], [false, null, 0]);
+    assert.equal(db.mlSale[0].delivery, null);
+    assert.equal((await mlSales.summary({})).delivery, 0);
+  });
+
+  test("queda guardado: si después cambian los precios de las zonas, la venta no cambia", async () => {
+    ml.shipments.set("44556677889", shipTo("self_service", gba("San Isidro", "1642")));
+    await mlSales.sync(ctx());
+    assert.equal(db.mlSale[0].delivery.price, 6200);
+    const { DEFAULT_MOTO_CONFIG } = require("../src/utils/motoShipping");
+    db.siteConfig.push({ id: 1, key: "motoShipping", value: JSON.stringify({ ...DEFAULT_MOTO_CONFIG, zones: DEFAULT_MOTO_CONFIG.zones.map((z) => ({ ...z, price: z.price + 1000 })) }) });
+    assert.equal(await flexDelivery.freezeDeliveries(new Date(clock.now().getTime() + 7 * 3600 * 1000)), 0);
+    assert.equal((await theSale()).moneyView.deliveryCost, 6200);
+  });
+
+  test("si no se puede saber la zona: lo dice, no se inventa un 0 y la venta no cuenta en el Dashboard; se elige a mano", async () => {
+    ml.shipments.set("44556677889", shipTo("self_service", { city: { name: "Córdoba" }, state: { id: "AR-X", name: "Córdoba" }, zip_code: "5000" }));
+    await mlSales.sync(ctx());
+    let s = await theSale();
+    assert.equal(s.moneyView.delivery, null);
+    assert.match(s.moneyView.deliveryError, /solo para CABA y Gran Buenos Aires/);
+    assert.equal(s.moneyView.deliveryCost, null);
+    assert.deepEqual(s.deliveryZones.map((z) => [z.id, z.price]), [["caba", 4500], ["zona1", 6200], ["zona2", 7800], ["zona3", 9200]]);
+    assert.deepEqual([(await mlSales.summary({})).counted, (await mlSales.summary({})).skipped], [0, 1]);
+    assert.deepEqual((await mlSales.list({ uncounted: true })).sales[0].uncounted, ["falta la zona de la moto"]);
+
+    const r = await flexDelivery.setDelivery("2000001111222333", "zona3", "Dueño");
+    assert.equal(r.ok, true);
+    s = await theSale();
+    assert.deepEqual([s.moneyView.delivery.zoneName, s.moneyView.delivery.price, s.moneyView.delivery.manual, s.moneyView.delivery.by], ["Zona 3", 9200, true, "Dueño"]);
+    assert.equal((await mlSales.summary({})).delivery, 9200);
+    // Lo que se reintenta solo (las que dieron error, cada 6 horas) no la pisa
+    assert.equal(await flexDelivery.freezeDeliveries(new Date(clock.now().getTime() + 7 * 3600 * 1000)), 0);
+    assert.equal(db.mlSale[0].delivery.zoneId, "zona3");
+  });
+
+  test("a mano: «sin gasto» queda en 0 a propósito; una zona que no existe o una venta que no es Flex, no", async () => {
+    ml.shipments.set("44556677889", shipTo("self_service", gba("Pilar", "1629")));
+    await mlSales.sync(ctx());
+    assert.equal(db.mlSale[0].delivery.price, 9200);
+    assert.deepEqual((await flexDelivery.setDelivery("2000001111222333", "none", "Dueño")).delivery.price, 0);
+    assert.equal((await theSale()).moneyView.deliveryCost, 0);
+    assert.equal((await flexDelivery.setDelivery("2000001111222333", "zona9", "Dueño")).status, 400);
+    ml.shipments.set("44556677889", shipTo("xd_drop_off", gba("Pilar", "1629")));
+    db.mlSale[0].shipping.logisticType = "xd_drop_off";
+    assert.match((await flexDelivery.setDelivery("2000001111222333", "zona1", "Dueño")).error, /no es Flex/);
+  });
+
+  test("una localidad que no está en la base se busca por su partido, como en el checkout", async () => {
+    lookupAnswer = ["Tigre"];
+    ml.shipments.set("44556677889", shipTo("self_service", gba("Barrio Inventado", "1600")));
+    await mlSales.sync(ctx());
+    assert.deepEqual(lookups, ["Barrio Inventado"]);
+    assert.equal(db.mlSale[0].delivery.zoneName, "Zona 2");
+    assert.equal(db.mlSale[0].delivery.review, true, "queda para revisar");
+  });
+
+  test("si la búsqueda del partido falla, lo dice (no que la moto no llega) y se reintenta después", async () => {
+    lookupAnswer = null; // falló la búsqueda
+    ml.shipments.set("44556677889", shipTo("self_service", gba("Barrio Inventado", "1600")));
+    await mlSales.sync(ctx());
+    assert.match(db.mlSale[0].delivery.error, /no se pudo buscar «Barrio Inventado»/);
+    assert.equal((await theSale()).moneyView.deliveryCost, null);
+    lookupAnswer = ["Tigre"];
+    const later = (h) => new Date(clock.now().getTime() + h * 3600 * 1000);
+    assert.equal(await flexDelivery.freezeDeliveries(later(1)), 0, "antes de las 6 horas no se reintenta");
+    assert.equal(await flexDelivery.freezeDeliveries(later(7)), 1);
+    assert.equal(db.mlSale[0].delivery.zoneName, "Zona 2");
+  });
+
+  test("la dirección de las ventas guardadas antes (solo el texto) también sirve", () => {
+    assert.deepEqual(flexDelivery.flexAddress({ address: "Av. Siempre Viva 742 · Caballito, Capital Federal · CP 1405" }),
+      { postalCode: "1405", provinceCode: "C", city: "Caballito", neighborhood: "" });
+    assert.deepEqual(flexDelivery.flexAddress({ address: "Calle 9 · Centro, Moreno, Buenos Aires · CP 1744" }),
+      { postalCode: "1744", provinceCode: "B", city: "Moreno", neighborhood: "Centro" });
+    assert.deepEqual(flexDelivery.flexAddress({ zip: "1642", stateId: "AR-B", city: "San Isidro" }),
+      { postalCode: "1642", provinceCode: "B", city: "San Isidro", neighborhood: "" });
+    assert.equal(flexDelivery.flexAddress({ address: "" }), null);
+    assert.equal(flexDelivery.provinceOf(null, "Ciudad Autónoma de Buenos Aires"), "C");
+  });
+
+  test("cancelada: sin gasto de moto", async () => {
+    ml.shipments.set("44556677889", shipTo("self_service", gba("Moreno", "1744")));
+    ml.orders = [order({ status: "cancelled" })];
+    await mlSales.sync(ctx());
+    assert.equal(db.mlSale[0].delivery, null);
+    assert.equal((await theSale()).moneyView.deliveryCost, 0);
   });
 });

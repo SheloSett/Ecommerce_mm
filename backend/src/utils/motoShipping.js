@@ -425,8 +425,19 @@ function zoneByLocality(zones, cp, cityName, lookedUp) {
 //
 // lookedUp es lo que encontró la búsqueda de partido; si hace falta buscar y no vino, devuelve needsLookup
 // (la búsqueda es por red: la hace quoteMotoOnline, en services/shipping.service.js).
-function quoteMoto(config, { postalCode, provinceCode, city } = {}, now = new Date(), { lookedUp } = {}) {
+function quoteMoto(config, address = {}, now = new Date(), opts = {}) {
   if (!config?.enabled) return unavailable("DISABLED", "El envío en moto no está disponible por el momento.");
+  const z = motoZone(config, address, opts);
+  if (!z.available) return z;
+  const delivery = deliveryPromise(config, now);
+  if (!delivery) return unavailable("NO_DELIVERY_DAY", "El envío en moto no está disponible por el momento.");
+  return { available: true, zoneId: z.zoneId, zoneName: z.zoneName, price: z.price, delivery, reviewCity: z.reviewCity };
+}
+
+// La zona y el precio de la moto para una dirección, sin mirar si el envío en moto está habilitado en la tienda ni el
+// día de entrega (14/12/2026: lo usa también el gasto del envío Flex de Mercado Libre, que lleva la misma moto; ver
+// services/ml/mlFlexDelivery.js). Antes esto estaba adentro de quoteMoto.
+function motoZone(config, { postalCode, provinceCode, city } = {}, { lookedUp } = {}) {
   const parsed = parsePostalCode(postalCode);
   if (!parsed) return unavailable("INVALID_CP", "Ingresá un código postal válido, por ejemplo 1425.");
   if (provinceCode !== "C" && provinceCode !== "B") {
@@ -465,9 +476,7 @@ function quoteMoto(config, { postalCode, provinceCode, city } = {}, now = new Da
     }
   }
 
-  const delivery = deliveryPromise(config, now);
-  if (!delivery) return unavailable("NO_DELIVERY_DAY", "El envío en moto no está disponible por el momento.");
-  return { available: true, zoneId: zone.id, zoneName: zone.name, price: zone.price, delivery, reviewCity };
+  return { available: true, zoneId: zone.id, zoneName: zone.name, price: zone.price, reviewCity };
 }
 
 // Valida lo que se guarda desde el panel. Devuelve { config } o { error } con un mensaje para el admin.
@@ -549,6 +558,7 @@ module.exports = {
   withDefaultPartidos,
   deliveryPromise,
   quoteMoto,
+  motoZone,
   validateMotoConfig,
   sanitizeShippingAddress,
 };
