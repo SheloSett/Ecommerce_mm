@@ -463,6 +463,35 @@ describe("publicar una ficha", () => {
     assert.equal(row().state, "draft");
   });
 
+  // 15/12/2026, el adaptador Kingston: /items/validate aceptó, al crear Mercado Libre rechazó «Tamaños de disco
+  // recomendados», la web ya estaba creada y la ficha quedó bloqueada sin forma de corregir el dato.
+  test("ML rechaza al crear: se vuelve a abrir, se corrige y se publica con el mismo producto de la web", async () => {
+    ficha();
+    ml.createAnswers.push({ status: 400, body: { error: "validation_error", cause: [{ type: "error", message: 'El valor que ingresaste en "Tamaños de disco recomendados" es incorrecto.' }] } });
+    const r = await publish();
+    assert.deepEqual([r.ok, r.state, r.items.length, db.product.length], [false, "partial", 0, 1]);
+    assert.match(r.message, /No se publicó nada en Mercado Libre.*Tamaños de disco recomendados/);
+    await assert.rejects(publish(), (err) => err.status === 409, "bloqueada hasta volver a abrirla");
+    await assert.rejects(publisher.reopen(FICHA, { version: row().version - 1 }, "Ana"), (err) => err.status === 409);
+    const out = await publisher.reopen(FICHA, { version: row().version }, "Ana");
+    assert.equal(out.ficha.state, "draft");
+    assert.equal(row().state, "draft");
+    await assert.rejects(publisher.reopen(FICHA, { version: row().version }, "Ana"), (err) => err.status === 409, "ya está abierta");
+    assert.equal((await publisher.preview(FICHA, ctx())).web.existing.id, row().productId, "avisa que usa el producto que ya se creó");
+    const again = await publish();
+    assert.equal(again.ok, true, again.message);
+    assert.deepEqual([again.state, db.product.length, ml.created.length, again.productId], ["published", 1, 1, db.product[0].id]);
+  });
+
+  test("no se vuelve a abrir si quedó algo en Mercado Libre o no se sabe si se creó", async () => {
+    ficha();
+    Object.assign(row(), { state: "partial", result: { items: [{ itemId: "MLA900000001" }] } });
+    await assert.rejects(publisher.reopen(FICHA, { version: row().version }, "Ana"), /Ya quedó algo publicado/);
+    Object.assign(row(), { state: "uncertain", result: { items: [] } });
+    await assert.rejects(publisher.reopen(FICHA, { version: row().version }, "Ana"), /No se sabe si se creó/);
+    assert.equal(row().state, "uncertain");
+  });
+
   test("si se recupera la validación después de un 503, crea una sola publicación", async () => {
     ficha();
     ml.validateAnswers.push({ status: 503, body: { message: "unavailable" } });

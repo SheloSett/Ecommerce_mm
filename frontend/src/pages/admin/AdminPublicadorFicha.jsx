@@ -620,7 +620,7 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories, webCat
 }
 
 // ── Paso 4: Revisar y publicar ───────────────────────────────────────────────
-function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, onZoom, busy, invalidFields }) {
+function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, onReopen, onZoom, busy, invalidFields }) {
   const skip = new Set(form.skip_photos || []);
   const shown = ficha.photos.filter((p) => !skip.has(p.id));
   // Las fotos como van a salir: las que se publican y, si va a Mercado Libre, la placa de IGWT al final.
@@ -653,6 +653,16 @@ function StepRevisar({ ficha, form, cat, onCheck, onGo, onPublish, onZoom, busy,
           <b>Hay que revisar esta publicación.</b>
           {result?.message && <div>{result.message}</div>}
           {(result?.items || []).map((it) => <div key={it.itemId}>Quedó en Mercado Libre: {mlLink(it) ? <a href={mlLink(it)} target="_blank" rel="noopener noreferrer" className="underline">{it.itemId}</a> : it.itemId}</div>)}
+          {/* En Mercado Libre no quedó nada (Mercado Libre rechazó al crear): se puede corregir y probar de nuevo (15/12/2026).
+              Antes la ficha quedaba bloqueada: el adaptador Kingston se creó en la web y no había cómo arreglar el dato. */}
+          {ficha.state === "partial" && !(result?.items || []).length && !(result?.familyVariants || []).length && (
+            <div className="pt-1 space-y-1">
+              {ficha.productId && <div className="text-xs">La web ya quedó creada: al publicar de nuevo se usa ese producto (no se crea otro).</div>}
+              <button type="button" disabled={!!busy} onClick={onReopen} className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-sm font-semibold disabled:opacity-50">
+                {busy === "reopen" ? "Abriendo…" : "Corregir y volver a probar en Mercado Libre"}
+              </button>
+            </div>
+          )}
         </div>
       )}
       {ficha.state === "draft" && result?.message && (
@@ -850,6 +860,10 @@ function DoneModal({ result, sku, onClose }) {
           </div>
         )}
         {(result.warnings || []).length > 0 && <ul className="text-xs text-amber-900 list-disc pl-5">{result.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+        {/* Mercado Libre rechazó y no quedó nada ahí: se corrige y se prueba de nuevo (15/12/2026) */}
+        {result.state === "partial" && !items.length && !(result.familyVariants || []).length && (
+          <p className="text-sm text-slate-700">Para arreglarlo: <b>Corregir y volver a probar en Mercado Libre</b>, abajo del aviso rojo.</p>
+        )}
         <div className="text-right"><button type="button" onClick={onClose} className={`${btn} bg-emerald-600 text-white`}>Listo</button></div>
       </div>
     </div>
@@ -1175,6 +1189,20 @@ export default function AdminPublicadorFicha() {
     if (!f) return;
     try { setPreview((await pubApi.preview(id)).data); } catch (err) { toast.error(errorText(err, "No se pudo preparar la publicación")); }
   };
+  const onReopen = async () => {
+    setBusy("reopen");
+    try {
+      apply((await pubApi.reopen(id, ficha.version)).data.ficha);
+      setDone(null);
+      setStep("datos");
+      toast.success("Listo: corregí lo que marcó Mercado Libre y publicá de nuevo.", { duration: 8000 });
+    } catch (err) {
+      toast.error(errorText(err, "No se pudo volver a abrir la ficha"));
+      await load();
+    } finally {
+      setBusy("");
+    }
+  };
   const onConfirm = async () => {
     setRejection(null);
     setBusy("publish");
@@ -1274,7 +1302,7 @@ export default function AdminPublicadorFicha() {
           {step === "datos" && <StepDatos errors={errors} ficha={ficha} form={form} set={set} setAttr={setAttr} cat={cat} ai={ai} similar={similar} busy={busy} onTitles={onTitles} titles={titles} onCategory={() => setCatOpen(true)} />}
           {step === "precio" && <StepPrecio ficha={ficha} form={form} set={set} setAttr={setAttr} ai={ai} fees={fees} webCategories={webCategories} webCategoriesStatus={webCategoriesStatus} onRetryWebCategories={loadWebCategories} suppliers={suppliers} suppliersStatus={suppliersStatus} onRetrySuppliers={loadSuppliers} />}
         </fieldset>
-        {step === "revisar" && <StepRevisar invalidFields={invalid > 0} ficha={ficha} form={form} cat={cat} onCheck={onCheck} onGo={go} onPublish={onPublish} onZoom={onZoom} busy={busy} />}
+        {step === "revisar" && <StepRevisar invalidFields={invalid > 0} ficha={ficha} form={form} cat={cat} onCheck={onCheck} onGo={go} onPublish={onPublish} onReopen={onReopen} onZoom={onZoom} busy={busy} />}
 
         <div className="fixed bottom-0 inset-x-0 lg:left-64 bg-white/95 border-t border-slate-200 p-3 flex items-center justify-between gap-2 z-30">
           <button type="button" disabled={idx === 0 || reading} onClick={() => go(STEPS[idx - 1].id)} className={`${btn} border border-slate-300 text-slate-700`}>‹ Atrás</button>

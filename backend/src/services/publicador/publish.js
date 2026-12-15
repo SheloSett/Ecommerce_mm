@@ -103,9 +103,10 @@ async function preview(id, rawCtx = {}) {
   const ch = d.channels || { ml: true, web: true };
   const supplier = await fichas.selectedSupplier(d);
   const parts = ch.ml !== false ? rules.listings(d, j.photos, f.sku) : [];
-  const existing = ch.web !== false && !f.productId
-    ? await prisma.product.findFirst({ where: { sku: { equals: f.sku, mode: "insensitive" } }, select: { id: true, name: true } })
-    : null;
+  // Con productId: la web ya se creó en un intento anterior (ver reopen) y se vuelve a usar ese producto
+  const existing = ch.web === false ? null
+    : (f.productId && await prisma.product.findUnique({ where: { id: f.productId }, select: { id: true, name: true } }))
+      || await prisma.product.findFirst({ where: { sku: { equals: f.sku, mode: "insensitive" } }, select: { id: true, name: true } });
   let mlMode = null;
   const inMl = new Map(); // SKU en mayúsculas → publicación que ya está en Mercado Libre (lo último que se trajo)
   if (ch.ml !== false) {
@@ -306,9 +307,9 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
     // 2. La web.
     let units = new Map([["", null]]);
     if (toWeb) {
-      const existing = result.productId
-        ? { id: result.productId }
-        : await prisma.product.findFirst({ where: { sku: { equals: f.sku, mode: "insensitive" } }, select: { id: true } });
+      // El de un intento anterior (si todavía existe) o el que tenga ese SKU
+      const existing = (result.productId && await prisma.product.findUnique({ where: { id: result.productId }, select: { id: true } }))
+        || await prisma.product.findFirst({ where: { sku: { equals: f.sku, mode: "insensitive" } }, select: { id: true } });
       if (existing) {
         result.productId = existing.id;
         // Una elección explícita se aplica también al producto reutilizado; vacío conserva el actual.
@@ -404,4 +405,22 @@ async function publish(id, { version } = {}, actor, rawCtx = {}) {
   return { ok: everything, state, ...result };
 }
 
-module.exports = { preview, publish, publishedFamily, itemBody, squareUrl, plainToHtml, createWebProduct };
+/**
+ * Volver a abrir una ficha que quedó «Hay que revisar» sin nada en Mercado Libre (15/12/2026). Pasó con el adaptador
+ * Kingston: /items/validate aceptó y al crear Mercado Libre rechazó una característica opcional; la web ya se había
+ * creado, la ficha quedó en partial (bloqueada) y no había forma de corregir el dato y probar de nuevo. Vuelve a draft:
+ * se corrige y al publicar se usa el mismo producto de la web (no se crea otro). Solo si en Mercado Libre no quedó nada
+ * (ni una publicación ni una variante de familia) y se sabe que no se creó (uncertain no se abre).
+ */
+async function reopen(id, { version } = {}, actor) {
+  const f = await fichas.loadFicha(id);
+  if (f.state !== "partial") throw new Problem(f.state === "uncertain" ? "No se sabe si se creó en Mercado Libre: revisalo ahí antes." : "Esta ficha no está para volver a probar.", 409);
+  if (Number(version) !== f.version) throw new Problem("La ficha cambió. Recargá la página.", 409);
+  const r = f.result && typeof f.result === "object" ? f.result : {};
+  if ((r.items || []).length || (r.familyVariants || []).length) throw new Problem("Ya quedó algo publicado en Mercado Libre: revisalo ahí.", 409);
+  const claim = await prisma.pubFicha.updateMany({ where: { id: f.id, version: f.version, state: "partial" }, data: { state: "draft", version: { increment: 1 }, updatedBy: actor || null } });
+  if (claim.count !== 1) throw new Problem("La ficha cambió. Recargá la página.", 409);
+  return { ficha: await fichas.get(id) };
+}
+
+module.exports = { preview, publish, publishedFamily, reopen, itemBody, squareUrl, plainToHtml, createWebProduct };

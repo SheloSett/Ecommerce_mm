@@ -53,5 +53,7 @@ router.get("/categories/:id", ...guard, wrap(async (req) => fichas.categoryInfo(
 router.get("/fichas/:id/publish", ...guard, wrap(async (req) => publisher.preview(req.params.id)));
 router.get("/fichas/:id/ml-family", ...guard, wrap(async (req) => publisher.publishedFamily(req.params.id)));
 router.post("/fichas/:id/publish", ...guard, wrap(async (req, who) => publisher.publish(req.params.id, req.body || {}, who)));
+// Quedó «Hay que revisar» sin nada en Mercado Libre: volver a borrador para corregir y probar de nuevo (15/12/2026)
+router.post("/fichas/:id/reopen", ...guard, wrap(async (req, who) => publisher.reopen(req.params.id, req.body || {}, who)));
 
 module.exports = router;

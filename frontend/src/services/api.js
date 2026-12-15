@@ -228,6 +228,8 @@ export const pubApi = {
   preview:     (id) => api.get(`/pub/fichas/${id}/publish`, { timeout: 30000 }),
   mlFamily:    (id) => api.get(`/pub/fichas/${id}/ml-family`, { timeout: 120000 }),
   publish:     (id, version) => api.post(`/pub/fichas/${id}/publish`, { version }, { timeout: 300000 }),
+  // Quedó «Hay que revisar» sin nada en Mercado Libre: vuelve a borrador para corregir y probar de nuevo (15/12/2026)
+  reopen:      (id, version) => api.post(`/pub/fichas/${id}/reopen`, { version }),
 };
 
 function productUploadConfig(formData) {
