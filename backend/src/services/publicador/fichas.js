@@ -129,27 +129,38 @@ async function list() {
   });
 }
 
+// El precio de hoy en Mercado Libre de cada publicación (la lista del publicador). Hasta el 16/12/2026 pedía
+// /items/bulk y leía status_code: no es la dirección de Mercado Libre y todas salían «No disponible» sin decir por qué
+// (el dueño: «no me sabe decir los precios de ML»). La de Mercado Libre es /items?ids=… (hasta 20), que contesta
+// [{ code, body }] en el mismo orden. missing: por qué no hay precio de cada una que no lo tiene.
 async function liveMlPrices(ids, rawCtx = {}) {
   if (!Array.isArray(ids) || !ids.length || ids.length > 20 || ids.some((id) => !api.isId("item", id))) throw new Problem("Publicaciones inválidas.");
   const { ctx, s } = await mlSession(rawCtx);
   if (!s.ok) throw new Problem(s.error, s.status || 503);
   const r = await api.call({
-    path: "/items/bulk?ids=" + ids.join(",") + "&attributes=body.id,body.price,body.currency_id,body.seller_id",
+    path: "/items?ids=" + ids.join(",") + "&attributes=id,price,currency_id,seller_id,status",
     token: s.token, fetchImpl: ctx.fetchImpl,
   });
   if (!r.ok) {
     const failure = await mlPublish.apiFailed(r, ctx, "No se pudieron consultar los precios");
     throw new Problem(failure.error, failure.status);
   }
+  const results = Array.isArray(r.data) ? r.data : null;
+  if (!results) throw new Problem("Mercado Libre no devolvió los precios.", 502);
   const prices = {};
-  const results = Array.isArray(r.data) ? r.data : r.data?.results;
-  if (!Array.isArray(results)) throw new Problem("Mercado Libre no devolvió los precios.", 502);
-  for (const { status_code, body } of results) {
-    if (status_code === 200 && ids.includes(body?.id) && String(body.seller_id) === String(s.account.mlUserId) && Number.isFinite(body.price)) {
-      prices[body.id] = { amount: body.price, currency: body.currency_id };
-    }
-  }
-  return prices;
+  const missing = {};
+  results.forEach((row, i) => {
+    const body = row?.body && typeof row.body === "object" ? row.body : {};
+    const id = ids.includes(body.id) ? body.id : ids[i];
+    if (!id) return;
+    const code = row?.code ?? row?.status_code;
+    if (code !== 200) missing[id] = `Mercado Libre no la encontró${code ? ` (código ${code})` : ""}`;
+    else if (String(body.seller_id) !== String(s.account.mlUserId)) missing[id] = "es de otra cuenta de Mercado Libre";
+    else if (!Number.isFinite(body.price)) missing[id] = "Mercado Libre no pasó el precio";
+    else prices[id] = { amount: body.price, currency: body.currency_id, status: body.status || null };
+  });
+  for (const id of ids) if (!prices[id] && !missing[id]) missing[id] = "Mercado Libre no la devolvió";
+  return { prices, missing };
 }
 
 async function get(id) {

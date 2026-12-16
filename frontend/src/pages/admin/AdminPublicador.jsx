@@ -135,14 +135,20 @@ function NewProductModal({ onClose }) {
   );
 }
 
+const ML_STATUS = { paused: "pausada", closed: "finalizada", under_review: "en revisión", inactive: "inactiva" };
+// El motivo que manda el servidor (o el de axios si no llegó a contestar)
+const failText = (err) => err?.response?.data?.error || "no se pudo consultar (" + (err?.response ? "error " + err.response.status : "sin conexión con el servidor") + ")";
+
 function ChannelPrices({ f, mlPrices, stale }) {
   if (f.state === "draft") return f.price ? `Borrador: ${formatPrice(f.price)}` : "Sin precio";
   return <>
     {f.webPrices?.length ? f.webPrices.map((p) => <div key={p.audience}>Web {p.audience.toLowerCase()}: {stale ? "Sin actualizar" : formatPrice(p.min, p.currency) + (p.max !== p.min ? " – " + formatPrice(p.max, p.currency) : "")}</div>)
       : <div>Web: {stale || f.productId ? "Sin datos" : "Sin producto asociado"}</div>}
+    {/* Sin precio dice por qué (16/12/2026: antes «No disponible» en todas y sin motivo) */}
     {f.mlIds?.length ? f.mlIds.map((id) => {
       const p = mlPrices[id];
-      return <div key={id}>ML{f.mlIds.length > 1 ? " " + id : ""}: {p ? formatPrice(p.amount, p.currency) : p === null ? "No disponible" : "Consultando…"}</div>;
+      return <div key={id}>ML{f.mlIds.length > 1 ? " " + id : ""}: {p?.amount != null ? <>{formatPrice(p.amount, p.currency)}{ML_STATUS[p.status] ? " (" + ML_STATUS[p.status] + ")" : ""}</>
+        : p?.error ? <span className="text-red-600">{p.error}</span> : "Consultando…"}</div>;
     }) : <div>ML: Sin publicación asociada</div>}
   </>;
 }
@@ -196,16 +202,19 @@ export default function AdminPublicador() {
         const ids = [...new Set(rows.flatMap((f) => f.mlIds || []))];
         for (let i = 0; i < ids.length && !closed; i += 20) {
           const batch = ids.slice(i, i + 20);
-          let prices;
-          try { prices = (await pubApi.mlPrices(batch)).data.prices; }
-          catch {
-            if (!closed) setMlPrices((prev) => ({ ...prev, ...Object.fromEntries(ids.slice(i).map((id) => [id, null])) }));
+          let got;
+          try { got = (await pubApi.mlPrices(batch)).data; }
+          catch (err) {
+            const error = failText(err);
+            if (!closed) setMlPrices((prev) => ({ ...prev, ...Object.fromEntries(ids.slice(i).map((id) => [id, { error }])) }));
             break;
           }
-          if (!closed) setMlPrices((prev) => ({ ...prev, ...Object.fromEntries(batch.map((id) => [id, prices[id] ?? null])) }));
+          const prices = got?.prices || {};
+          const missing = got?.missing || {};
+          if (!closed) setMlPrices((prev) => ({ ...prev, ...Object.fromEntries(batch.map((id) => [id, prices[id] || { error: missing[id] || "Mercado Libre no la devolvió" }])) }));
         }
       } catch {
-        if (!closed) { setStale(true); setMlPrices((prev) => Object.fromEntries(Object.keys(prev).map((id) => [id, null]))); }
+        if (!closed) { setStale(true); setMlPrices((prev) => Object.fromEntries(Object.keys(prev).map((id) => [id, { error: "sin actualizar" }]))); }
       } finally { loading = false; }
     }
     refresh();
