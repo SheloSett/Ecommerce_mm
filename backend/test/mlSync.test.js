@@ -251,6 +251,18 @@ describe("protecciones", () => {
     assert.equal(webQty(), 10);
   });
 
+  // 16/12/2026: el mail decía solo «UP:MLAU…» y el dueño no sabía qué publicación era
+  test("publicación en revisión: reintenta y, a la 6.ª, el mail dice cuál es y qué hacer", async () => {
+    await setup();
+    ml.items.get(ITEM).status = "under_review";
+    for (let i = 0; i < 6; i++) { clock.advance(31 * 60); await sync(); }
+    assert.equal(pool().attempts, 6);
+    assert.equal(webQty(), 10, "no se toca nada");
+    const mail = alerts.filter((a) => /No se puede leer el pozo/.test(a.message));
+    assert.equal(mail.length, 1, "un solo mail");
+    assert.match(mail[0].message, /UP:MLAU100 \(MLA1000001 «Parlante MLA1000001»\) hace rato: La publicación está en revisión en Mercado Libre\. Entrá a la publicación/);
+  });
+
   test("vínculo roto: el producto ya no existe y nunca se manda un 0", async () => {
     await setup();
     db.product = [];

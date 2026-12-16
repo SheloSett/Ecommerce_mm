@@ -79,6 +79,20 @@ async function brake(ctx, retryAfterMs) {
   return wait;
 }
 
+// Para los mails: qué publicaciones son. Hasta el 16/12/2026 decían solo «UP:MLAU…» y el dueño no sabía cuál era.
+async function poolText(pool) {
+  try {
+    const rows = await prisma.mlListing.findMany({ where: { poolId: pool.id }, select: { itemId: true, title: true }, take: 20 });
+    const names = [...new Map(rows.map((l) => [l.itemId, `${l.itemId} «${l.title}»`])).values()];
+    return names.length ? `${pool.key} (${names.slice(0, 3).join(", ")}${names.length > 3 ? " y otras" : ""})` : pool.key;
+  } catch (err) {
+    console.error("[ml] nombre del pozo para el aviso:", err);
+    return `${pool.key} (no se pudo leer qué publicación es)`;
+  }
+}
+// Lo que tiene que hacer el dueño cuando Mercado Libre tiene la publicación en revisión
+const REVIEW_HINT = "Entrá a la publicación en Mercado Libre: a veces pide corregir algo (fotos, título, marca). Mientras esté en revisión no se le cambia el stock; cuando Mercado Libre la libere, sigue sola.";
+
 // Qué hacer con un pozo que no se pudo leer. Devuelve true si hay que cortar toda la pasada.
 async function readFailed(pool, r, ctx) {
   const now = ctx.now();
@@ -95,7 +109,7 @@ async function readFailed(pool, r, ctx) {
       data: { status: "REVISAR", lastError: clip(r.message), review: { reason: r.message, at: now.toISOString() }, nextAttemptAt: null },
     });
     await log(prisma, pool.id, "REVISAR", { result: r.kind, detail: r.message });
-    reportError("mercadolibre", `Pozo ${pool.key} frenado: ${r.message}`);
+    reportError("mercadolibre", `Pozo ${await poolText(pool)} frenado: ${r.message}`);
     return false;
   }
   // Corte, error de Mercado Libre, respuesta rara o publicaciones que no coinciden: reintentar más tarde.
@@ -104,7 +118,10 @@ async function readFailed(pool, r, ctx) {
     where: { id: pool.id },
     data: { attempts, nextAttemptAt: new Date(now.getTime() + backoffMs(attempts)), lastError: clip(r.message) },
   });
-  if (attempts === 6) reportError("mercadolibre", `No se puede leer el pozo ${pool.key} hace rato: ${r.message}`);
+  if (attempts === 6) {
+    const review = Object.values(r.statuses || {}).includes("under_review");
+    reportError("mercadolibre", `No se puede leer el pozo ${await poolText(pool)} hace rato: ${r.message}${review ? `. ${REVIEW_HINT}` : ""}`);
+  }
   return false;
 }
 
@@ -329,7 +346,7 @@ async function syncUnitLocked(unit, ctx) {
   summary.applied = outcome.sales || outcome.other ? 1 : 0;
   summary.review = outcome.reviews.length;
   for (const r of outcome.reviews) {
-    reportError("mercadolibre", `Pozo ${r.pool.key} en REVISAR: ${r.review.reason} (Mercado Libre ${r.review.ml}, página ${r.review.web})`);
+    reportError("mercadolibre", `Pozo ${await poolText(r.pool)} en REVISAR: ${r.review.reason} (Mercado Libre ${r.review.ml}, página ${r.review.web})`);
   }
   if (outcome.shortfall > 0) {
     reportError("mercadolibre", `Sobreventa: se vendió en Mercado Libre más de lo que había en la página (${unitLabel(unit)}, faltan ${outcome.shortfall}). El stock quedó en 0.`);
@@ -471,7 +488,7 @@ async function writeIfNeeded(unit, plan, account, tokenBox, ctx) {
   }
   await prisma.mlPool.update({ where: { id: pool.id }, data: { ...clear, status: "ERROR", lastError: clip(`Mercado Libre no aceptó el cambio: ${w.message}`), nextAttemptAt: null } });
   await log(prisma, pool.id, "ESCRIBE", { readQty: snap.qty, writeQty: W, result: "rechazado", detail: w.message });
-  reportError("mercadolibre", `Pozo ${pool.key}: Mercado Libre no aceptó el stock ${W}: ${w.message}`);
+  reportError("mercadolibre", `Pozo ${await poolText(pool)}: Mercado Libre no aceptó el stock ${W}: ${w.message}`);
   return { result: "skip" };
 }
 
