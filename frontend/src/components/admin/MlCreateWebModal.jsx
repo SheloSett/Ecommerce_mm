@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import { mlApi, productsApi, categoriesApi, suppliersApi } from "../../services/api";
-import { flattenTree, indentedLabel } from "../../utils/categoryTree";
+import MoneyInput from "./MoneyInput";
+import WebCategoryChecklist from "./WebCategoryChecklist";
 import { plainToHtml } from "../../utils/plainToHtml";
 import { formatPrice } from "../../utils/formatPrice";
 
@@ -23,6 +24,9 @@ export default function MlCreateWebModal({ pool, onClose, onDone }) {
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState(null);
   const [categories, setCategories] = useState([]);
+  // Antes: si fallaba, la lista quedaba en «Sin categoría» sin avisar (18/12/2026: dice que falló y deja reintentar)
+  const [categoriesStatus, setCategoriesStatus] = useState("loading");
+  const [categoriesRetry, setCategoriesRetry] = useState(0);
   const [suppliers, setSuppliers] = useState([]);
   const [suppliersStatus, setSuppliersStatus] = useState("loading");
   const [suppliersRetry, setSuppliersRetry] = useState(0);
@@ -39,15 +43,26 @@ export default function MlCreateWebModal({ pool, onClose, onDone }) {
         setDraft(d);
         setForm({
           name: d.name, description: d.description, sku: d.sku || "", currency: d.currency || "ARS",
-          cost: "", price: d.price != null ? String(d.price) : "", wholesalePrice: "",
-          stock: String(d.qty ?? 0), visibility: "AMBOS", active: true, categoryId: "", supplierId: "",
+          // La plata como número (MoneyInput, 18/12/2026). Antes era el texto: «102999,99» con coma daba «Falta el
+          // costo» y «10.000» se mandaba como 10.
+          cost: 0, price: Number(d.price) || 0, wholesalePrice: 0,
+          // Varias categorías (18/12/2026, antes una sola: categoryId)
+          stock: String(d.qty ?? 0), visibility: "AMBOS", active: true, categoryIds: [], supplierId: "",
           photos: d.photos.map((url) => ({ url, selected: true })),
         });
       })
       .catch((err) => { if (alive) setError(errorText(err, "No se pudo leer la publicación")); });
-    categoriesApi.getAll().then((res) => { if (alive) setCategories(res.data || []); }).catch(() => {});
     return () => { alive = false; };
   }, [pool.id]);
+
+  useEffect(() => {
+    let alive = true;
+    setCategoriesStatus("loading");
+    categoriesApi.getAll()
+      .then((res) => { if (alive) { setCategories(res.data || []); setCategoriesStatus("ready"); } })
+      .catch(() => { if (alive) setCategoriesStatus("error"); });
+    return () => { alive = false; };
+  }, [categoriesRetry]);
 
   useEffect(() => {
     let alive = true;
@@ -93,11 +108,11 @@ export default function MlCreateWebModal({ pool, onClose, onDone }) {
       const fd = new FormData();
       fd.append("name", form.name.trim().toUpperCase());
       fd.append("description", plainToHtml(form.description));
-      fd.append("cost", form.cost);
+      fd.append("cost", String(form.cost));
       fd.append("currency", form.currency);
-      fd.append("price", price);
+      fd.append("price", String(price));
       fd.append("ivaRate", "21");
-      fd.append("wholesalePrice", wholesale);
+      fd.append("wholesalePrice", String(wholesale));
       fd.append("minQuantity", "1");
       fd.append("stock", String(Math.max(0, parseInt(form.stock, 10) || 0)));
       fd.append("stockUnlimited", "false");
@@ -107,7 +122,7 @@ export default function MlCreateWebModal({ pool, onClose, onDone }) {
       fd.append("active", String(form.active));
       fd.append("priceTiers", "[]");
       fd.append("wholesalePriceTiers", "[]");
-      if (form.categoryId) fd.append("categoryIds", form.categoryId);
+      form.categoryIds.forEach((id) => fd.append("categoryIds", String(id)));
       files.forEach((f) => fd.append("images", f));
       const created = await productsApi.create(fd);
       const product = created.data;
@@ -170,16 +185,16 @@ export default function MlCreateWebModal({ pool, onClose, onDone }) {
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <label className="text-xs font-semibold text-slate-600">Costo *
-                <input inputMode="decimal" value={form.cost} onChange={(e) => set({ cost: e.target.value })} className={`${input} mt-1`} />
+                <MoneyInput value={form.cost} onChange={(cost) => set({ cost })} className={`${input} mt-1`} />
               </label>
               {isMin && (
                 <label className="text-xs font-semibold text-slate-600">Precio minorista *
-                  <input inputMode="decimal" value={form.price} onChange={(e) => set({ price: e.target.value })} className={`${input} mt-1`} />
+                  <MoneyInput value={form.price} onChange={(price) => set({ price })} className={`${input} mt-1`} />
                 </label>
               )}
               {isMay && (
                 <label className="text-xs font-semibold text-slate-600">Precio mayorista *
-                  <input inputMode="decimal" value={form.wholesalePrice} onChange={(e) => set({ wholesalePrice: e.target.value })} className={`${input} mt-1`} />
+                  <MoneyInput value={form.wholesalePrice} onChange={(wholesalePrice) => set({ wholesalePrice })} className={`${input} mt-1`} />
                 </label>
               )}
               <label className="text-xs font-semibold text-slate-600">Stock
@@ -199,12 +214,9 @@ export default function MlCreateWebModal({ pool, onClose, onDone }) {
                   <option value="MAYORISTA">Solo mayoristas</option>
                 </select>
               </label>
-              <label className="text-xs font-semibold text-slate-600">Categoría
-                <select value={form.categoryId} onChange={(e) => set({ categoryId: e.target.value })} className={`${input} mt-1`}>
-                  <option value="">Sin categoría</option>
-                  {flattenTree(categories).map((c) => <option key={c.id} value={c.id}>{indentedLabel(c)}</option>)}
-                </select>
-              </label>
+              {/* Antes un desplegable con una sola (el dueño: «no deja seleccionar múltiples categorías», 18/12/2026) */}
+              <WebCategoryChecklist tree={categories} value={form.categoryIds} status={categoriesStatus} disabled={busy}
+                onRetry={() => setCategoriesRetry((n) => n + 1)} onChange={(categoryIds) => set({ categoryIds })} />
               <div>
                 <label className="block text-xs font-semibold text-slate-600">Proveedor
                   <select value={form.supplierId} disabled={busy || suppliersStatus !== "ready"}

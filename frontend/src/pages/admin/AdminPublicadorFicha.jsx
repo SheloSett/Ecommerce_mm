@@ -4,10 +4,11 @@ import toast from "react-hot-toast";
 import AdminLayout from "../../components/AdminLayout";
 import { pubApi, mlApi, categoriesApi, suppliersApi, aiApi } from "../../services/api";
 import { STEPS, problemsByStep, faltanText, estadoText, firstStep, addWords, measure, several, mlSearchLink, parseDecimal, showDecimal, attributeError, attributeWithUnit } from "../../utils/publicador";
-import { flattenTree } from "../../utils/categoryTree";
 import { parsePackageNumber, packageRoundingHint } from "../../utils/mlTexts";
 import { formatPrice } from "../../utils/formatPrice";
 import { shrink } from "./AdminPublicador";
+import MoneyInput from "../../components/admin/MoneyInput";
+import WebCategoryChecklist from "../../components/admin/WebCategoryChecklist";
 
 // La ficha del publicador en 4 pasos: Fotos → Datos → Precio y paquete → Revisar y publicar (01/12/2026). Es la
 // pantalla de trastienda (equipo/static/app.js: openProduct, stepPhotos, stepData, stepPrice, stepReview) con
@@ -486,7 +487,7 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories, webCat
       {ch.ml !== false && (
         <div className={card}>
           <h3 className="font-bold text-slate-800">Precio de venta en Mercado Libre</h3>
-          <DecimalInput value={form.price} onChange={(price) => set({ price })} className={`${input} max-w-xs`} />
+          <MoneyInput value={form.price} onChange={(price) => set({ price })} className={`${input} max-w-xs`} />
           {fees?.failed && <p className="text-xs text-red-600">No se pudo calcular la comisión de Mercado Libre ahora.</p>}
           {fees && !fees.failed && (
             <div className="text-sm text-slate-700 space-y-0.5">
@@ -520,7 +521,7 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories, webCat
                   <input inputMode="numeric" value={v.stock || ""} onChange={(e) => setVariant(i, { stock: parseInt(e.target.value, 10) || 0 })} className={`${input} mt-1 font-normal`} />
                 </label>
                 <label className="text-xs font-semibold text-slate-600">{v.value || `Variante ${i + 1}`} · precio (vacío: el de arriba)
-                  <DecimalInput value={v.price} onChange={(price) => setVariant(i, { price })} className={`${input} mt-1 font-normal`} />
+                  <MoneyInput value={v.price} onChange={(price) => setVariant(i, { price })} className={`${input} mt-1 font-normal`} />
                 </label>
               </div>
             ))}
@@ -555,16 +556,16 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories, webCat
           <h3 className="font-bold text-slate-800">En la web</h3>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <label className="text-xs font-semibold text-slate-600">Costo *
-              <DecimalInput value={w.cost} onChange={(cost) => setWeb({ cost })} className={`${input} mt-1 font-normal bg-white`} />
+              <MoneyInput value={w.cost} onChange={(cost) => setWeb({ cost })} className={`${input} mt-1 font-normal bg-white`} />
             </label>
             {w.visibility !== "MAYORISTA" && (
               <label className="text-xs font-semibold text-slate-600">Precio minorista *
-                <DecimalInput value={w.price} onChange={(price) => setWeb({ price })} className={`${input} mt-1 font-normal bg-white`} />
+                <MoneyInput value={w.price} onChange={(price) => setWeb({ price })} className={`${input} mt-1 font-normal bg-white`} />
               </label>
             )}
             {w.visibility !== "MINORISTA" && (
               <label className="text-xs font-semibold text-slate-600">Precio mayorista *
-                <DecimalInput value={w.wholesalePrice} onChange={(wholesalePrice) => setWeb({ wholesalePrice })} className={`${input} mt-1 font-normal bg-white`} />
+                <MoneyInput value={w.wholesalePrice} onChange={(wholesalePrice) => setWeb({ wholesalePrice })} className={`${input} mt-1 font-normal bg-white`} />
               </label>
             )}
             <label className="text-xs font-semibold text-slate-600">Quién lo ve
@@ -576,29 +577,9 @@ function StepPrecio({ ficha, form, set, setAttr, ai, fees, webCategories, webCat
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-start">
             {/* Varias categorías, como en la ficha del producto (11/12/2026). Antes: un <select> con una sola
                 (categoryId); una ficha guardada así se muestra con esa tildada. */}
-            <div>
-              <div className="text-xs font-semibold text-slate-600">
-                Categorías de la web
-                {webCats.length > 0 && <span className="ml-1 font-normal text-blue-600">{webCats.length} elegida{webCats.length > 1 ? "s" : ""}</span>}
-              </div>
-              <div className="mt-1 rounded-xl border border-slate-300 bg-white max-h-44 overflow-y-auto divide-y divide-slate-100">
-                {flattenTree(webCategories).map((c) => {
-                  const on = webCats.includes(c.id);
-                  return (
-                    <label key={c.id} className="flex items-center gap-2 px-3 py-1.5 text-sm font-normal text-slate-700 cursor-pointer hover:bg-slate-50" style={{ paddingLeft: `${12 + c.depth * 16}px` }}>
-                      <input type="checkbox" checked={on} className="rounded border-slate-300"
-                        onChange={() => setWeb({ categoryIds: on ? webCats.filter((id) => id !== c.id) : [...webCats, c.id], categoryId: undefined })} />
-                      {c.depth > 0 && <span className="text-blue-400">↳</span>}{c.name}
-                    </label>
-                  );
-                })}
-                {webCategoriesStatus === "loading" && <p className="px-3 py-2 text-xs text-slate-500">Cargando categorías…</p>}
-                {webCategoriesStatus === "error" && (
-                  <p className="px-3 py-2 text-xs text-red-600">No se pudieron cargar las categorías · <button type="button" onClick={onRetryWebCategories} className="font-semibold underline">Reintentar</button></p>
-                )}
-                {webCategoriesStatus === "ready" && webCategories.length === 0 && <p className="px-3 py-2 text-xs text-slate-500">Todavía no hay categorías en la web.</p>}
-              </div>
-            </div>
+            {/* La lista con casillas está en WebCategoryChecklist (la usa también «Crear en la web», 18/12/2026) */}
+            <WebCategoryChecklist tree={webCategories} value={webCats} status={webCategoriesStatus} onRetry={onRetryWebCategories}
+              onChange={(ids) => setWeb({ categoryIds: ids, categoryId: undefined })} />
             <div>
               <label className="block text-xs font-semibold text-slate-600">Proveedor
                 <select value={w.supplierId || ""} disabled={suppliersStatus !== "ready"} onChange={(e) => setWeb({ supplierId: e.target.value ? Number(e.target.value) : null })} className={`${input} mt-1 font-normal bg-white disabled:bg-slate-100`}>
