@@ -59,12 +59,39 @@ export function shrink(file, side = 2400, quality = 0.92) {
   });
 }
 
+// Una foto elegida: el archivo y su vista previa (una URL local del navegador, se libera al sacarla o al cerrar)
+const fileKey = (f) => `${f.name}:${f.size}:${f.lastModified}`;
+
 function NewProductModal({ onClose }) {
   const navigate = useNavigate();
   const [sku, setSku] = useState("");
-  const [files, setFiles] = useState([]);
+  // Antes (hasta el 18/12/2026) cada vez que se elegían fotos se reemplazaban las de antes y solo se veía el nombre
+  // de una (el dueño: «si vuelvo a abrir para seleccionar más, se pisa»). Ahora se suman, sin repetir, y se ven.
+  const [picked, setPicked] = useState([]); // [{ key, file, url }]
+  const files = picked.map((p) => p.file);
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState("");
+  const inputRef = useRef(null);
+  const urls = useRef(new Set());
+  useEffect(() => () => { for (const u of urls.current) URL.revokeObjectURL(u); }, []);
+  const addFiles = (list) => {
+    const seen = new Set(picked.map((p) => p.key));
+    const added = [];
+    for (const file of list) {
+      const key = fileKey(file);
+      if (seen.has(key)) continue; // la misma foto elegida otra vez: no se repite
+      seen.add(key);
+      const url = URL.createObjectURL(file);
+      urls.current.add(url);
+      added.push({ key, file, url });
+    }
+    if (added.length) setPicked((prev) => [...prev, ...added]);
+  };
+  const removeFile = (key) => {
+    const gone = picked.find((p) => p.key === key);
+    if (gone) { URL.revokeObjectURL(gone.url); urls.current.delete(gone.url); }
+    setPicked((prev) => prev.filter((p) => p.key !== key));
+  };
 
   const submit = async () => {
     if (!sku.trim()) { toast.error("Poné el código del producto."); return; }
@@ -112,11 +139,30 @@ function NewProductModal({ onClose }) {
           <input value={sku} onChange={(e) => setSku(upperKeepingCursor(e.target))} placeholder="Por ejemplo GP178" maxLength={60}
             className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm uppercase" autoFocus />
         </label>
-        <label className="block text-sm font-semibold text-slate-700">Fotos del producto (si viene en varios colores, subilos todos)
-          <input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(e) => setFiles([...e.target.files])}
-            className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-          {files.length > 0 && <span className={`block text-xs mt-1 ${files.length > MAX_FILES ? "text-red-600" : "text-slate-500"}`}>{files.length} foto{files.length === 1 ? "" : "s"}{files.length > MAX_FILES ? ` (hasta ${MAX_FILES})` : ""}</span>}
-        </label>
+        <div>
+          <div className="text-sm font-semibold text-slate-700">Fotos del producto (si viene en varios colores, subilos todos)</div>
+          {/* El campo de archivos queda escondido: se vacía después de cada elección para poder sumar más (y la misma otra vez) */}
+          <input ref={inputRef} type="file" multiple accept="image/jpeg,image/png,image/webp" className="hidden"
+            onChange={(e) => { addFiles([...e.target.files]); e.target.value = ""; }} />
+          {picked.length > 0 && (
+            <div className="mt-2 grid grid-cols-4 sm:grid-cols-5 gap-2">
+              {picked.map((p, i) => (
+                <div key={p.key} className="relative aspect-square rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
+                  <img src={p.url} alt={`Foto ${i + 1}`} className="w-full h-full object-cover" />
+                  <button type="button" disabled={!!busy} onClick={() => removeFile(p.key)} aria-label={`Sacar la foto ${i + 1}`}
+                    className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white text-sm leading-none flex items-center justify-center hover:bg-black/80 disabled:opacity-50">×</button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="mt-2 flex items-center gap-3">
+            <button type="button" disabled={!!busy} onClick={() => inputRef.current?.click()}
+              className="px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              {picked.length ? "+ Agregar más fotos" : "Elegir fotos"}
+            </button>
+            {picked.length > 0 && <span className={`text-xs ${files.length > MAX_FILES ? "text-red-600" : "text-slate-500"}`}>{files.length} foto{files.length === 1 ? "" : "s"}{files.length > MAX_FILES ? ` (hasta ${MAX_FILES}: sacá algunas)` : ""}</span>}
+          </div>
+        </div>
         <label className="block text-sm font-semibold text-slate-700">Contale qué es (opcional, ayuda mucho)
           <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={2000}
             placeholder="Por ejemplo: correa flotante de muñeca para cámaras de acción"
