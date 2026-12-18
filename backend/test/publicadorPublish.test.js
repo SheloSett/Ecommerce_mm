@@ -584,26 +584,46 @@ describe("antes de publicar", () => {
     assert.deepEqual(card.webPrices.map((p) => p.min), [14000, 12000]);
     assert.deepEqual(card.mlIds, [id]);
     let price = 16000;
-    // La forma de Mercado Libre (multiget): /items?ids=… y [{ code, body }] en el mismo orden. Hasta el 16/12/2026 se
-    // pedía /items/bulk con status_code (el test lo simulaba así) y en la tienda todas salían «No disponible».
+    // Cada publicación por su lado: /items/MLA…?attributes=… (la consulta de siempre). Las juntas fallaron dos veces:
+    // /items/bulk sin «body.» no traía el precio, y /items?ids=… (la forma vieja) fallaba entera (18/12/2026).
     const other = "MLA1000078";
     const gone = "MLA1000079";
+    const down = "MLA1000080";
+    const asked = [];
     const live = { ...ctx(), fetchImpl: async (url) => {
       const u = new URL(url);
-      assert.equal(u.pathname, "/items");
-      assert.equal(u.searchParams.get("ids"), [id, other, gone].join(","));
-      return Response.json([
-        { code: 200, body: { id, seller_id: Number(cfg.expectedUserId), price, currency_id: "ARS", status: "active" } },
-        { code: 200, body: { id: other, seller_id: 1, price: 5, currency_id: "ARS" } },
-        { code: 404, body: { message: "Item not found" } },
-      ]);
+      const itemId = u.pathname.replace("/items/", "");
+      asked.push(itemId);
+      assert.match(u.pathname, /^\/items\/MLA\d+$/);
+      assert.equal(u.searchParams.get("attributes"), "id,price,currency_id,seller_id,status");
+      if (itemId === id) return Response.json({ id, seller_id: Number(cfg.expectedUserId), price, currency_id: "ARS", status: "active" });
+      if (itemId === other) return Response.json({ id: other, seller_id: 1, price: 5, currency_id: "ARS" });
+      if (itemId === gone) return Response.json({ message: "Item not found" }, { status: 404 });
+      return Response.json({ message: "internal error" }, { status: 500 });
     } };
-    let out = await fichas.liveMlPrices([id, other, gone], live);
+    let out = await fichas.liveMlPrices([id, other, gone, down], live);
+    assert.deepEqual(asked.sort(), [id, other, gone, down].sort());
     assert.deepEqual(out.prices, { [id]: { amount: 16000, currency: "ARS", status: "active" } });
-    assert.deepEqual(out.missing, { [other]: "es de otra cuenta de Mercado Libre", [gone]: "Mercado Libre no la encontró (código 404)" });
+    assert.deepEqual(out.missing, {
+      [other]: "es de otra cuenta de Mercado Libre",
+      [gone]: "Mercado Libre no la encontró (código 404)",
+      [down]: "Mercado Libre no la devolvió: internal error",
+    }, "si falla una, las demás siguen y la que falló dice por qué");
     price = 17000;
     out = await fichas.liveMlPrices([id, other, gone], live);
     assert.equal(out.prices[id].amount, 17000);
+  });
+
+  test("precios de Mercado Libre: si pide esperar (429), frena la cuenta una vez y no sigue preguntando", async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => `MLA20000${10 + i}`);
+    let calls = 0;
+    const live = { ...ctx(), fetchImpl: async () => { calls++; return Response.json({ message: "too many" }, { status: 429 }); } };
+    const out = await fichas.liveMlPrices(ids, live);
+    assert.deepEqual(out.prices, {});
+    assert.equal(Object.keys(out.missing).length, 10);
+    assert.ok(Object.values(out.missing).every((m) => m === "Mercado Libre pidió esperar un rato antes de seguir consultando"));
+    assert.ok(calls <= 4, `preguntó ${calls} veces`);
+    assert.equal(db.mlAccount[0].pauseLevel, 1, "el freno se pone una sola vez");
   });
 
   test("al crear la ficha avisa si el código ya está en la web o en Mercado Libre (también una variante)", async () => {

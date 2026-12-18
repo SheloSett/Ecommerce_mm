@@ -133,6 +133,10 @@ app.use(cors({
   },
   credentials: true,
 }));
+// Los 502/504 salen como 503: Cloudflare cambia los 502/504 por su página y el mensaje se perdía (18/12/2026).
+const { noGatewayStatus } = require("./middleware/noGatewayStatus.middleware");
+app.use(noGatewayStatus);
+
 // Avisos de Mercado Libre: antes del límite general (Mercado Libre manda ráfagas desde pocas IPs) y del
 // lector de JSON general. Tiene su propio límite, su tope de tamaño y su clave en la dirección.
 app.use("/api/ml/webhook", mlWebhookRoutes);

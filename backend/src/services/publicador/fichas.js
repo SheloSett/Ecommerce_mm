@@ -10,7 +10,7 @@ const rules = require("./rules");
 const lector = require("./lector");
 const api = require("../ml/mlApi");
 const mlPublish = require("../ml/mlPublish");
-const { makeCtx } = require("../ml/mlSync");
+const { makeCtx, brake } = require("../ml/mlSync");
 const { uploadBuffer, deleteByUrl } = require("../../config/cloudinary");
 
 const { effectiveUnitPrice } = require("../../utils/pricing");
@@ -129,37 +129,47 @@ async function list() {
   });
 }
 
-// El precio de hoy en Mercado Libre de cada publicación (la lista del publicador). Hasta el 16/12/2026 pedía
-// /items/bulk y leía status_code: no es la dirección de Mercado Libre y todas salían «No disponible» sin decir por qué
-// (el dueño: «no me sabe decir los precios de ML»). La de Mercado Libre es /items?ids=… (hasta 20), que contesta
-// [{ code, body }] en el mismo orden. missing: por qué no hay precio de cada una que no lo tiene.
+// El precio de hoy en Mercado Libre de cada publicación (la lista del publicador). missing: por qué no hay precio de
+// cada una que no lo tiene. Historia (el dueño: «no me sabe decir los precios de ML»):
+//  · hasta el 16/12/2026 pedía /items/bulk con attributes=id,price…: en esa dirección cada dato va con «body.»
+//    adelante (body.price); sin eso Mercado Libre no mandaba el precio y todas salían «No disponible».
+//  · del 16 al 18/12 pedía /items?ids=… (la forma vieja, que Mercado Libre reemplazó por /items/bulk desde octubre
+//    de 2026): fallaba entera y el panel mostraba «no se pudo consultar (error 502)» en todas.
+// Ahora se pide cada publicación por su lado (/items/MLA…, la misma consulta que usa la sincronización todos los
+// días), de a 4 a la vez: si falla una, las demás siguen y la que falló dice por qué.
+const PRICE_FIELDS = "id,price,currency_id,seller_id,status";
 async function liveMlPrices(ids, rawCtx = {}) {
   if (!Array.isArray(ids) || !ids.length || ids.length > 20 || ids.some((id) => !api.isId("item", id))) throw new Problem("Publicaciones inválidas.");
   const { ctx, s } = await mlSession(rawCtx);
   if (!s.ok) throw new Problem(s.error, s.status || 503);
-  const r = await api.call({
-    path: "/items?ids=" + ids.join(",") + "&attributes=id,price,currency_id,seller_id,status",
-    token: s.token, fetchImpl: ctx.fetchImpl,
-  });
-  if (!r.ok) {
-    const failure = await mlPublish.apiFailed(r, ctx, "No se pudieron consultar los precios");
-    throw new Problem(failure.error, failure.status);
-  }
-  const results = Array.isArray(r.data) ? r.data : null;
-  if (!results) throw new Problem("Mercado Libre no devolvió los precios.", 502);
   const prices = {};
   const missing = {};
-  results.forEach((row, i) => {
-    const body = row?.body && typeof row.body === "object" ? row.body : {};
-    const id = ids.includes(body.id) ? body.id : ids[i];
-    if (!id) return;
-    const code = row?.code ?? row?.status_code;
-    if (code !== 200) missing[id] = `Mercado Libre no la encontró${code ? ` (código ${code})` : ""}`;
-    else if (String(body.seller_id) !== String(s.account.mlUserId)) missing[id] = "es de otra cuenta de Mercado Libre";
+  let slowDown = false;
+  const one = async (id) => {
+    // Si Mercado Libre pidió esperar, no se le sigue preguntando
+    if (slowDown) { missing[id] = "Mercado Libre pidió esperar un rato antes de seguir consultando"; return; }
+    const r = await api.call({ path: `/items/${id}?attributes=${PRICE_FIELDS}`, token: s.token, fetchImpl: ctx.fetchImpl });
+    if (!r.ok) {
+      if (r.kind === "rate_limit") {
+        // Frena la cuenta un rato (como la sincronización) una sola vez, aunque contesten 429 varias juntas
+        const first = !slowDown;
+        slowDown = true;
+        if (first) await brake(ctx, r.retryAfterMs);
+        missing[id] = "Mercado Libre pidió esperar un rato antes de seguir consultando";
+      }
+      else if (r.kind === "not_found") missing[id] = "Mercado Libre no la encontró (código 404)";
+      else missing[id] = `Mercado Libre no la devolvió: ${r.message}`;
+      return;
+    }
+    const body = r.data && typeof r.data === "object" ? r.data : {};
+    if (String(body.seller_id) !== String(s.account.mlUserId)) missing[id] = "es de otra cuenta de Mercado Libre";
     else if (!Number.isFinite(body.price)) missing[id] = "Mercado Libre no pasó el precio";
     else prices[id] = { amount: body.price, currency: body.currency_id, status: body.status || null };
-  });
-  for (const id of ids) if (!prices[id] && !missing[id]) missing[id] = "Mercado Libre no la devolvió";
+  };
+  const queue = [...new Set(ids)];
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+    while (queue.length) await one(queue.shift());
+  }));
   return { prices, missing };
 }
 
